@@ -145,8 +145,8 @@ sudo apt install ./target/package/debian/gyrex_0.1.1-1_amd64.deb
 
 ## How it was made
 
-Gyrex is developed with the help of AI ("vibe coding"): the author decides what it does and tries it
-on real ONE X2 footage. Keep this in mind when judging how mature it is.
+Gyrex is developed with the help of AI: the author decides what it does and tries it on real ONE X2
+footage. Keep this in mind when judging how mature it is.
 
 It is written from scratch in Rust, with [egui](https://github.com/emilk/egui),
 [wgpu](https://wgpu.rs) and [FFmpeg](https://ffmpeg.org). The file format was worked out from
