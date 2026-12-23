@@ -158,5 +158,11 @@ Insta360's software.
 Code: [GPL-3.0-or-later](LICENSE). The camera pictures have their own Creative Commons licenses,
 listed in [`assets/CREDITS.md`](assets/CREDITS.md).
 
+The AppImage includes FFmpeg, x264, x265 and other libraries, taken unmodified from the Ubuntu 24.04
+packages. Their licenses are inside it, in `usr/share/doc`; their source code is available from
+Ubuntu, for example [FFmpeg](https://packages.ubuntu.com/source/noble/ffmpeg),
+[x264](https://packages.ubuntu.com/source/noble/x264) and
+[x265](https://packages.ubuntu.com/source/noble/x265).
+
 Gyrex is an independent project, not affiliated with or endorsed by Insta360. Insta360 and its
 product names are trademarks of their owner.
