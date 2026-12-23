@@ -1,0 +1,8 @@
+//! GPU drawing: the 360 view (on screen) and the offscreen renderer (export).
+
+pub(crate) mod mips;
+pub(crate) mod projection;
+pub(crate) mod direct;
+pub(crate) mod render;
+pub(crate) mod view360;
+pub(crate) mod zoom;

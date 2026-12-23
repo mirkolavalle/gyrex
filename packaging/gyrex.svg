@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b3a55"/>
+      <stop offset="1" stop-color="#151c2b"/>
+    </linearGradient>
+    <radialGradient id="sphere" cx="0.38" cy="0.32" r="0.75">
+      <stop offset="0" stop-color="#8fd3ff"/>
+      <stop offset="0.55" stop-color="#3a8fd6"/>
+      <stop offset="1" stop-color="#1b4f8a"/>
+    </radialGradient>
+    <clipPath id="clip"><circle cx="128" cy="128" r="76"/></clipPath>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)"/>
+  <!-- back half of the orbit, hidden by the sphere -->
+  <path d="M 30 128 A 98 32 0 0 1 226 128" fill="none" stroke="#5ae1c8" stroke-opacity="0.55" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="128" cy="128" r="76" fill="url(#sphere)"/>
+  <g clip-path="url(#clip)" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="3">
+    <line x1="128" y1="52" x2="128" y2="204"/>
+    <ellipse cx="128" cy="128" rx="32" ry="76"/>
+    <ellipse cx="128" cy="128" rx="62" ry="76"/>
+    <ellipse cx="128" cy="88" rx="70" ry="9"/>
+    <ellipse cx="128" cy="168" rx="70" ry="9"/>
+  </g>
+  <!-- front half of the orbit with the arrow head -->
+  <path d="M 30 128 A 98 32 0 0 0 206 150" fill="none" stroke="#5ae1c8" stroke-width="10" stroke-linecap="round"/>
+  <path d="M 230 132 L 196 136 L 214 160 Z" fill="#5ae1c8" stroke="#5ae1c8" stroke-width="4" stroke-linejoin="round"/>
+</svg>

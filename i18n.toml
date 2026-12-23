@@ -1,0 +1,5 @@
+# Read by the fl! macro, which checks the message keys while compiling.
+fallback_language = "en"
+
+[fluent]
+assets_dir = "i18n"

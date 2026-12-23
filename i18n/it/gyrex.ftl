@@ -1,0 +1,462 @@
+# Gyrex, Italian (notes for translators are in the English file)
+
+## Common
+
+decimal-separator = ,
+common-choose = Scegli…
+common-cancel = Annulla
+common-close = Chiudi
+common-no = No
+common-yes-stop = Sì, interrompi
+common-time-left = mancano { $time }
+common-view-drag-hint = trascina per girare, rotella per lo zoom
+
+## File menu
+
+menu-file = File
+menu-file-open-video = Apri video…
+menu-file-open-folder = Apri cartella…
+menu-file-import = Importa…
+menu-file-settings = Impostazioni…
+menu-file-quit = Esci
+
+## View menu
+
+menu-view = Vista
+menu-view-stabilization = Stabilizzazione (G)
+menu-view-dynamic-seam = Cucitura dinamica (K)
+menu-view-show-seam = Mostra la giunzione (J)
+menu-view-format = Formato
+menu-view-panel = Pannello impostazioni
+menu-view-color = Regolazioni colore…
+menu-view-camera-info = Informazioni sulla camera…
+menu-view-planet = Pianetino
+menu-view-tunnel = Tubo
+menu-view-reset = Vista al centro (0)
+
+## Framing menu
+
+menu-framing = Inquadratura
+menu-framing-add = Aggiungi/aggiorna punto chiave
+menu-framing-remove-here = Togli il punto chiave qui
+menu-framing-previous = Punto precedente
+menu-framing-next = Punto successivo
+menu-framing-clear = Togli tutti i punti chiave…
+
+## Export menu
+
+menu-export = Esporta
+menu-export-mark-in = Segna inizio del tratto
+menu-export-mark-out = Segna fine del tratto
+range-remove = Togli il tratto
+menu-export-range = Esporta tratto…
+menu-export-range-disabled = prima segna un tratto (I e O)
+menu-export-all = Esporta video intero…
+
+## Main window
+
+app-open-video-title = Apri video 360
+app-video-filter = Video Insta360
+app-open-folder-title = Cartella dei video
+app-library-title = { $folder }  ({ $count } video)
+app-exporting = Esportazione in corso: il lettore riprende alla fine
+app-clear-keyframes-title = Togli tutti i punti chiave
+app-clear-keyframes-question =
+    { $count ->
+        [one] Togliere il punto chiave di questo video?
+       *[other] Togliere tutti i { $count } punti chiave di questo video?
+    }
+app-clear-keyframes-yes = Sì, toglili
+
+## Start screen
+
+welcome-intro =
+    Trascina qui un video o una cartella, oppure sceglili dal disco.
+    Va bene l'originale .insv della Insta360 ONE X2 o un .mp4.
+welcome-open-file-shortcut = Ctrl+O
+welcome-open-folder-shortcut = Ctrl+Maiusc+O
+welcome-pick-video = Scegli un video dall'elenco a sinistra
+
+## Player
+
+player-pause = Pausa (spazio)
+player-play = Play (spazio)
+player-preparing = Preparo il video…
+player-range = tratto { $start } { $arrow } { $end }  ({ $length })
+player-range-hint = da esportare: I = inizio, O = fine
+player-range-remove-hint = togli il tratto
+player-mute = Muto (M)
+player-no-audio = senza audio
+player-zoom-all = tutto il video
+player-zoom-in = ingrandisci la timeline (Ctrl + rotella)
+player-zoom-out = rimpicciolisci la timeline
+player-view-closer = avvicina di 1° (Maiusc + rotella o cursore: zoom fine)
+player-view-wider = allarga di 1° (Maiusc + rotella o cursore: zoom fine)
+player-keyframes = punti chiave: { $count }
+player-free-view = vista libera: F la salva come punto, Play torna ai punti
+player-dropped = saltati { $count }
+player-panel-title = Impostazioni
+player-panel-close = chiudi (si riapre dal menu Vista)
+player-stabilize = Stabilizza (G)
+player-syncing = sincronizzazione…
+player-synced = giroscopio sincronizzato ({ $offset } ms)
+player-synced-hint =
+    { $points ->
+        [one] sfasamento giroscopio ↔ video misurato su { $points } tratto
+       *[other] sfasamento giroscopio ↔ video misurato su { $points } tratti
+    }
+player-synced-file-hint = sfasamento giroscopio ↔ video calcolato dai tempi scritti nel file
+player-sync-default = sincronia predefinita
+player-sync-failed = sincronizzazione automatica non riuscita: { $reason }
+player-no-gyro = niente giroscopio: stabilizzazione non disponibile
+player-format = Formato
+player-dynamic-seam-hint = allinea le due lenti sulla giunzione fotogramma per fotogramma
+player-seam-on = Cucitura dinamica ACCESA
+player-seam-off = Cucitura dinamica SPENTA
+player-sync-preview = anteprima: sincronia predefinita
+player-sync-no-gyro = niente giroscopio
+player-sync-little-motion = troppo poco movimento per misurare
+
+## Aspect ratios and stabilization
+
+aspect-free = Libero
+aspect-portrait-menu = 9:16 (Reels, Storie)
+aspect-feed-menu = 4:5 (feed Instagram)
+aspect-landscape-hint = orizzontale: YouTube, TV, montaggio
+aspect-portrait-hint = verticale: Reels, Storie, TikTok, Shorts
+aspect-feed-hint = verticale: post nel feed di Instagram
+aspect-square-hint = quadrato: post quadrati
+stabilization-off = Spenta
+stabilization-horizon = Orizzonte
+stabilization-locked = Bloccata
+
+## Timeline
+
+timeline-curve-smooth = Morbido
+timeline-curve-linear = Lineare
+timeline-curve-ease-in = Ease in
+timeline-curve-ease-out = Ease out
+timeline-curve-quick = Rapido
+timeline-curve-cut = Stacco netto
+timeline-curve-continuous = Continuo
+timeline-curve-back = Rimbalzo
+timeline-curve-elastic = Elastico
+timeline-curve-continuous-elastic = Continuo elastico
+timeline-menu-at-time = a { $time }
+timeline-mark-in-here = Segna inizio qui
+timeline-mark-out-here = Segna fine qui
+timeline-add-keyframe-here = Aggiungi punto chiave qui
+timeline-export-range = Esporta questo tratto…
+timeline-overview-hint = parte visibile: clic o trascina per spostarla, doppio clic per tutto il video
+timeline-keyframe-at = punto chiave a { $time }
+timeline-keyframe-go = Vai al punto
+timeline-keyframe-remove = Togli il punto
+timeline-keyframe-curve = Curva verso il punto successivo
+timeline-zoom-hint = Ctrl + rotella per ingrandire
+
+## Camera
+
+camera-credit-image = Immagine: { $credit }
+camera-credit-photo = Foto: { $credit }
+camera-lenses-factory = lenti di fabbrica
+camera-lenses-default = lenti predefinite
+camera-rotation-default = predefinita (della ONE X2 di riferimento)
+camera-rotation-running = misura in corso…
+camera-rotation-measured = misurata il { $date } su { $videos } video ({ $frames } fotogrammi): { $x }°, { $y }°, { $z }°
+camera-rotation-refining = (si affina sui prossimi video)
+camera-rotation-failed = misura non riuscita: { $error }
+camera-badge-hint = Informazioni sulla camera
+camera-title = Informazioni sulla camera
+camera-no-video = Nessun video aperto.
+camera-unknown = non indicato
+camera-model = Modello
+camera-serial = Numero di serie
+camera-lenses = Lenti
+camera-lenses-from-file = calibrazione di fabbrica (dal file)
+camera-lenses-measured = valori predefiniti (misurati su una ONE X2)
+camera-rotation = Rotazione fra le lenti
+camera-no-calibration =
+    Il file non contiene una calibrazione leggibile:
+    la giunzione fra le lenti potrebbe essere meno precisa.
+
+## Video list
+
+library-date = { $day }/{ $month }/{ $year } { $time }
+
+## Export window
+
+export-title = Esporta
+export-button = Esporta
+export-video = Video:
+export-what = Da esportare:
+export-what-range = Tratto
+export-what-range-disabled = nessun tratto segnato: usa I e O, o il tasto destro sulla timeline
+export-what-all = Video intero
+export-span = { $start } { $arrow } { $end }  (durata { $length })
+export-format = Formato:
+export-format-flat = Piatto
+export-note-spherical = Video 360 navigabile: si guarda girando la vista su YouTube, con un visore o in VLC (metadati sferici inclusi). Contiene tutto quello che c'è intorno; non è adatto al montaggio.
+export-note-keyframes = Video normale con l'inquadratura che SI MUOVE seguendo i punti chiave della timeline, con le loro curve. Le forme verticali o quadrate usano lo stesso zoom dell'inquadratura fissa: la stessa area di scena del 16:9 del lettore.
+export-note-fixed = Video normale con un'inquadratura FISSA per tutto il tratto, quella scelta qui sotto. Per un'inquadratura che si muove metti i punti chiave nel lettore (F): se ci sono, vengono seguiti.
+export-shape = Forma:
+export-shape-cropped = la parte centrale dell'inquadratura, con lo stesso zoom, tagliata ai lati
+export-resolution = Risoluzione:
+export-framing = Inquadratura:
+export-framing-follows =
+    { $count ->
+        [one] segue { $count } punto chiave
+       *[other] segue { $count } punti chiave
+    }
+export-framing-follows-hint = per un'inquadratura fissa togli i punti chiave nel lettore
+export-framing-take = Prendi dal lettore
+export-framing-take-hint = copia l'inquadratura che si vede adesso nel lettore
+export-framing-take-same = uguale a quella del lettore
+export-codec-h264-hint = si apre ovunque (telefoni, TV, YouTube)
+export-codec-h265-hint = file circa la metà, meno compatibile
+export-quality = Qualità:
+export-quality-high = Alta
+export-quality-high-hint = più dettaglio, file più grande
+export-quality-medium = Media
+export-quality-medium-hint = file più piccolo
+export-speed = Velocità:
+export-speed-cpu = Lenta, file più compatti
+export-speed-cpu-hint = x264/x265 sul processore: la compressione migliore
+export-speed-gpu = Veloce, sulla scheda video
+export-speed-gpu-hint = più veloce (fino a circa il doppio), file un po' più grandi a parità di qualità
+export-speed-gpu-unavailable = codifica sulla scheda video non disponibile su questo computer
+export-stabilization = Stabilizzazione:
+export-stabilization-unavailable = questo video non ha i dati del giroscopio
+export-seam = Giunzione:
+export-dynamic-seam = Cucitura dinamica
+export-file = File:
+export-save-title = Salva il video esportato
+export-mp4-filter = Video MP4
+export-file-exists = il file esiste già: verrà sovrascritto
+export-in-progress = esportazione in corso
+export-choose-output = scegli il file di uscita
+export-starting = Preparazione…
+export-finishing = Chiusura del file…
+export-frame = Fotogramma { $done } di { $total }
+export-stop-question = Interrompere l'esportazione?
+export-done = Esportato: { $name } · { $size } · in { $time }
+export-open = Apri nel lettore di sistema
+export-cancelled = Esportazione annullata
+export-failed = Esportazione interrotta: { $error }
+export-preview = Anteprima
+export-preview-exported-to = esportato fino a { $time }
+export-preview-no-video = nessun video
+export-preview-keyframes-hint = inquadratura dai punti chiave
+export-preview-follows = l'inquadratura segue i punti chiave
+export-preview-spherical = tutto intorno, in un rettangolo 2:1
+export-preview-frame = mostra il fotogramma del lettore
+
+## Import window
+
+import-title = Importa
+import-button = Importa
+import-same-folder = origine e destinazione sono la stessa cartella
+import-no-space = spazio insufficiente nella destinazione: servono { $needed }, liberi { $free }
+import-preview-unavailable =
+    anteprima non disponibile:
+    { $error }
+import-preview-placeholder =
+    Clicca una miniatura
+    per l'anteprima
+import-preview-close = chiudi l'anteprima
+import-source = Origine
+import-source-title = Cartella della camera o della microSD
+import-source-none = Nessuna camera o microSD trovata: collegala o scegli la cartella.
+import-source-card = { $volume } (camera/microSD) — { $path }
+import-destination = Destinazione
+import-destination-change = Cambia…
+import-destination-title = Cartella dove copiare i video importati
+import-destination-none = non ancora scelta
+import-no-videos = nessun video VID_*.insv in questa cartella
+import-select = Seleziona:
+import-select-all = Tutti
+import-select-new = Nuovi
+import-select-new-hint = quelli non ancora nella destinazione
+import-select-none = Nessuno
+import-count = { $total } video
+import-count-imported =
+    { $imported ->
+        [one] { $total } video · { $imported } già importato
+       *[other] { $total } video · { $imported } già importati
+    }
+import-note-imported = già importato
+import-note-previewing = in anteprima
+import-check-hint = da importare
+import-row-hint = anteprima
+import-copying = Copia { $index } di { $total } · { $name }
+import-verifying = Controllo { $index } di { $total } · { $name }
+import-stop-question = Interrompere la copia?
+import-selected =
+    { $count ->
+        [one] { $count } selezionato · { $size }
+       *[other] { $count } selezionati · { $size }
+    }
+import-small = Includi anche i file ridotti (LRV)
+import-small-hint = Copie a bassa risoluzione create dalla camera: rendono più veloci timeline e anteprime. Occupano circa il 40% in più.
+import-verify = Controlla i file copiati
+import-verify-hint = Rilegge ogni file dalla camera e lo confronta con la copia: scopre e corregge gli errori di trasferimento. L'importazione dura circa il doppio.
+import-disabled-destination = scegli prima la cartella di destinazione
+import-disabled-selection = nessun video selezionato
+import-done =
+    { $copied ->
+        [one] Importato { $copied } video · { $size } · in { $time }
+       *[other] Importati { $copied } video · { $size } · in { $time }
+    }
+import-done-skipped =
+    { $skipped ->
+        [one] ({ $skipped } già presente, saltato)
+       *[other] ({ $skipped } già presenti, saltati)
+    }
+import-done-repaired =
+    { $files ->
+        [one] { $files } file corretto durante il controllo
+       *[other] { $files } file corretti durante il controllo
+    }
+import-cancelled =
+    { $copied ->
+        [one] Copia annullata: { $copied } video copiato
+       *[other] Copia annullata: { $copied } video copiati
+    }
+import-failed = Copia interrotta: { $error }
+import-show-folder = Mostra nell'elenco
+
+## Settings window
+
+settings-title = Impostazioni
+language-name = Italiano
+settings-language = Lingua
+settings-language-system = Come il sistema
+settings-card = Scheda video
+settings-card-auto = Automatica
+settings-card-hint = decodifica e disegna i video
+settings-card-own = { $name } · liberi { $free } di { $total } GB
+settings-card-shared = { $name } · RAM del PC, liberi { $free } di { $total } GB
+settings-card-in-use = in uso adesso: { $name }
+settings-card-restart = La nuova scheda si usa dal prossimo avvio
+settings-startup = All'avvio
+settings-reopen-last = Riapri l'ultima cartella e l'ultimo video
+settings-reopen-last-hint = il video si riapre dall'inizio, fermo
+settings-remember-view = Ricorda le preferenze di visione
+settings-remember-view-hint =
+    stabilizzazione, cucitura dinamica, volume e muto, pannello impostazioni:
+    se tolta, all'avvio si riparte dai valori predefiniti
+settings-import = Importazione
+settings-destination = Cartella di destinazione:
+settings-reset-question = Ripristinare i valori predefiniti?
+settings-reset-yes = Sì, ripristina
+settings-reset = Ripristina predefiniti
+settings-reset-hint =
+    preferenze di visione e opzioni all'avvio;
+    la cartella di destinazione resta
+settings-file = file: { $path }
+settings-file-hint = le impostazioni si salvano da sole
+
+## Errors: files and video
+
+error-open-file = impossibile aprire il file: { $error }
+error-read = errore di lettura: { $error }
+error-write = errore di scrittura: { $error }
+error-create-path = impossibile creare { $path }: { $error }
+error-write-path = impossibile scrivere { $path }: { $error }
+error-read-folder = impossibile leggere la cartella { $path }: { $error }
+error-durations-thread = impossibile avviare il thread delle durate: { $error }
+error-no-video-stream = nessun flusso video nel file
+error-codec-parameters = parametri del codec non validi: { $error }
+error-video-decoder = decoder video non disponibile: { $error }
+error-video-seek = impossibile spostarsi nel video: { $error }
+error-decode = errore di decodifica: { $error }
+error-image-sizes = le due immagini hanno dimensioni incompatibili
+error-decode-thread = impossibile avviare il thread di decodifica: { $error }
+error-frame-not-found = fotogramma non trovato
+error-no-frame-decoded = nessun fotogramma decodificato
+error-color-unavailable = conversione colore non disponibile: { $error }
+error-color = errore di conversione colore: { $error }
+error-hw-download = copia dalla scheda video non riuscita: { $error }
+error-seam-thread = impossibile avviare il thread della giunzione: { $error }
+
+## Errors: audio
+
+error-audio-open = audio: impossibile aprire il file: { $error }
+error-audio-decoder = audio: decoder non disponibile: { $error }
+error-audio-seek = audio: impossibile spostarsi: { $error }
+error-audio-no-device = audio: nessun dispositivo di uscita
+error-audio-config = audio: configurazione non disponibile: { $error }
+error-audio-output-open = audio: impossibile aprire l'uscita: { $error }
+error-audio-output-start = audio: impossibile avviare l'uscita: { $error }
+error-audio-thread = audio: impossibile avviare il thread: { $error }
+
+## Errors: camera data and measurements
+
+error-trailer-invalid = trailer non valido (dimensione { $size })
+error-trailer-record = record { $id } troppo lungo ({ $bytes } byte)
+error-no-trailer = nessun trailer
+error-no-gyro-data = nessun dato del giroscopio
+error-no-exposure = nessuna esposizione
+error-serial-invalid = numero di serie non valido
+error-data-folder = cartella dei dati sconosciuta
+error-serial-unknown = numero di serie della camera sconosciuto
+error-duration-unknown = durata del video sconosciuta
+error-no-factory-calibration = il file non ha la calibrazione di fabbrica delle lenti
+error-measure-busy = misura già in corso su un altro video
+error-measure-start = impossibile avviare la misura: { $error }
+error-measure-frames = pochi fotogrammi utili per la misura ({ $usable } su { $total }, ne servono { $minimum })
+error-measure-interrupted = misura interrotta
+error-measure-implausible = risultato poco credibile ({ $angles }): scartato
+error-measure-no-gain = la misura non migliora la rotazione predefinita
+
+## Errors: import
+
+error-copy-thread = impossibile avviare il thread della copia: { $error }
+error-free-space = spazio libero di { $path } non leggibile: { $error }
+error-file-name = nome del file non valido
+error-cannot-read = impossibile leggere: { $error }
+error-disk-sync = errore di scrittura su disco: { $error }
+error-copy-incomplete = copia incompleta ({ $written } byte invece di { $size })
+error-copy-differs = la copia è diversa dall'originale e le riletture non coincidono: prova un altro cavo o un lettore di schede
+error-rename = impossibile rinominare { $path }: { $error }
+
+## Errors: export
+
+error-export-thread = impossibile avviare il thread dell'esportazione: { $error }
+error-save-path = impossibile salvare { $path }: { $error }
+error-gpu-encoding-unavailable = codifica sulla scheda video non disponibile
+error-gpu-memory = memoria insufficiente per la scheda video
+error-gpu = scheda video: { $error }
+error-gpu-read = lettura dalla GPU: { $error }
+error-export-audio-read = lettura dell'audio: { $error }
+error-export-audio-write = scrittura dell'audio: { $error }
+error-export-audio-seek = impossibile spostarsi nell'audio: { $error }
+error-export-encoder-missing = codificatore { $name } non disponibile
+error-export-encoder = codificatore: { $error }
+error-export-encoder-open = impossibile aprire il codificatore: { $error }
+error-export-video-stream-create = impossibile creare il flusso video: { $error }
+error-export-audio-stream-missing = flusso audio non trovato
+error-export-audio-stream-create = impossibile creare il flusso audio: { $error }
+error-export-header = impossibile scrivere l'intestazione: { $error }
+error-export-video-stream-missing = flusso video non trovato
+error-export-encode = codifica: { $error }
+error-export-read = impossibile leggere il video a { $time }: il file potrebbe essere rovinato
+error-export-gpu-encode = la scheda video non è riuscita a codificare il video ({ $error }). Riprova; se succede ancora, scegli la velocità «Lenta», che usa il processore
+error-export-no-frames = nessun fotogramma da esportare in questo tratto
+error-export-close = impossibile chiudere il file: { $error }
+error-export-video-write = scrittura del video: { $error }
+error-360-metadata = metadati 360: { $error }
+error-mp4-structure = struttura MP4 non valida
+error-mp4-no-moov = box moov non trovato
+error-mp4-box-too-large = box troppo grande
+error-mp4-no-video-track = traccia video non trovata
+error-mp4-empty = file vuoto
+error-mp4-moov-not-last = il box moov non è in fondo al file
+
+color-title = Regolazioni colore
+color-saturation = Saturazione
+color-contrast = Contrasto
+color-shadows = Ombre
+color-compare = Originale
+color-compare-hint = tieni premuto per vedere i colori del file
+color-reset = Azzera
+color-note = Vale per questo video, anche in esportazione.

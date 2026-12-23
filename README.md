@@ -1,0 +1,124 @@
+<p align="center"><img src="packaging/gyrex-256.png" width="128" alt=""></p>
+
+# Gyrex
+
+A native Linux player and exporter for 360° video from Insta360 cameras.
+
+Gyrex opens the original `.insv` files, stitches and stabilizes them live on the GPU, and exports
+either a 360° video or a regular flat one framed the way you want. Your original files are never
+modified.
+
+> **Status:** early (0.1.0), a personal project developed in spare time. It is used mostly with a
+> ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
+> Italian.
+
+![Gyrex showing a very wide, curved view of a dirt road from a 360° motorcycle video, with the video list, the color and stabilization panels, and the timeline with three keyframes](assets/screenshot.jpg)
+
+## Features
+
+- **Watch** `.insv` files in 360° without converting them first: look around, zoom, roll. Zooming all the
+  way out gives a "little planet" when looking down, or a tunnel around the sky
+  when looking up.
+- **Stabilization** from the camera's gyroscope, with a level horizon or a locked direction. The
+  offset between gyroscope and video is found automatically for each file.
+- **Stitching** based on the factory lens calibration stored in the file, plus a dynamic seam that
+  adapts frame by frame to nearby objects.
+- **Reframing** with keyframes: direction, zoom and roll, with a choice of easing curves.
+- **Color adjustments** for each video: saturation, contrast and shadows. The file is never modified.
+- **Export** the whole video or a range:
+  - 360° at 3840×1920, with the metadata that players and YouTube need to recognize it;
+  - flat in 16:9, 9:16, 4:5 or 1:1;
+  - H.264 or H.265, on the CPU (x264/x265) or on the GPU (VAAPI on Intel and AMD, NVENC on NVIDIA).
+- **Import** from the camera over USB or from its microSD card, with thumbnails and a 360° preview;
+  videos you already have are skipped.
+
+The export uses the same shader as the player, so what you see is what you get.
+
+## Cameras
+
+| Camera | Status |
+|---|---|
+| ONE X2 | Main development camera, used regularly (4K files) |
+| X5 | Works on a sample file |
+| X3 | Opens a sample file; stabilization not yet checked on moving footage |
+| X4 and others | Not tested |
+
+5.7K recordings split into two files (`_00_` and `_10_`) are treated as a single video.
+If you have a camera that is not listed as working, reports are welcome.
+
+## Building
+
+Gyrex is developed on Ubuntu 24.04 (x86_64) with FFmpeg 6.1 and Rust 1.100. It needs a GPU with
+Vulkan drivers; so far it has been run on Intel graphics and on one NVIDIA card (T550, with NVIDIA's
+proprietary driver), not yet on AMD. With more than one card, choose which to use in the settings.
+
+Install Rust with [rustup](https://rustup.rs), then the libraries:
+
+```sh
+sudo apt install pkg-config clang libavcodec-dev libavformat-dev libavutil-dev \
+    libswscale-dev libswresample-dev libavfilter-dev libavdevice-dev libasound2-dev
+```
+
+From the project folder:
+
+```sh
+cargo run --release                  # start the app
+cargo run --release -- VIDEO.insv    # open a video, or a folder
+```
+
+To build and install a Debian/Ubuntu package, which also adds the menu entry and opens `.insv`
+files with a double click:
+
+```sh
+cargo install cargo-deb
+cargo deb
+sudo apt install ./target/debian/gyrex_0.1.0-1_amd64.deb
+```
+
+## Controls
+
+| Input | Action |
+|---|---|
+| Drag, <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> | Look around |
+| Mouse wheel, slider on the video, <kbd>+</kbd> <kbd>-</kbd> | Zoom (finer with <kbd>Shift</kbd> on wheel and slider) |
+| <kbd>Shift</kbd> + drag, <kbd>Q</kbd> <kbd>E</kbd> | Roll |
+| <kbd>0</kbd> | Reset the view |
+| <kbd>Space</kbd> | Play / pause |
+| <kbd>←</kbd> <kbd>→</kbd> | Back / forward 5 s (30 s with <kbd>Shift</kbd>) |
+| <kbd>P</kbd> <kbd>N</kbd> | Previous / next video |
+| <kbd>M</kbd> | Mute |
+| <kbd>G</kbd> | Stabilization: off, horizon, locked |
+| <kbd>K</kbd> / <kbd>J</kbd> | Dynamic seam on or off / show the seam |
+| <kbd>F</kbd> | Add or update a keyframe |
+| <kbd>,</kbd> <kbd>.</kbd> | Previous / next keyframe |
+| <kbd>I</kbd> <kbd>O</kbd> | Start / end of the range to export |
+| <kbd>Ctrl</kbd>+<kbd>O</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Open a video / a folder |
+| <kbd>Ctrl</kbd>+<kbd>I</kbd> | Import |
+| <kbd>Ctrl</kbd>+<kbd>E</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | Export the range / the whole video |
+
+## Known limits
+
+- Not tested directly, for lack of sample files: videos from the X4, and X3 videos recorded while
+  moving. They are expected to work, but stitching and stabilization may be off.
+- Objects very close to the camera can still show a small ripple along the seam: the two lenses see
+  them from different positions.
+- 360° export is always 3840×1920, even from 5.7K files.
+- One range per export; editing and joining clips is left to video editors.
+
+## How it was made
+
+Gyrex is developed with the help of AI ("vibe coding"): the author decides what it does and tries it
+on real ONE X2 footage. Keep this in mind when judging how mature it is.
+
+It is written from scratch in Rust, with [egui](https://github.com/emilk/egui),
+[wgpu](https://wgpu.rs) and [FFmpeg](https://ffmpeg.org). The file format was worked out from
+recorded files, public documentation and open source projects, without reverse engineering
+Insta360's software.
+
+## License
+
+Code: [GPL-3.0-or-later](LICENSE). The camera pictures have their own Creative Commons licenses,
+listed in [`assets/CREDITS.md`](assets/CREDITS.md).
+
+Gyrex is an independent project, not affiliated with or endorsed by Insta360. Insta360 and its
+product names are trademarks of their owner.

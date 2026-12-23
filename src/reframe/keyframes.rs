@@ -1,0 +1,519 @@
+//! Keyframes of a video and interpolation of the framing between them.
+//!
+//! The path is made of ANGLES (yaw, pitch, roll, fov interpolated separately), not of
+//! rotations: the horizon stays level, there is no slerp. Units are those of `View`
+//! (degrees; fov = horizontal field of view in degrees). Times are seconds from the start.
+
+use super::curve::Curve;
+use crate::gpu::view360::View;
+
+/// Two keyframes closer than this (half a frame at 30 fps, rounded to 1/60 s) are the same one.
+pub const MIN_GAP: f64 = 1.0 / 60.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Framing {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub fov: f32,
+}
+
+impl Framing {
+    pub fn from_view(view: &View) -> Self {
+        Self { yaw: view.yaw, pitch: view.pitch, roll: view.roll, fov: view.fov }
+    }
+
+    /// Copies the framing into the view (the other fields of the view are left alone).
+    pub fn apply_to(&self, view: &mut View) {
+        view.yaw = self.yaw;
+        view.pitch = self.pitch;
+        view.roll = self.roll;
+        view.fov = self.fov;
+    }
+}
+
+impl From<&View> for Framing {
+    fn from(view: &View) -> Self {
+        Self::from_view(view)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keyframe {
+    /// Seconds from the start of the video.
+    pub time: f64,
+    pub framing: Framing,
+    /// Curve of the segment that starts here, towards the next keyframe.
+    pub curve: Curve,
+}
+
+/// Keyframes of one video, sorted by time, at least `MIN_GAP` apart.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Keyframes {
+    items: Vec<Keyframe>,
+}
+
+/// Wraps an angle to (−180, 180].
+fn wrap180(a: f64) -> f64 {
+    let w = (a + 180.0).rem_euclid(360.0) - 180.0;
+    if w <= -180.0 { 180.0 } else { w }
+}
+
+/// Fritsch–Butland tangent (weighted harmonic mean) at a point between two segments with
+/// slopes `d0` (left, length `h0`) and `d1` (right, length `h1`); zero at a local extremum or
+/// plateau. Non-uniform in time, and it never overshoots: the Hermite cubic stays monotone.
+/// Classic non-uniform Catmull-Rom tangent: the slope from the previous to the next keyframe.
+fn catmull_rom_tangent(d0: f64, d1: f64, h0: f64, h1: f64) -> f64 {
+    (d0 * h0 + d1 * h1) / (h0 + h1)
+}
+
+fn monotone_tangent(d0: f64, d1: f64, h0: f64, h1: f64) -> f64 {
+    if d0 * d1 <= 0.0 {
+        return 0.0;
+    }
+    let w0 = 2.0 * h1 + h0;
+    let w1 = h1 + 2.0 * h0;
+    (w0 + w1) / (w0 / d0 + w1 / d1)
+}
+
+impl Keyframes {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Builds from any list: sorted, non-finite entries dropped, keyframes closer than
+    /// `MIN_GAP` to the previous one dropped.
+    pub fn from_vec(mut items: Vec<Keyframe>) -> Self {
+        items.retain(|k| {
+            k.time.is_finite()
+                && k.time >= 0.0
+                && [k.framing.yaw, k.framing.pitch, k.framing.roll, k.framing.fov].iter().all(|v| v.is_finite())
+                && k.framing.fov > 0.0
+        });
+        items.sort_by(|a, b| a.time.total_cmp(&b.time));
+        let mut out: Vec<Keyframe> = Vec::with_capacity(items.len());
+        for k in items {
+            if out.last().is_none_or(|p| k.time - p.time >= MIN_GAP) {
+                out.push(k);
+            }
+        }
+        Self { items: out }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, Keyframe> {
+        self.items.iter()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&Keyframe> {
+        self.items.get(index)
+    }
+
+    pub fn as_slice(&self) -> &[Keyframe] {
+        &self.items
+    }
+
+    /// Sets the framing at `time`: updates the keyframe within `MIN_GAP` of it (keeping its
+    /// time and curve), otherwise inserts a new one. A new keyframe always goes towards the
+    /// next one with `Smooth`; the curve of the keyframe before it does not change. Returns
+    /// the index of the keyframe.
+    pub fn set(&mut self, time: f64, framing: Framing) -> usize {
+        let time = time.max(0.0);
+        let i = self.items.partition_point(|k| k.time < time);
+        // Nearest candidates: i - 1 (before) and i (at or after).
+        let near = [i.checked_sub(1), Some(i)]
+            .into_iter()
+            .flatten()
+            .filter(|&j| j < self.items.len() && (self.items[j].time - time).abs() < MIN_GAP)
+            .min_by(|&a, &b| (self.items[a].time - time).abs().total_cmp(&(self.items[b].time - time).abs()));
+        if let Some(j) = near {
+            self.items[j].framing = framing;
+            return j;
+        }
+        self.items.insert(i, Keyframe { time, framing, curve: Curve::Smooth });
+        i
+    }
+
+    /// Index of the keyframe nearest to `t`, if it is within `tolerance` seconds.
+    pub fn nearest_within(&self, t: f64, tolerance: f64) -> Option<usize> {
+        self.items
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| (k.time - t).abs() <= tolerance)
+            .min_by(|a, b| (a.1.time - t).abs().total_cmp(&(b.1.time - t).abs()))
+            .map(|(i, _)| i)
+    }
+
+    /// Time of the last keyframe more than `margin` seconds before `t`.
+    pub fn previous_time(&self, t: f64, margin: f64) -> Option<f64> {
+        self.items.iter().rev().map(|k| k.time).find(|&kt| kt < t - margin)
+    }
+
+    /// Time of the first keyframe more than `margin` seconds after `t`.
+    pub fn next_time(&self, t: f64, margin: f64) -> Option<f64> {
+        self.items.iter().map(|k| k.time).find(|&kt| kt > t + margin)
+    }
+
+    /// Removes all the keyframes.
+    pub fn clear(&mut self) {
+        self.items.clear();
+    }
+
+    /// Removes a keyframe; out of range is ignored.
+    pub fn remove(&mut self, index: usize) {
+        if index < self.items.len() {
+            self.items.remove(index);
+        }
+    }
+
+    /// Moves a keyframe in time, keeping the order: the time is clamped to stay `MIN_GAP`
+    /// away from its neighbours (and not before 0). Returns the time actually set.
+    pub fn move_to(&mut self, index: usize, new_time: f64) -> Option<f64> {
+        let current = self.items.get(index)?.time;
+        let low = if index > 0 { self.items[index - 1].time + MIN_GAP } else { 0.0 };
+        let high = if index + 1 < self.items.len() { self.items[index + 1].time - MIN_GAP } else { f64::INFINITY };
+        if low > high || !new_time.is_finite() {
+            return Some(current);
+        }
+        let t = new_time.clamp(low, high);
+        self.items[index].time = t;
+        Some(t)
+    }
+
+    pub fn set_curve(&mut self, index: usize, curve: Curve) {
+        if let Some(k) = self.items.get_mut(index) {
+            k.curve = curve;
+        }
+    }
+
+    /// Framing at `t`. `None` without keyframes; before the first and after the last
+    /// keyframe, the framing of that keyframe.
+    pub fn framing_at(&self, t: f64) -> Option<Framing> {
+        let n = self.items.len();
+        let first = self.items.first()?;
+        let last = self.items.last()?;
+        if t <= first.time || n == 1 {
+            return Some(first.framing);
+        }
+        if t >= last.time {
+            return Some(last.framing);
+        }
+        let k = self.items.partition_point(|x| x.time <= t) - 1; // segment k -> k + 1
+        let (a, b) = (&self.items[k], &self.items[k + 1]);
+        let u = (t - a.time) / (b.time - a.time);
+
+        // Channels per keyframe: yaw unwrapped along the whole sequence (each step takes the
+        // shortest way, so Hermite neighbours are consistent), pitch, roll, ln(fov).
+        let mut ch: Vec<[f64; 4]> = Vec::with_capacity(n);
+        let mut prev_yaw = 0.0;
+        for (i, x) in self.items.iter().enumerate() {
+            let raw = x.framing.yaw as f64;
+            let yaw = if i == 0 { raw } else { prev_yaw + wrap180(raw - prev_yaw) };
+            prev_yaw = yaw;
+            ch.push([yaw, x.framing.pitch as f64, x.framing.roll as f64, (x.framing.fov as f64).ln()]);
+        }
+
+        let mut v = [0.0; 4];
+        if a.curve.is_continuous() {
+            let h = b.time - a.time;
+            let before = (k > 0 && self.items[k - 1].curve.is_continuous()).then(|| self.items[k - 1].time);
+            let after = (k + 2 < n && self.items[k + 1].curve.is_continuous()).then(|| self.items[k + 2].time);
+            // The tangent at a keyframe is the same seen from both segments (velocity continuous):
+            // classic Catmull-Rom if either segment touching it is ContinuousElastic, else monotone.
+            let elastic_at = |i: usize| {
+                self.items[i].curve == Curve::ContinuousElastic || (i > 0 && self.items[i - 1].curve == Curve::ContinuousElastic)
+            };
+            let tangent = |i: usize, d0: f64, d1: f64, h0: f64, h1: f64| {
+                if elastic_at(i) { catmull_rom_tangent(d0, d1, h0, h1) } else { monotone_tangent(d0, d1, h0, h1) }
+            };
+            let (u2, u3) = (u * u, u * u * u);
+            let (h00, h10, h01, h11) = (2.0 * u3 - 3.0 * u2 + 1.0, u3 - 2.0 * u2 + u, -2.0 * u3 + 3.0 * u2, u3 - u2);
+            for j in 0..4 {
+                let d = (ch[k + 1][j] - ch[k][j]) / h;
+                // Tangent at the start / end of this segment; zero (ease-like) where the
+                // neighbouring segment is not Continuous or there is no neighbour: positions
+                // never jump, and the velocity is continuous wherever both sides are Continuous.
+                let m0 = match before {
+                    Some(tp) => {
+                        let hp = a.time - tp;
+                        tangent(k, (ch[k][j] - ch[k - 1][j]) / hp, d, hp, h)
+                    }
+                    None => 0.0,
+                };
+                let m1 = match after {
+                    Some(tn) => {
+                        let hn = tn - b.time;
+                        tangent(k + 1, d, (ch[k + 2][j] - ch[k + 1][j]) / hn, h, hn)
+                    }
+                    None => 0.0,
+                };
+                v[j] = h00 * ch[k][j] + h10 * h * m0 + h01 * ch[k + 1][j] + h11 * h * m1;
+            }
+        } else {
+            let s = a.curve.ease(u);
+            for j in 0..4 {
+                v[j] = ch[k][j] + (ch[k + 1][j] - ch[k][j]) * s;
+            }
+        }
+        Some(Framing { yaw: wrap180(v[0]) as f32, pitch: v[1] as f32, roll: v[2] as f32, fov: v[3].exp() as f32 })
+    }
+}
+
+impl<'a> IntoIterator for &'a Keyframes {
+    type Item = &'a Keyframe;
+    type IntoIter = std::slice::Iter<'a, Keyframe>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.iter()
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    fn f(yaw: f32, pitch: f32, roll: f32, fov: f32) -> Framing {
+        Framing { yaw, pitch, roll, fov }
+    }
+
+    fn two(curve: Curve) -> Keyframes {
+        let mut k = Keyframes::new();
+        k.set(0.0, f(0.0, 0.0, 0.0, 100.0));
+        k.set(2.0, f(40.0, 20.0, 10.0, 100.0));
+        k.set_curve(0, curve);
+        k
+    }
+
+    fn near(a: f32, b: f32) {
+        assert!((a - b).abs() < 1e-3, "{a} != {b}");
+    }
+
+    #[test]
+    fn lookup_near_previous_next() {
+        let mut k = Keyframes::new();
+        for t in [1.0, 3.0, 7.0] {
+            k.set(t, f(0.0, 0.0, 0.0, 100.0));
+        }
+        assert_eq!(k.nearest_within(3.03, 0.04), Some(1));
+        assert_eq!(k.nearest_within(3.05, 0.04), None);
+        assert_eq!(k.previous_time(3.0, 0.04), Some(1.0));
+        assert_eq!(k.previous_time(3.5, 0.04), Some(3.0));
+        assert_eq!(k.previous_time(1.0, 0.04), None);
+        assert_eq!(k.next_time(3.0, 0.04), Some(7.0));
+        assert_eq!(k.next_time(0.0, 0.04), Some(1.0));
+        assert_eq!(k.next_time(7.0, 0.04), None);
+        // a position a frame after a keyframe (where a jump lands) still counts as "on it"
+        assert_eq!(k.previous_time(3.033, 0.04), Some(1.0));
+        assert_eq!(k.next_time(2.97, 0.04), Some(7.0)); // 3.0 is within the margin
+        k.clear();
+        assert!(k.is_empty());
+    }
+
+    #[test]
+    fn empty_and_outside() {
+        assert!(Keyframes::new().framing_at(1.0).is_none());
+        let k = two(Curve::Linear);
+        assert_eq!(k.framing_at(-5.0).unwrap(), f(0.0, 0.0, 0.0, 100.0));
+        assert_eq!(k.framing_at(9.0).unwrap(), f(40.0, 20.0, 10.0, 100.0));
+    }
+
+    #[test]
+    fn yaw_takes_the_shortest_way() {
+        let mut k = Keyframes::new();
+        k.set(0.0, f(170.0, 0.0, 0.0, 100.0));
+        k.set(2.0, f(-170.0, 0.0, 0.0, 100.0));
+        k.set_curve(0, Curve::Linear);
+        near(k.framing_at(1.0).unwrap().yaw, 180.0);
+        near(k.framing_at(0.5).unwrap().yaw, 175.0);
+        near(k.framing_at(1.5).unwrap().yaw, -175.0);
+        // The other direction.
+        let mut k = Keyframes::new();
+        k.set(0.0, f(-170.0, 0.0, 0.0, 100.0));
+        k.set(2.0, f(170.0, 0.0, 0.0, 100.0));
+        k.set_curve(0, Curve::Linear);
+        near(k.framing_at(0.5).unwrap().yaw, -175.0);
+    }
+
+    #[test]
+    fn fov_is_geometric() {
+        let mut k = Keyframes::new();
+        k.set(0.0, f(0.0, 0.0, 0.0, 50.0));
+        k.set(2.0, f(0.0, 0.0, 0.0, 200.0));
+        k.set_curve(0, Curve::Linear);
+        near(k.framing_at(1.0).unwrap().fov, 100.0);
+    }
+
+    #[test]
+    fn curve_endpoints_and_midpoint() {
+        // (curve, expected progress at the middle)
+        for (c, mid) in [
+            (Curve::Linear, 0.5),
+            (Curve::Smooth, 0.5),
+            (Curve::Quick, 0.5),
+            (Curve::EaseIn, 0.25),
+            (Curve::EaseOut, 0.75),
+        ] {
+            assert_eq!(c.ease(0.0), 0.0);
+            assert_eq!(c.ease(1.0), 1.0);
+            assert!((c.ease(0.5) - mid).abs() < 1e-12, "{c:?}");
+            let k = two(c);
+            near(k.framing_at(1.0).unwrap().yaw, 40.0 * mid as f32);
+        }
+        // Quick is a stronger S: flatter than Smooth near the ends, steeper in the middle.
+        assert!(Curve::Quick.ease(0.1) < Curve::Smooth.ease(0.1));
+        assert!(Curve::Quick.ease(0.4) < Curve::Smooth.ease(0.4));
+        let mid = |c: Curve| c.ease(0.55) - c.ease(0.45);
+        assert!(mid(Curve::Quick) > mid(Curve::Smooth));
+    }
+
+    #[test]
+    fn cut_holds_then_jumps() {
+        let mut k = two(Curve::Cut);
+        k.set(4.0, f(-90.0, 0.0, 0.0, 100.0));
+        assert_eq!(k.framing_at(0.0).unwrap().yaw, 0.0);
+        assert_eq!(k.framing_at(1.999).unwrap().yaw, 0.0);
+        assert_eq!(k.framing_at(2.0).unwrap().yaw, 40.0);
+        // The keyframe at 2 s was the last one, so its segment is Smooth: it moves towards -90.
+        assert!(k.framing_at(3.0).unwrap().yaw < 40.0);
+    }
+
+    #[test]
+    fn continuous_passes_through_keyframes_without_overshoot() {
+        let mut k = Keyframes::new();
+        for (t, y) in [(0.0, 0.0), (1.0, 10.0), (1.5, 11.0), (4.0, 40.0), (5.0, 41.0)] {
+            k.set(t, f(y, 0.0, 0.0, 100.0));
+        }
+        for i in 0..k.len() {
+            k.set_curve(i, Curve::Continuous);
+        }
+        for x in k.iter() {
+            near(k.framing_at(x.time).unwrap().yaw, x.framing.yaw);
+        }
+        let mut last = f32::MIN;
+        for i in 0..=5000 {
+            let y = k.framing_at(i as f64 * 0.001).unwrap().yaw;
+            assert!(y >= last - 1e-4, "not monotone at {i}: {y} < {last}");
+            last = y;
+        }
+        // Between two keyframes the value stays inside their range.
+        for i in 1000..=1500 {
+            let y = k.framing_at(i as f64 * 0.001).unwrap().yaw;
+            assert!((10.0 - 1e-4..=11.0 + 1e-4).contains(&y), "{y}");
+        }
+    }
+
+    #[test]
+    fn continuous_is_c1_at_interior_keyframes() {
+        let mut k = Keyframes::new();
+        // Not monotone, uneven spacing.
+        for (t, y, p) in [(0.0, 0.0, 5.0), (1.0, 10.0, -5.0), (3.0, 30.0, 8.0), (4.0, 35.0, 8.5)] {
+            k.set(t, f(y, p, 0.0, 100.0));
+        }
+        for i in 0..k.len() {
+            k.set_curve(i, Curve::Continuous);
+        }
+        let e = 1e-4;
+        for t in [1.0, 3.0] {
+            let at = |x: f64| k.framing_at(x).unwrap();
+            let left = (at(t).yaw - at(t - e).yaw) as f64 / e;
+            let right = (at(t + e).yaw - at(t).yaw) as f64 / e;
+            assert!((left - right).abs() < 0.05, "yaw t={t}: {left} vs {right}");
+            let left = (at(t).pitch - at(t - e).pitch) as f64 / e;
+            let right = (at(t + e).pitch - at(t).pitch) as f64 / e;
+            assert!((left - right).abs() < 0.05, "pitch t={t}: {left} vs {right}");
+        }
+    }
+
+    #[test]
+    fn continuous_elastic_overshoots_and_stays_c1() {
+        let mut k = Keyframes::new();
+        // the view turns right, holds, turns back: classic Catmull-Rom goes past 10 in the middle
+        // (the monotone one would stay flat at 10 between 1 and 2 s)
+        for (t, y) in [(0.0, 0.0), (1.0, 10.0), (2.0, 10.0), (3.5, 0.0), (5.0, 5.0)] {
+            k.set(t, f(y, 0.0, 0.0, 100.0));
+        }
+        for i in 0..k.len() {
+            k.set_curve(i, Curve::ContinuousElastic);
+        }
+        for x in k.iter() {
+            near(k.framing_at(x.time).unwrap().yaw, x.framing.yaw);
+        }
+        let peak = (1000..=2000).map(|i| k.framing_at(i as f64 * 0.001).unwrap().yaw).fold(f32::MIN, f32::max);
+        assert!(peak > 10.5, "classic Catmull-Rom should go past 10 here: {peak}");
+        let e = 1e-4;
+        for t in [1.0, 2.0, 3.5] {
+            let at = |x: f64| k.framing_at(x).unwrap().yaw as f64;
+            let (left, right) = ((at(t) - at(t - e)) / e, (at(t + e) - at(t)) / e);
+            assert!((left - right).abs() < 0.1, "t={t}: {left} vs {right}");
+        }
+    }
+
+    #[test]
+    fn continuous_next_to_other_curves_does_not_jump() {
+        let mut k = Keyframes::new();
+        for (t, y) in [(0.0, 0.0), (1.0, 10.0), (2.0, 30.0)] {
+            k.set(t, f(y, 0.0, 0.0, 100.0));
+        }
+        k.set_curve(0, Curve::Continuous);
+        k.set_curve(1, Curve::Linear);
+        near(k.framing_at(1.0).unwrap().yaw, 10.0);
+        near(k.framing_at(0.999999).unwrap().yaw, 10.0);
+    }
+
+    #[test]
+    fn set_updates_or_inserts_with_smooth_curve() {
+        let mut k = Keyframes::new();
+        assert_eq!(k.set(1.0, f(1.0, 0.0, 0.0, 90.0)), 0);
+        assert_eq!(k.set(5.0, f(2.0, 0.0, 0.0, 90.0)), 1);
+        assert_eq!(k.iter().map(|x| x.curve).collect::<Vec<_>>(), [Curve::Smooth, Curve::Smooth]);
+        k.set_curve(0, Curve::Linear);
+        // Within half a frame: update, same count, time and curve kept.
+        assert_eq!(k.set(1.01, f(9.0, 0.0, 0.0, 90.0)), 0);
+        assert_eq!(k.len(), 2);
+        assert_eq!(k.get(0).unwrap().time, 1.0);
+        assert_eq!(k.get(0).unwrap().framing.yaw, 9.0);
+        assert_eq!(k.get(0).unwrap().curve, Curve::Linear);
+        // Between: Smooth towards the next one, the keyframe before keeps its curve.
+        assert_eq!(k.set(3.0, f(5.0, 0.0, 0.0, 90.0)), 1);
+        assert_eq!(k.get(1).unwrap().curve, Curve::Smooth);
+        assert_eq!(k.get(0).unwrap().curve, Curve::Linear);
+        // At the end: Smooth. Before the first: Smooth.
+        assert_eq!(k.set(8.0, f(0.0, 0.0, 0.0, 90.0)), 3);
+        assert_eq!(k.get(3).unwrap().curve, Curve::Smooth);
+        assert_eq!(k.set(0.0, f(0.0, 0.0, 0.0, 90.0)), 0);
+        assert_eq!(k.get(0).unwrap().curve, Curve::Smooth);
+        assert_eq!(k.len(), 5);
+        k.remove(0);
+        assert_eq!(k.len(), 4);
+    }
+
+    #[test]
+    fn move_to_clamps_between_neighbours() {
+        let mut k = Keyframes::new();
+        for t in [1.0, 2.0, 3.0] {
+            k.set(t, f(t as f32, 0.0, 0.0, 90.0));
+        }
+        let t = k.move_to(1, 9.0).unwrap();
+        assert!(t < 3.0 && t > 2.9);
+        let t = k.move_to(1, -9.0).unwrap();
+        assert!(t > 1.0 && t < 1.1);
+        assert_eq!(k.move_to(0, -3.0), Some(0.0));
+        assert!((k.move_to(2, 50.0).unwrap() - 50.0).abs() < 1e-12);
+        assert!(k.move_to(7, 1.0).is_none());
+        let times: Vec<f64> = k.iter().map(|x| x.time).collect();
+        assert!(times.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn from_vec_sorts_and_filters() {
+        let kf = |t: f64| Keyframe { time: t, framing: f(0.0, 0.0, 0.0, 90.0), curve: Curve::Smooth };
+        let k = Keyframes::from_vec(vec![kf(3.0), kf(1.0), kf(1.001), kf(f64::NAN), kf(-1.0)]);
+        assert_eq!(k.iter().map(|x| x.time).collect::<Vec<_>>(), [1.0, 3.0]);
+    }
+}

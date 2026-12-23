@@ -1,0 +1,512 @@
+# Gyrex, English (reference language: a missing message in the others falls back to this one)
+
+## Common
+
+# Separator between the integer and the decimal part of numbers
+decimal-separator = .
+# Buttons that open a dialog to pick a file or folder
+common-choose = Choose…
+# Stops a copy or an export in progress
+common-cancel = Cancel
+common-close = Close
+common-no = No
+common-yes-stop = Yes, stop
+# Part of a progress line, after " · "
+common-time-left = { $time } left
+common-view-drag-hint = drag to look around, mouse wheel to zoom
+
+## File menu
+
+menu-file = File
+menu-file-open-video = Open video…
+menu-file-open-folder = Open folder…
+menu-file-import = Import…
+menu-file-settings = Settings…
+menu-file-quit = Quit
+
+## View menu
+
+menu-view = View
+menu-view-stabilization = Stabilization (G)
+# Also in the settings panel over the video
+menu-view-dynamic-seam = Dynamic seam (K)
+menu-view-show-seam = Show the seam (J)
+menu-view-format = Aspect ratio
+menu-view-panel = Settings panel
+menu-view-color = Color adjustments…
+menu-view-camera-info = Camera info…
+menu-view-planet = Little planet
+menu-view-tunnel = Tunnel
+menu-view-reset = Reset view (0)
+
+## Framing menu
+
+menu-framing = Framing
+menu-framing-add = Add/update keyframe
+menu-framing-remove-here = Remove the keyframe here
+menu-framing-previous = Previous keyframe
+menu-framing-next = Next keyframe
+menu-framing-clear = Remove all keyframes…
+
+## Export menu
+
+menu-export = Export
+# "Range" is the part of the video marked for export
+menu-export-mark-in = Set range start
+menu-export-mark-out = Set range end
+# Also in the context menu of the timeline
+range-remove = Remove range
+menu-export-range = Export range…
+menu-export-range-disabled = mark a range first (I and O)
+menu-export-all = Export whole video…
+
+## Main window
+
+# Title of the file dialog
+app-open-video-title = Open 360 video
+# Name of a file type filter
+app-video-filter = Insta360 videos
+# Title of the folder dialog
+app-open-folder-title = Video folder
+app-library-title =
+    { $folder }  ({ $count ->
+        [one] { $count } video
+       *[other] { $count } videos
+    })
+app-exporting = Export in progress: the player resumes when it is done
+app-clear-keyframes-title = Remove all keyframes
+app-clear-keyframes-question =
+    { $count ->
+        [one] Remove the only keyframe of this video?
+       *[other] Remove all { $count } keyframes of this video?
+    }
+app-clear-keyframes-yes = Yes, remove them
+
+## Start screen
+
+welcome-intro =
+    Drag a video or a folder here, or choose one from disk.
+    The original .insv from the Insta360 ONE X2 or an .mp4 will do.
+# Keyboard shortcut, with the key names of the language
+welcome-open-file-shortcut = Ctrl+O
+welcome-open-folder-shortcut = Ctrl+Shift+O
+welcome-pick-video = Choose a video from the list on the left
+
+## Player
+
+player-pause = Pause (space)
+player-play = Play (space)
+player-preparing = Preparing the video…
+# The range to export: start, end and length
+player-range = range { $start } { $arrow } { $end }  ({ $length })
+player-range-hint = to export: I = start, O = end
+player-range-remove-hint = remove range
+player-mute = Mute (M)
+player-no-audio = no audio
+player-zoom-all = whole video
+player-zoom-in = zoom into the timeline (Ctrl + mouse wheel)
+player-zoom-out = zoom out of the timeline
+player-view-closer = zoom in by 1° (Shift + wheel or slider: fine zoom)
+player-view-wider = zoom out by 1° (Shift + wheel or slider: fine zoom)
+# In the information strip over the video
+player-keyframes = keyframes: { $count }
+player-free-view = free view: F saves it as a keyframe, Play goes back to the keyframes
+# Frames not shown because the computer was late
+player-dropped = dropped { $count }
+player-panel-title = Settings
+player-panel-close = close (reopen it from the View menu)
+player-stabilize = Stabilize (G)
+player-syncing = syncing…
+player-synced = gyroscope synced ({ $offset } ms)
+player-synced-hint =
+    { $points ->
+        [one] gyroscope ↔ video offset measured on { $points } segment
+       *[other] gyroscope ↔ video offset measured on { $points } segments
+    }
+player-synced-file-hint = gyroscope ↔ video offset computed from the times in the file
+player-sync-default = default sync
+player-sync-failed = automatic sync failed: { $reason }
+player-no-gyro = no gyroscope data: stabilization not available
+player-format = Aspect ratio
+player-dynamic-seam-hint = aligns the two lenses on the seam frame by frame
+# Notice over the video
+player-seam-on = Dynamic seam ON
+player-seam-off = Dynamic seam OFF
+player-sync-preview = preview: default sync
+player-sync-no-gyro = no gyroscope data
+player-sync-little-motion = too little motion to measure
+
+## Aspect ratios and stabilization
+
+# The view takes the whole window
+aspect-free = Free
+aspect-portrait-menu = 9:16 (Reels, Stories)
+aspect-feed-menu = 4:5 (Instagram feed)
+aspect-landscape-hint = horizontal: YouTube, TV, editing
+aspect-portrait-hint = vertical: Reels, Stories, TikTok, Shorts
+aspect-feed-hint = vertical: Instagram feed posts
+aspect-square-hint = square: square posts
+# Stabilization mode
+stabilization-off = Off
+stabilization-horizon = Horizon
+stabilization-locked = Locked
+
+## Timeline
+
+# Names of the transition curves between keyframes
+timeline-curve-smooth = Smooth
+timeline-curve-linear = Linear
+timeline-curve-ease-in = Ease in
+timeline-curve-ease-out = Ease out
+timeline-curve-quick = Quick
+timeline-curve-cut = Hard cut
+timeline-curve-continuous = Continuous
+# Overshoots and comes back
+timeline-curve-back = Overshoot
+timeline-curve-elastic = Elastic
+timeline-curve-continuous-elastic = Continuous elastic
+# Header of the context menu: the clicked time
+timeline-menu-at-time = at { $time }
+timeline-mark-in-here = Set start here
+timeline-mark-out-here = Set end here
+timeline-add-keyframe-here = Add keyframe here
+timeline-export-range = Export this range…
+timeline-overview-hint = visible part: click or drag to move it, double-click for the whole video
+timeline-keyframe-at = keyframe at { $time }
+timeline-keyframe-go = Go to keyframe
+timeline-keyframe-remove = Remove keyframe
+timeline-keyframe-curve = Curve to the next keyframe
+timeline-zoom-hint = Ctrl + mouse wheel to zoom in
+
+## Camera
+
+# Credit of the photo: author, licence, source
+camera-credit-image = Image: { $credit }
+camera-credit-photo = Photo: { $credit }
+camera-lenses-factory = factory calibration
+camera-lenses-default = default calibration
+camera-rotation-default = default (from the reference ONE X2)
+camera-rotation-running = measuring…
+camera-rotation-measured =
+    measured on { $date } from { $videos ->
+        [one] { $videos } video
+       *[other] { $videos } videos
+    } ({ $frames ->
+        [one] { $frames } frame
+       *[other] { $frames } frames
+    }): { $x }°, { $y }°, { $z }°
+# Added after the measurement
+camera-rotation-refining = (improves with the next videos)
+camera-rotation-failed = measurement failed: { $error }
+camera-badge-hint = Camera info
+# Title of the window
+camera-title = Camera info
+camera-no-video = No video open.
+# The file does not say the model, serial number or firmware
+camera-unknown = not given
+camera-model = Model
+camera-serial = Serial number
+camera-lenses = Lenses
+camera-lenses-from-file = factory calibration (from the file)
+camera-lenses-measured = default values (measured on a ONE X2)
+camera-rotation = Rotation between the lenses
+camera-no-calibration =
+    The file has no readable calibration:
+    the seam between the lenses may be less accurate.
+
+## Video list
+
+# Date and time of a recording; day and month have two digits
+library-date = { $year }-{ $month }-{ $day } { $time }
+
+## Export window
+
+# Title of the window
+export-title = Export
+export-button = Export
+export-video = Video:
+export-what = Export:
+export-what-range = Range
+export-what-range-disabled = no range marked: use I and O, or right-click the timeline
+export-what-all = Whole video
+export-span = { $start } { $arrow } { $end }  (length { $length })
+export-format = Format:
+export-format-flat = Flat
+export-note-spherical = Navigable 360 video: watch it by turning the view on YouTube, with a headset or in VLC (spherical metadata included). It contains everything around you; it is not suited to editing.
+export-note-keyframes = Normal video with a framing that MOVES, following the keyframes of the timeline and their curves. Vertical and square shapes use the same zoom as the fixed framing: the same area of the scene as the 16:9 of the player.
+export-note-fixed = Normal video with a FIXED framing for the whole range, the one chosen below. For a framing that moves, add keyframes in the player (F): if there are any, they are followed.
+export-shape = Shape:
+export-shape-cropped = the central part of the framing, at the same zoom, cut at the sides
+export-resolution = Resolution:
+export-framing = Framing:
+export-framing-follows =
+    { $count ->
+        [one] follows { $count } keyframe
+       *[other] follows { $count } keyframes
+    }
+export-framing-follows-hint = for a fixed framing, remove the keyframes in the player
+export-framing-take = Take from player
+export-framing-take-hint = copies the framing now shown in the player
+export-framing-take-same = same as the player
+export-codec-h264-hint = plays everywhere (phones, TVs, YouTube)
+export-codec-h265-hint = files about half the size, less compatible
+export-quality = Quality:
+export-quality-high = High
+export-quality-high-hint = more detail, larger file
+export-quality-medium = Medium
+export-quality-medium-hint = smaller file
+export-speed = Speed:
+export-speed-cpu = Slow, smaller files
+export-speed-cpu-hint = x264/x265 on the processor: the best compression
+export-speed-gpu = Fast, on the graphics card
+export-speed-gpu-hint = faster (up to about twice), somewhat larger files at the same quality
+export-speed-gpu-unavailable = encoding on the graphics card is not available on this computer
+export-stabilization = Stabilization:
+export-stabilization-unavailable = this video has no gyroscope data
+export-seam = Seam:
+export-dynamic-seam = Dynamic seam
+export-file = File:
+# Title of the file dialog
+export-save-title = Save the exported video
+# Name of a file type filter
+export-mp4-filter = MP4 videos
+export-file-exists = the file already exists: it will be overwritten
+export-in-progress = export in progress
+export-choose-output = choose the output file
+export-starting = Preparing…
+export-finishing = Closing the file…
+export-frame = Frame { $done } of { $total }
+export-stop-question = Stop the export?
+export-done = Exported: { $name } · { $size } · in { $time }
+export-open = Open in the system player
+export-cancelled = Export canceled
+export-failed = Export stopped: { $error }
+export-preview = Preview
+export-preview-exported-to = exported up to { $time }
+export-preview-no-video = no video
+export-preview-keyframes-hint = framing from the keyframes
+export-preview-follows = the framing follows the keyframes
+export-preview-spherical = all around, in a 2:1 rectangle
+export-preview-frame = shows the frame of the player
+
+## Import window
+
+# Title of the window
+import-title = Import
+import-button = Import
+import-same-folder = source and destination are the same folder
+import-no-space = not enough space in the destination: { $needed } needed, { $free } free
+import-preview-unavailable =
+    preview not available:
+    { $error }
+import-preview-placeholder =
+    Click a thumbnail
+    to preview it
+import-preview-close = close the preview
+import-source = Source
+# Title of the folder dialog
+import-source-title = Camera or microSD folder
+import-source-none = No camera or microSD found: connect it or choose the folder.
+import-source-card = { $volume } (camera/microSD) — { $path }
+import-destination = Destination
+import-destination-change = Change…
+# Title of the folder dialog, also in the settings
+import-destination-title = Folder for the imported videos
+# Also in the settings
+import-destination-none = not chosen yet
+import-no-videos = no VID_*.insv videos in this folder
+import-select = Select:
+import-select-all = All
+import-select-new = New
+import-select-new-hint = the ones not yet in the destination
+import-select-none = None
+import-count =
+    { $total ->
+        [one] { $total } video
+       *[other] { $total } videos
+    }
+import-count-imported =
+    { $total ->
+        [one] { $total } video
+       *[other] { $total } videos
+    } · { $imported } already imported
+import-note-imported = already imported
+import-note-previewing = previewing
+import-check-hint = import this video
+import-row-hint = preview
+import-copying = Copying { $index } of { $total } · { $name }
+import-verifying = Checking { $index } of { $total } · { $name }
+import-stop-question = Stop the copy?
+import-selected = { $count } selected · { $size }
+import-small = Include the small files too (LRV)
+import-small-hint = Low-resolution copies made by the camera: they make the timeline and previews faster. They take about 40% more space.
+import-verify = Check the copied files
+import-verify-hint = Reads every file from the camera again and compares it with the copy: finds and fixes transfer errors. The import takes about twice as long.
+import-disabled-destination = choose the destination folder first
+import-disabled-selection = no video selected
+import-done =
+    { $copied ->
+        [one] Imported { $copied } video
+       *[other] Imported { $copied } videos
+    } · { $size } · in { $time }
+# Added after the outcome of the copy
+import-done-skipped = ({ $skipped } already there, skipped)
+import-done-repaired =
+    { $files ->
+        [one] { $files } file fixed by the check
+       *[other] { $files } files fixed by the check
+    }
+import-cancelled =
+    { $copied ->
+        [one] Copy canceled: { $copied } video copied
+       *[other] Copy canceled: { $copied } videos copied
+    }
+import-failed = Copy stopped: { $error }
+import-show-folder = Show in the list
+
+## Settings window
+
+settings-title = Settings
+# Name of this language, written in the language itself: it appears in the list of languages
+language-name = English
+settings-language = Language
+settings-language-system = Same as the system
+settings-card = Graphics card
+settings-card-auto = Automatic
+settings-card-hint = decodes and draws the videos
+settings-card-own = { $name } · { $free } of { $total } GB free
+settings-card-shared = { $name } · computer memory, { $free } of { $total } GB free
+settings-card-in-use = in use now: { $name }
+settings-card-restart = The new card is used from the next start
+settings-startup = On startup
+settings-reopen-last = Reopen the last folder and video
+settings-reopen-last-hint = the video reopens from the beginning, paused
+settings-remember-view = Remember viewing preferences
+settings-remember-view-hint =
+    stabilization, dynamic seam, volume and mute, settings panel:
+    if unchecked, the defaults are used at startup
+settings-import = Import
+settings-destination = Destination folder:
+settings-reset-question = Restore the default values?
+settings-reset-yes = Yes, restore
+settings-reset = Restore defaults
+settings-reset-hint =
+    viewing preferences and startup options;
+    the destination folder is kept
+settings-file = file: { $path }
+settings-file-hint = settings are saved automatically
+
+## Errors: files and video
+
+error-open-file = could not open the file: { $error }
+error-read = read error: { $error }
+error-write = write error: { $error }
+error-create-path = could not create { $path }: { $error }
+error-write-path = could not write { $path }: { $error }
+error-read-folder = could not read the folder { $path }: { $error }
+error-durations-thread = could not start the thread for the durations: { $error }
+error-no-video-stream = no video stream in the file
+error-codec-parameters = invalid codec parameters: { $error }
+error-video-decoder = video decoder not available: { $error }
+error-video-seek = could not seek in the video: { $error }
+error-decode = decoding error: { $error }
+error-image-sizes = the two images have incompatible sizes
+error-decode-thread = could not start the decoding thread: { $error }
+error-frame-not-found = frame not found
+error-no-frame-decoded = no frame decoded
+error-color-unavailable = color conversion not available: { $error }
+error-color = color conversion error: { $error }
+error-hw-download = copy from the graphics card failed: { $error }
+error-seam-thread = could not start the seam thread: { $error }
+
+## Errors: audio
+
+error-audio-open = audio: could not open the file: { $error }
+error-audio-decoder = audio: decoder not available: { $error }
+error-audio-seek = audio: could not seek: { $error }
+error-audio-no-device = audio: no output device
+error-audio-config = audio: configuration not available: { $error }
+error-audio-output-open = audio: could not open the output: { $error }
+error-audio-output-start = audio: could not start the output: { $error }
+error-audio-thread = audio: could not start the thread: { $error }
+
+## Errors: camera data and measurements
+
+# The trailer is the data block at the end of a camera file
+error-trailer-invalid = invalid trailer (size { $size })
+error-trailer-record =
+    { $bytes ->
+        [one] record { $id } too long ({ $bytes } byte)
+       *[other] record { $id } too long ({ $bytes } bytes)
+    }
+error-no-trailer = no trailer
+error-no-gyro-data = no gyroscope data
+error-no-exposure = no exposure data
+error-serial-invalid = invalid serial number
+error-data-folder = unknown data folder
+error-serial-unknown = unknown camera serial number
+error-duration-unknown = unknown video duration
+error-no-factory-calibration = the file has no factory lens calibration
+error-measure-busy = a measurement is already running on another video
+error-measure-start = could not start the measurement: { $error }
+error-measure-frames = too few usable frames for the measurement ({ $usable } of { $total }, { $minimum } needed)
+error-measure-interrupted = measurement interrupted
+error-measure-implausible = implausible result ({ $angles }): discarded
+error-measure-no-gain = the measurement does not improve on the default rotation
+
+## Errors: import
+
+error-copy-thread = could not start the copy thread: { $error }
+error-free-space = could not read the free space of { $path }: { $error }
+error-file-name = invalid file name
+error-cannot-read = could not read: { $error }
+error-disk-sync = error writing to disk: { $error }
+error-copy-incomplete =
+    { $written ->
+        [one] incomplete copy ({ $written } byte instead of { $size })
+       *[other] incomplete copy ({ $written } bytes instead of { $size })
+    }
+error-copy-differs = the copy differs from the original and repeated readings do not agree: try another cable or a card reader
+error-rename = could not rename { $path }: { $error }
+
+## Errors: export
+
+error-export-thread = could not start the export thread: { $error }
+error-save-path = could not save { $path }: { $error }
+error-gpu-encoding-unavailable = encoding on the graphics card not available
+error-gpu-memory = not enough memory for the graphics card
+error-gpu = graphics card: { $error }
+error-gpu-read = reading from the GPU: { $error }
+error-export-audio-read = reading the audio: { $error }
+error-export-audio-write = writing the audio: { $error }
+error-export-audio-seek = could not seek in the audio: { $error }
+error-export-encoder-missing = encoder { $name } not available
+error-export-encoder = encoder: { $error }
+error-export-encoder-open = could not open the encoder: { $error }
+error-export-video-stream-create = could not create the video stream: { $error }
+error-export-audio-stream-missing = audio stream not found
+error-export-audio-stream-create = could not create the audio stream: { $error }
+error-export-header = could not write the header: { $error }
+error-export-video-stream-missing = video stream not found
+error-export-encode = encoding: { $error }
+error-export-read = the video cannot be read at { $time }: the file may be damaged
+error-export-gpu-encode = the graphics card could not encode the video ({ $error }). Try again; if it happens again, choose the “Slow” speed, which uses the processor
+error-export-no-frames = no frames to export in this range
+error-export-close = could not close the file: { $error }
+error-export-video-write = writing the video: { $error }
+error-360-metadata = 360 metadata: { $error }
+error-mp4-structure = invalid MP4 structure
+error-mp4-no-moov = moov box not found
+error-mp4-box-too-large = box too large
+error-mp4-no-video-track = video track not found
+error-mp4-empty = empty file
+error-mp4-moov-not-last = the moov box is not at the end of the file
+
+color-title = Color adjustments
+color-saturation = Saturation
+color-contrast = Contrast
+color-shadows = Shadows
+color-compare = Original
+color-compare-hint = hold down to see the colors of the file
+color-reset = Reset
+color-note = For this video only, exports included.

@@ -1,0 +1,49 @@
+[package]
+name = "gyrex"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "360 video player and exporter for Insta360 cameras"
+
+[dependencies]
+cpal = "0.18.2"
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
+egui-phosphor = "0.15"
+ffmpeg-next = "9.1.0"
+glam = "0.34.3"
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
+i18n-embed-fl = "0.10"
+# already used by eframe (same version): PNG of the camera photos
+image = { version = "0.25", default-features = false, features = ["png"] }
+libc = "0.2.192"
+rfd = "0.18.0"
+rust-embed = "8"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[lints.clippy]
+# records of fixed size read with `chunks_exact`: as clear as `as_chunks`
+chunks_exact_to_as_chunks = "allow"
+
+# `cargo run` optimized too: copying the 8K frames of the X5 is three times too slow without
+[profile.dev]
+opt-level = 2
+
+# Debian/Ubuntu package, built with `cargo deb`
+[package.metadata.deb]
+maintainer = "Mirko La Valle <mirko.lavalle78@gmail.com>"
+copyright = "2026, Mirko La Valle <mirko.lavalle78@gmail.com>"
+extended-description = """\
+360 video player and exporter for Insta360 cameras (.insv files): 360 view \
+with calibrated lenses, gyroscope stabilization, dynamic stitching, import \
+from the camera, 360 or flat export with keyframes."""
+section = "video"
+priority = "optional"
+depends = "$auto"
+assets = [
+    ["target/release/gyrex", "usr/bin/", "755"],
+    ["packaging/gyrex.desktop", "usr/share/applications/", "644"],
+    ["packaging/gyrex.xml", "usr/share/mime/packages/", "644"],
+    ["packaging/gyrex.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["packaging/gyrex-256.png", "usr/share/icons/hicolor/256x256/apps/gyrex.png", "644"],
+]

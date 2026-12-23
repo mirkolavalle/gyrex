@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Gyrex
+GenericName=Lettore e esportazione video 360
+Comment=Guarda, stabilizza ed esporta i video 360 delle camere Insta360
+Exec=gyrex %f
+Icon=gyrex
+Terminal=false
+Categories=AudioVideo;Video;Player;
+MimeType=video/x-insv;
+Keywords=360;insv;video;sferico;
+StartupWMClass=gyrex
