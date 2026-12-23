@@ -105,14 +105,6 @@ impl VideoReader {
     pub fn open(path: &Path, from: f64, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
         Self::start(&find_sources(path)?, from, Hardware::ToMemory, wake)
     }
-
-    /// Like `open`, for who needs only the front lens: if each lens has its own image, only the
-    /// front one is decoded and delivered. Side-by-side videos come as usual, with both.
-    pub fn open_front(path: &Path, from: f64) -> Result<Self, String> {
-        let specs = find_sources(path)?;
-        // the last source is the front lens (`left_right`)
-        Self::start(&specs[specs.len() - 1..], from, Hardware::Background, || {})
-    }
 }
 
 impl VideoReader<Picture> {

@@ -8,7 +8,7 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.1.1), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.1.2), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
@@ -19,8 +19,8 @@ modified.
 - **Watch** `.insv` files in 360° without converting them first: look around, zoom, roll. Zooming all the
   way out gives a "little planet" when looking down, or a tunnel around the sky
   when looking up.
-- **Stabilization** from the camera's gyroscope, with a level horizon or a locked direction. The
-  offset between gyroscope and video is found automatically for each file.
+- **Stabilization** from the camera's gyroscope, with a level horizon or a locked direction, using the
+  timing stored in each file.
 - **Stitching** based on the factory lens calibration stored in the file, plus a dynamic seam that
   adapts frame by frame to nearby objects.
 - **Reframing** with keyframes: direction, zoom and roll, with a choice of easing curves.
@@ -57,7 +57,7 @@ not been tried yet.
 Download the `.deb` and install it from the folder where you saved it:
 
 ```sh
-sudo apt install ./gyrex_0.1.1-1_amd64.deb
+sudo apt install ./gyrex_0.1.2-1_amd64.deb
 ```
 
 Gyrex then appears in the applications menu and opens `.insv` files with a double click. To remove it:
@@ -72,8 +72,8 @@ One file of about 100 MB with FFmpeg inside, nothing to install. It needs a dist
 Ubuntu 24.04 (glibc 2.39 or newer):
 
 ```sh
-chmod +x gyrex-0.1.1-x86_64.AppImage
-./gyrex-0.1.1-x86_64.AppImage
+chmod +x gyrex-0.1.2-x86_64.AppImage
+./gyrex-0.1.2-x86_64.AppImage
 ```
 
 It opens and plays a video on clean Debian 13, Fedora 45 and Arch Linux systems, tried in containers
@@ -106,7 +106,7 @@ files with a double click:
 ```sh
 cargo install cargo-deb
 packaging/build-deb.sh
-sudo apt install ./target/package/debian/gyrex_0.1.1-1_amd64.deb
+sudo apt install ./target/package/debian/gyrex_0.1.2-1_amd64.deb
 ```
 
 `packaging/build-appimage.sh` builds the AppImage; it needs

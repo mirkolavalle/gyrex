@@ -50,10 +50,7 @@ struct Stages<'a> {
 impl<'a> Pipeline<'a> {
     pub fn open(job: &'a Job, cancel: &'a AtomicBool) -> Result<Self, String> {
         let trailer = Trailer::read(&job.video).unwrap_or(None);
-        let mut stabilizer = trailer.as_ref().and_then(Stabilizer::from_trailer);
-        if let (Some(s), Some(offset)) = (&mut stabilizer, job.gyro_offset_ms) {
-            s.set_offset(offset);
-        }
+        let stabilizer = trailer.as_ref().and_then(Stabilizer::from_trailer);
         let reader = SteadyReader::open(&job.video, job.span.0)?;
         let stages = Stages { job, cancel, trailer, stabilizer, timings: Timings::default(), failure: Mutex::new(None) };
         Ok(Self { reader, stages })

@@ -1,5 +1,5 @@
-//! Insta360 trailer at the end of `.insv` files: records read backwards, IMU (`0x300`) and
-//! per-frame exposure (`0x400`).
+//! Insta360 trailer at the end of `.insv` files: records read backwards, among them the camera and
+//! its settings (`0x101`) and the IMU (`0x300`).
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -13,7 +13,6 @@ const FIXED_TAIL: usize = 32 + 4 + 4 + 32;
 pub const ID_INFO: u16 = 0x101;
 pub const ID_THUMBNAIL: u16 = 0x200;
 pub const ID_IMU: u16 = 0x300;
-pub const ID_EXPOSURE: u16 = 0x400;
 
 /// The camera that recorded the file (info record: protobuf with field 1 = serial number,
 /// 2 = model, 3 = firmware).
@@ -48,14 +47,20 @@ pub enum ImuFormat {
     /// (rad/s), 500 Hz.
     Full,
     /// X3, X5: 20-byte entries, u64 microseconds + 6 × u16 with zero at 32768 (accelerometer then
-    /// gyroscope, integers), 1000 Hz; the `0x400` times are in microseconds too. Scales and axes
-    /// measured on the X5.
+    /// gyroscope, integers), 1000 Hz. The full scales are in the info record (`ImuRange`), the
+    /// axes were measured on the X5.
     Compact,
 }
 
-/// Compact format: accelerometer units per g and gyroscope units per degree per second.
-const COMPACT_ACC_PER_G: f64 = 1024.0;
-const COMPACT_GYRO_PER_DEG_S: f64 = 16.4;
+/// Full scale of the integers of the compact format (info record, field 65): what 32768 means.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ImuRange {
+    acc_g: f64,
+    gyro_deg_s: f64,
+}
+
+/// The range in every file seen (X3, X5), for files that do not say it.
+const DEFAULT_IMU_RANGE: ImuRange = ImuRange { acc_g: 32.0, gyro_deg_s: 2000.0 };
 
 /// One IMU reading.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,15 +71,6 @@ pub struct ImuSample {
     pub acc: [f64; 3],
     /// Angular velocity (presumably rad/s).
     pub gyro: [f64; 3],
-}
-
-/// Exposure of a frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Exposure {
-    /// Milliseconds, same clock as the IMU.
-    pub ms: f64,
-    /// Exposure time in seconds.
-    pub duration: f64,
 }
 
 /// Samples of the moving average applied to the accelerometer of the compact format (20 ms at
@@ -104,10 +100,10 @@ fn smooth_acc(samples: &mut [ImuSample], width: usize) {
 /// Measured on the X5 (video motion against the gyroscope): view x = −channel 2,
 /// view y = channel 0, view z = −channel 1, for both sensors; the X2's sensor axes are
 /// view x = −x, y = −z, z = −y, so the X2-equivalent sensor vector is (c2, c1, −c0).
-fn compact_sample(v: &[u8]) -> ImuSample {
+fn compact_sample(v: &[u8], range: ImuRange) -> ImuSample {
     let c = |i: usize| f64::from(u16::from_le_bytes(v[8 + 2 * i..10 + 2 * i].try_into().unwrap())) - 32768.0;
     let x2_axes = |a: f64, b: f64, d: f64| [d, b, -a];
-    let (acc, gyro) = (1.0 / COMPACT_ACC_PER_G, (1.0 / COMPACT_GYRO_PER_DEG_S).to_radians());
+    let (acc, gyro) = (range.acc_g / 32768.0, (range.gyro_deg_s / 32768.0).to_radians());
     let t = u64::from_le_bytes(v[0..8].try_into().unwrap());
     ImuSample {
         ms: t as f64 / 1000.0,
@@ -116,32 +112,26 @@ fn compact_sample(v: &[u8]) -> ImuSample {
     }
 }
 
-/// Looks for the IMU and exposure records in a part of the trailer that is not a chain of records:
-/// a header (u16 id, u32 size) right after a payload that starts with increasing microsecond
-/// times at the expected step (IMU: 20-byte entries ~1 ms apart; exposures: 16-byte entries
-/// 10–100 ms apart).
-fn find_records(data: &[u8]) -> Vec<(u16, Vec<u8>)> {
-    let mut found: Vec<(u16, Vec<u8>)> = Vec::new();
-    for (id, entry, steps) in [(ID_IMU, 20, 300..5_000u64), (ID_EXPOSURE, 16, 10_000..100_000u64)] {
-        let header = id.to_le_bytes();
-        for end in 6..=data.len() {
-            if data[end - 6..end - 4] != header {
-                continue;
-            }
-            let n = u32::from_le_bytes(data[end - 4..end].try_into().unwrap()) as usize;
-            let Some(start) = (end - 6).checked_sub(n) else { continue };
-            if n == 0 || !n.is_multiple_of(entry) || n / entry < 10 {
-                continue;
-            }
-            let payload = &data[start..end - 6];
-            let time = |k: usize| u64::from_le_bytes(payload[k * entry..k * entry + 8].try_into().unwrap());
-            if (1..10).all(|k| time(k) > time(k - 1) && steps.contains(&(time(k) - time(k - 1)))) {
-                found.push((id, payload.to_vec()));
-                break;
-            }
+/// Looks for the IMU record in a part of the trailer that is not a chain of records: a header
+/// (u16 id, u32 size) right after a payload of 20-byte entries that starts with increasing
+/// microsecond times, about 1 ms apart.
+fn find_imu(data: &[u8]) -> Option<Vec<u8>> {
+    const ENTRY: usize = 20;
+    (6..=data.len()).find_map(|end| {
+        if data[end - 6..end - 4] != ID_IMU.to_le_bytes() {
+            return None;
         }
-    }
-    found
+        let n = u32::from_le_bytes(data[end - 4..end].try_into().unwrap()) as usize;
+        let start = (end - 6).checked_sub(n)?;
+        if !n.is_multiple_of(ENTRY) || n / ENTRY < 10 {
+            return None;
+        }
+        let payload = &data[start..end - 6];
+        let time = |k: usize| u64::from_le_bytes(payload[k * ENTRY..k * ENTRY + 8].try_into().unwrap());
+        (1..10)
+            .all(|k| time(k) > time(k - 1) && (300..5_000).contains(&(time(k) - time(k - 1))))
+            .then(|| payload.to_vec())
+    })
 }
 
 /// The first samples look like real IMU entries: milliseconds going up by a few at a time, finite
@@ -269,7 +259,7 @@ impl Trailer {
 
     /// Parses the bytes of the whole trailer (from the start of the records to the magic included).
     /// Records are read backwards from the end; where the chain breaks (the X5 has other data
-    /// mixed in), the IMU and exposure records are looked for by their headers (`find_records`).
+    /// mixed in), the IMU record is looked for by its header (`find_imu`).
     fn from_bytes(data: &[u8], version: u32) -> Result<Self, String> {
         let mut records = Vec::new();
         let mut end = data.len() - FIXED_TAIL;
@@ -288,12 +278,10 @@ impl Trailer {
             end = start;
         }
         records.reverse();
-        if end >= 6 {
-            for (id, record) in find_records(&data[..end]) {
-                if !records.iter().any(|(i, _)| *i == id) {
-                    records.push((id, record));
-                }
-            }
+        if !records.iter().any(|(i, _)| *i == ID_IMU)
+            && let Some(imu) = find_imu(&data[..end])
+        {
+            records.push((ID_IMU, imu));
         }
         Ok(Self { version, records })
     }
@@ -312,8 +300,19 @@ impl Trailer {
         parse_sensor_crop(self.record(ID_INFO)?)
     }
 
+    /// When the first frame of the video was taken, on the clock of the IMU samples (ms).
+    /// Info record: field 24, in the unit of the IMU times, plus the correction of field 28 (ms).
+    pub fn first_frame_ms(&self) -> Option<f64> {
+        let unit = match self.imu_format()? {
+            ImuFormat::Full => 1.0,
+            ImuFormat::Compact => 1000.0,
+        };
+        let (time, correction) = parse_first_frame(self.record(ID_INFO)?)?;
+        Some(time / unit + correction)
+    }
+
     /// Format of the IMU record, if there is one that makes sense.
-    pub fn imu_format(&self) -> Option<ImuFormat> {
+    fn imu_format(&self) -> Option<ImuFormat> {
         self.imu_with_format().map(|(f, _)| f)
     }
 
@@ -341,7 +340,10 @@ impl Trailer {
         if d.len() % 56 == 0 && plausible_imu(&full) {
             return Some((ImuFormat::Full, without_gaps(full)));
         }
-        let mut compact: Vec<ImuSample> = d.chunks_exact(20).map(compact_sample).collect();
+        let mut compact: Vec<ImuSample> = {
+            let range = self.record(ID_INFO).and_then(parse_imu_range).unwrap_or(DEFAULT_IMU_RANGE);
+            d.chunks_exact(20).map(|v| compact_sample(v, range)).collect()
+        };
         if d.len() % 20 != 0 || !plausible_imu(&compact) {
             return None;
         }
@@ -350,21 +352,6 @@ impl Trailer {
         Some((ImuFormat::Compact, compact))
     }
 
-    /// Per-frame exposure (record `0x400`, 16-byte entries), times in milliseconds
-    /// (the compact format writes microseconds).
-    pub fn exposures(&self) -> Vec<Exposure> {
-        let Some(d) = self.record(ID_EXPOSURE) else { return Vec::new() };
-        let micro = self.imu_format() == Some(ImuFormat::Compact);
-        d.chunks_exact(16)
-            .map(|v| {
-                let t = u64::from_le_bytes(v[0..8].try_into().unwrap());
-                Exposure {
-                    ms: if micro { t as f64 / 1000.0 } else { t as f64 },
-                    duration: f64::from_le_bytes(v[8..16].try_into().unwrap()),
-                }
-            })
-            .collect()
-    }
 }
 
 /// A field of a protobuf message: an integer or bytes (doubles and floats as their bits).
@@ -436,6 +423,35 @@ fn parse_camera(info: &[u8]) -> Option<Camera> {
     (!camera.model.is_empty() || !camera.serial.is_empty()).then_some(camera)
 }
 
+/// Fields 24 and 28 of the info record: time of the first frame and its correction in ms (zero if
+/// missing).
+fn parse_first_frame(info: &[u8]) -> Option<(f64, f64)> {
+    let (mut time, mut correction) = (None, 0.0);
+    for (field, value) in fields(info)? {
+        match (field, value) {
+            (24, Value::Number(n)) => time = Some(n as f64),
+            (28, Value::Number(n)) => correction = f64::from_bits(n),
+            _ => {}
+        }
+    }
+    time.filter(|_| f64::is_finite(correction)).map(|t| (t, correction))
+}
+
+/// Field 65 of the info record: a message with 1 = full scale of the accelerometer (g),
+/// 2 = full scale of the gyroscope (degrees per second).
+fn parse_imu_range(info: &[u8]) -> Option<ImuRange> {
+    let Value::Bytes(message) = fields(info)?.into_iter().find(|(f, _)| *f == 65)?.1 else { return None };
+    let mut range = ImuRange { acc_g: 0.0, gyro_deg_s: 0.0 };
+    for (field, value) in fields(message)? {
+        match (field, value) {
+            (1, Value::Number(n)) => range.acc_g = n as f64,
+            (2, Value::Number(n)) => range.gyro_deg_s = n as f64,
+            _ => {}
+        }
+    }
+    (range.acc_g > 0.0 && range.gyro_deg_s > 0.0).then_some(range)
+}
+
 /// Field 27 of the info record: a message with 1, 2 = side of a lens's square of the sensor,
 /// 3, 4 = the part used by the video.
 fn parse_sensor_crop(info: &[u8]) -> Option<SensorCrop> {
@@ -454,6 +470,7 @@ fn parse_sensor_crop(info: &[u8]) -> Option<SensorCrop> {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::insta360::stabilization::Stabilizer;
 
     /// Camera and sensor crop of real files:
     /// `GYREX_VIDEO=/path/a.insv:/path/b.insv cargo test camera_of_real_files -- --ignored --nocapture`
@@ -489,7 +506,7 @@ mod test {
             std::fs::write(&path, file).unwrap();
         };
         let ids = [ID_INFO, ID_THUMBNAIL];
-        let all = vec![(ID_IMU, vec![9; 5000]), (ID_THUMBNAIL, vec![2; 300]), (ID_EXPOSURE, vec![4; 64]), (ID_INFO, vec![1; 40])];
+        let all = vec![(ID_IMU, vec![9; 5000]), (ID_THUMBNAIL, vec![2; 300]), (0x400, vec![4; 64]), (ID_INFO, vec![1; 40])];
         write(&[], &all);
         assert_eq!(Trailer::read(&path).unwrap().unwrap().records, all);
         assert_eq!(Trailer::read_only(&path, &ids).unwrap().unwrap().records, [all[1].clone(), all[3].clone()]);
@@ -528,6 +545,59 @@ mod test {
             files += 1;
         }
         println!("{files} files: some records {some:?}, whole trailer {all:?}");
+    }
+
+    /// Time of the first frame and IMU range, as an X2 (first) and an X5 write them.
+    #[test]
+    fn gyro_fields_from_info() {
+        let mut x2 = vec![0xc0, 0x01, 0xc9, 0x18, 0xe1, 0x01]; // field 24 = 3145, field 28 = -6.0
+        x2.extend_from_slice(&(-6.0f64).to_le_bytes());
+        assert_eq!(parse_first_frame(&x2), Some((3145.0, -6.0)));
+        assert_eq!(parse_first_frame(&x2[..4]), Some((3145.0, 0.0)));
+        assert_eq!(parse_first_frame(&x2[4..]), None);
+        assert_eq!(parse_imu_range(&x2), None);
+        let x5 = [0x8a, 0x04, 5, 0x08, 0x20, 0x10, 0xd0, 0x0f]; // field 65 = { 32, 2000 }
+        assert_eq!(parse_imu_range(&x5), Some(ImuRange { acc_g: 32.0, gyro_deg_s: 2000.0 }));
+        assert_eq!(parse_imu_range(&[0x8a, 0x04, 2, 0x08, 0x20]), None);
+    }
+
+    /// The first frame is on the clock of the samples, whatever the unit of the format.
+    #[test]
+    fn first_frame_on_the_imu_clock() {
+        let info = |time: u64| {
+            let mut d = vec![0xc0, 0x01];
+            let mut n = time;
+            while n >= 0x80 {
+                d.push(n as u8 | 0x80);
+                n >>= 7;
+            }
+            d.push(n as u8);
+            d.extend_from_slice(&[0xe1, 0x01]);
+            d.extend_from_slice(&1.5f64.to_le_bytes());
+            d
+        };
+        let full: Vec<u8> = (0..200u64)
+            .flat_map(|i| {
+                let values = [0.0, 0.0, 1.0, 0.0, 0.0, 0.0f64];
+                (1785 + 2 * i).to_le_bytes().into_iter().chain(values.into_iter().flat_map(f64::to_le_bytes)).collect::<Vec<u8>>()
+            })
+            .collect();
+        let compact: Vec<u8> = (0..200u64)
+            .flat_map(|i| {
+                let values = [32768u16 + 1024, 32768, 32768, 32768, 32768, 32768];
+                (1_785_000 + 1000 * i).to_le_bytes().into_iter().chain(values.into_iter().flat_map(u16::to_le_bytes)).collect::<Vec<u8>>()
+            })
+            .collect();
+        for (imu, time) in [(full, 1900), (compact, 1_900_000)] {
+            let t = Trailer { version: 3, records: vec![(ID_IMU, imu.clone()), (ID_INFO, info(time))] };
+            assert_eq!(t.first_frame_ms(), Some(1901.5));
+            assert!(Stabilizer::from_trailer(&t).is_some());
+            // outside the samples, or not written: no stabilization
+            for other in [info(time * 5), Vec::new()] {
+                let t = Trailer { version: 3, records: vec![(ID_IMU, imu.clone()), (ID_INFO, other)] };
+                assert!(Stabilizer::from_trailer(&t).is_none());
+            }
+        }
     }
 
     #[test]
@@ -600,23 +670,25 @@ mod test {
     fn imu_of_real_files() {
         let folder = std::env::var("GYREX_FOLDER").expect("missing GYREX_FOLDER");
         let (mut files, mut missing) = (0, Vec::new());
-        let mut offsets = Vec::new();
+        let mut starts = Vec::new();
         for path in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             if !name.starts_with("VID_") || !name.ends_with(".insv") {
                 continue;
             }
-            let Some(t) = Trailer::read_only(&path, &[ID_IMU, ID_EXPOSURE]).unwrap() else { continue };
+            let Some(t) = Trailer::read_only(&path, &[ID_IMU, ID_INFO]).unwrap() else { continue };
             if t.record(ID_IMU).is_none() {
                 continue; // the second file of a pair
             }
             files += 1;
-            offsets.extend(crate::insta360::stabilization::file_offset_ms(&t));
             let imu = t.imu();
             if imu.is_empty() {
                 missing.push(name);
                 continue;
             }
+            let start = t.first_frame_ms().expect("time of the first frame") - imu[0].ms;
+            println!("{name}: first frame {start:.1} ms after the first sample, {:?}", t.record(ID_INFO).and_then(parse_imu_range));
+            starts.push(start);
             let still = imu.iter().filter(|c| c.gyro == [0.0; 3]).count();
             if still > 100 {
                 println!("{name}: {still} samples filled in, {} in all", imu.len());
@@ -624,8 +696,8 @@ mod test {
             assert!(imu.windows(2).all(|w| (0.0..=MAX_STEP_MS).contains(&(w[1].ms - w[0].ms))), "{name}");
         }
         println!("{files} files, without gyroscope: {missing:?}");
-        offsets.sort_by(f64::total_cmp);
-        println!("offset known from the times: {}, {:?}..{:?} ms", offsets.len(), offsets.first(), offsets.last());
+        starts.sort_by(f64::total_cmp);
+        println!("first frame: {} files, {:?}..{:?} ms", starts.len(), starts.first(), starts.last());
         assert!(missing.is_empty());
     }
 
@@ -702,17 +774,16 @@ mod test {
         let start = std::time::Instant::now();
         let t = Trailer::read(Path::new(&path)).unwrap().expect("no trailer");
         let imu = t.imu();
-        let exp = t.exposures();
         println!(
-            "versione {}, record {:x?}, {} campioni IMU ({}..{} ms), {} esposizioni, in {:.0} ms",
+            "versione {}, record {:x?}, {} campioni IMU ({}..{} ms), primo fotogramma {:?} ms, in {:.0} ms",
             t.version,
             t.records.iter().map(|r| (r.0, r.1.len())).collect::<Vec<_>>(),
             imu.len(),
             imu.first().unwrap().ms,
             imu.last().unwrap().ms,
-            exp.len(),
+            t.first_frame_ms(),
             start.elapsed().as_secs_f64() * 1000.0
         );
-        assert!(imu.len() > 1000 && !exp.is_empty());
+        assert!(imu.len() > 1000 && t.first_frame_ms().is_some());
     }
 }

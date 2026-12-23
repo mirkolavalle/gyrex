@@ -10,7 +10,7 @@ use crate::export::Aspect;
 use crate::gpu::projection::shown_angle;
 use crate::gpu::view360::View;
 use crate::insta360::stabilization::Mode;
-use crate::playback::{Playback, SyncState};
+use crate::playback::Playback;
 use crate::tr;
 
 /// Height of the information strip at the bottom of the video.
@@ -62,7 +62,6 @@ impl Gyrex {
                     ui.separator();
                     if v.stabilizer.is_some() {
                         stabilization_choice(ui, &mut self.stabilize);
-                        sync_state(ui, &v.sync);
                     } else {
                         ui.weak(tr!("player-no-gyro"));
                     }
@@ -142,30 +141,6 @@ fn stabilization_choice(ui: &mut egui::Ui, mode: &mut Mode) {
             r.surrender_focus();
         }
     });
-}
-
-/// How the gyroscope was matched to the images.
-fn sync_state(ui: &mut egui::Ui, sync: &SyncState) {
-    match sync {
-        SyncState::Running => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.weak(tr!("player-syncing"));
-            });
-        }
-        SyncState::FromFile { offset_ms } => {
-            ui.weak(tr!("player-synced", offset = format!("{offset_ms:.0}")))
-                .on_hover_text(tr!("player-synced-file-hint"));
-        }
-        SyncState::Done { offset_ms, points } => {
-            ui.weak(tr!("player-synced", offset = format!("{offset_ms:.0}")))
-                .on_hover_text(tr!("player-synced-hint", points = points.to_owned()));
-        }
-        SyncState::Failed(reason) => {
-            ui.colored_label(egui::Color32::YELLOW, tr!("player-sync-default"))
-                .on_hover_text(tr!("player-sync-failed", reason = reason.as_str()));
-        }
-    }
 }
 
 /// Shape of the view.

@@ -98,24 +98,11 @@ player-dropped = saltati { $count }
 player-panel-title = Impostazioni
 player-panel-close = chiudi (si riapre dal menu Vista)
 player-stabilize = Stabilizza (G)
-player-syncing = sincronizzazione…
-player-synced = giroscopio sincronizzato ({ $offset } ms)
-player-synced-hint =
-    { $points ->
-        [one] sfasamento giroscopio ↔ video misurato su { $points } tratto
-       *[other] sfasamento giroscopio ↔ video misurato su { $points } tratti
-    }
-player-synced-file-hint = sfasamento giroscopio ↔ video calcolato dai tempi scritti nel file
-player-sync-default = sincronia predefinita
-player-sync-failed = sincronizzazione automatica non riuscita: { $reason }
 player-no-gyro = niente giroscopio: stabilizzazione non disponibile
 player-format = Formato
 player-dynamic-seam-hint = allinea le due lenti sulla giunzione fotogramma per fotogramma
 player-seam-on = Cucitura dinamica ACCESA
 player-seam-off = Cucitura dinamica SPENTA
-player-sync-preview = anteprima: sincronia predefinita
-player-sync-no-gyro = niente giroscopio
-player-sync-little-motion = troppo poco movimento per misurare
 
 ## Aspect ratios and stabilization
 
@@ -388,9 +375,6 @@ error-audio-thread = audio: impossibile avviare il thread: { $error }
 
 error-trailer-invalid = trailer non valido (dimensione { $size })
 error-trailer-record = record { $id } troppo lungo ({ $bytes } byte)
-error-no-trailer = nessun trailer
-error-no-gyro-data = nessun dato del giroscopio
-error-no-exposure = nessuna esposizione
 
 ## Errors: import
 

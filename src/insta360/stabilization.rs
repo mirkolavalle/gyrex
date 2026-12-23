@@ -1,7 +1,7 @@
 //! Gyroscope stabilization: camera orientation over time and the correction rotation
 //! to apply to the view (format of the samples in `trailer`, axes in [`sensor_to_view`]).
 
-use crate::insta360::trailer::{Exposure, ImuFormat, ImuSample, Trailer};
+use crate::insta360::trailer::{ImuSample, Trailer};
 use glam::{DMat3, DQuat, DVec3};
 
 use crate::tr;
@@ -41,43 +41,6 @@ const KP: f64 = 0.2;
 const KI: f64 = 0.01;
 /// The accelerometer is used only when it measures about 1 g (not in corners or over bumps).
 const G_TOLERANCE: f64 = 0.08;
-/// The gyroscope must be read ahead by this much relative to the `0x400` times
-/// (ONE X2: 1280–1390 ms). Starting value for files whose times do not tell it.
-pub const DEFAULT_OFFSET_MS: f64 = 1340.0;
-/// The same for the compact IMU format (X3, X5): measured +202 ms on an X5 file.
-pub const DEFAULT_OFFSET_COMPACT_MS: f64 = 200.0;
-
-/// ONE X2: how far ahead of the exposure of the first video frame the gyroscope is read (ms).
-/// Measured on the images of 76 videos: 95% of the 151 clear measurements are within 5 ms.
-const AFTER_FIRST_FRAME_MS: f64 = 216.0;
-/// The jump in the first exposures of the ONE X2 (ms; seen: 1008–1105) and where to look for it.
-const START_JUMP_MS: std::ops::Range<f64> = 500.0..2000.0;
-const START_ENTRIES: usize = 12;
-
-/// Offset written in the times of the file, exact and without looking at the images. The ONE X2
-/// exposes a few frames, stops for about a second and starts again: the video begins with the first
-/// frame after that jump. `None` for the other formats, or if there is no such jump.
-pub fn file_offset_ms(t: &Trailer) -> Option<f64> {
-    if t.imu_format() != Some(ImuFormat::Full) {
-        return None;
-    }
-    offset_from_exposures(&t.exposures())
-}
-
-fn offset_from_exposures(exposures: &[Exposure]) -> Option<f64> {
-    let start = &exposures[..exposures.len().min(START_ENTRIES)];
-    let first = start.windows(2).rfind(|w| START_JUMP_MS.contains(&(w[1].ms - w[0].ms)))?[1].ms;
-    Some(first - exposures[0].ms + AFTER_FIRST_FRAME_MS)
-}
-
-/// Starting offset: the one of the file if its times tell it, otherwise the usual one of its format.
-pub fn default_offset_ms(t: &Trailer) -> f64 {
-    file_offset_ms(t).unwrap_or(match t.imu_format() {
-        Some(ImuFormat::Compact) => DEFAULT_OFFSET_COMPACT_MS,
-        _ => DEFAULT_OFFSET_MS,
-    })
-}
-
 /// Half-width of the moving average on the heading (s), for Horizon mode.
 const HEADING_SMOOTHING: f64 = 0.6;
 
@@ -94,8 +57,6 @@ pub struct Stabilizer {
     initial_heading: f64,
     /// IMU milliseconds corresponding to video time 0.
     ms_video0: f64,
-    /// Offset in use (already included in `ms_video0`).
-    offset_ms: f64,
 }
 
 /// Complementary filter (Mahony type) over `samples` from orientation `q`, with time step `dt`
@@ -128,17 +89,16 @@ fn run_filter<'a>(
 }
 
 impl Stabilizer {
+    /// `None` if the file has no gyroscope data, or does not tell when its first frame was taken:
+    /// matched to the wrong instant, the gyroscope would shake the video instead of steadying it.
     pub fn from_trailer(t: &Trailer) -> Option<Self> {
         let imu = t.imu();
         if imu.len() < 100 {
             return None;
         }
-        // the first frame is exposed at the instant of the first 0x400 entry
-        let offset_ms = default_offset_ms(t);
-        let ms_video0 = t.exposures().first().map_or(imu[0].ms, |e| e.ms) + offset_ms;
-        let mut s = Self::from_samples(&imu, ms_video0);
-        s.offset_ms = offset_ms;
-        Some(s)
+        let ms_video0 = t.first_frame_ms()?;
+        let known = imu[0].ms..=imu[imu.len() - 1].ms;
+        known.contains(&ms_video0).then(|| Self::from_samples(&imu, ms_video0))
     }
 
     fn from_samples(imu: &[ImuSample], ms_video0: f64) -> Self {
@@ -178,13 +138,7 @@ impl Stabilizer {
         let i0 = (((ms_video0 - ms0) / step_ms).max(0.0) as usize).min(raw.len() - 1);
         let initial_heading = raw[i0];
 
-        Self { ms0, step_ms, orientations, heading, initial_heading, ms_video0, offset_ms: DEFAULT_OFFSET_MS }
-    }
-
-    /// Replaces the starting offset with the one measured on the file.
-    pub fn set_offset(&mut self, offset_ms: f64) {
-        self.ms_video0 += offset_ms - self.offset_ms;
-        self.offset_ms = offset_ms;
+        Self { ms0, step_ms, orientations, heading, initial_heading, ms_video0 }
     }
 
     /// Rotation (3×3 column-major matrix) that takes a view direction
@@ -234,20 +188,6 @@ fn moving_average(v: &[f64], r: usize) -> Vec<f64> {
 #[cfg(test)]
 mod test {
     use super::*;
-
-    /// The video starts with the first exposure after the jump; without a jump nothing is known.
-    #[test]
-    fn offset_from_the_times() {
-        let list = |times: &[f64]| -> Vec<Exposure> { times.iter().map(|&ms| Exposure { ms, duration: 0.001 }).collect() };
-        let jump = list(&[1785.0, 1818.0, 1851.0, 2922.0, 2955.0, 2989.0]);
-        assert_eq!(offset_from_exposures(&jump), Some(1137.0 + AFTER_FIRST_FRAME_MS));
-        assert_eq!(offset_from_exposures(&list(&[1785.0, 1818.0, 1851.0])), None);
-        assert_eq!(offset_from_exposures(&[]), None);
-        // a jump later on is not the start
-        let mut late: Vec<f64> = (0..40).map(|i| 1785.0 + 33.0 * i as f64).collect();
-        late[30..].iter_mut().for_each(|t| *t += 1000.0);
-        assert_eq!(offset_from_exposures(&list(&late)), None);
-    }
 
     fn close(a: DVec3, b: DVec3) -> bool {
         (a - b).length() < 1e-3

@@ -46,7 +46,6 @@ pub struct ExportWindow {
     /// Colour adjustments of the video, kept up to date by the app (they can change while
     /// the window is open).
     pub color: crate::color::ColorAdjust,
-    pub(super) gyro_offset_ms: Option<f64>,
     pub(super) output: PathBuf,
     /// The output was chosen by hand: changing format no longer renames it.
     pub(super) output_chosen: bool,
@@ -81,7 +80,6 @@ impl Default for ExportWindow {
             has_gyro: true,
             dynamic_seam: true,
             color: Default::default(),
-            gyro_offset_ms: None,
             output: PathBuf::new(),
             output_chosen: false,
             exporter: None,
@@ -122,7 +120,6 @@ impl ExportWindow {
         self.stabilization = source.stabilization;
         self.has_gyro = source.has_gyro;
         self.dynamic_seam = source.view.dynamic_seam;
-        self.gyro_offset_ms = source.gyro_offset_ms;
         self.output_chosen = false;
         if self.exporter.is_none() {
             self.last_outcome = None;
@@ -157,7 +154,6 @@ impl ExportWindow {
             stabilization: if self.has_gyro { self.stabilization } else { Mode::Off },
             dynamic_seam: self.dynamic_seam,
             color: self.color,
-            gyro_offset_ms: self.gyro_offset_ms,
             output: self.output.clone(),
         }
     }

@@ -1,7 +1,7 @@
 //! Playback: clock, pause/play, choice of the frame to show.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
@@ -11,7 +11,6 @@ use eframe::egui;
 use eframe::egui_wgpu;
 
 use crate::media::audio::Audio;
-use crate::insta360::gyro_sync;
 use crate::insta360::lenses::Lenses;
 use crate::insta360::seam::{SECTORS, SeamTracker, Shift};
 use crate::insta360::stabilization::{self, Mode, Stabilizer};
@@ -42,13 +41,8 @@ pub struct Playback {
     audio: Option<Audio>,
     /// Why there is no audio (if it is because of an error).
     pub audio_warning: Option<String>,
-    /// Camera orientation from the gyroscope; `None` if the file has no IMU data.
+    /// Camera orientation from the gyroscope; `None` if the file has no usable IMU data.
     pub stabilizer: Option<Stabilizer>,
-    pub sync: SyncState,
-    /// Result of the automatic synchronization, when it arrives.
-    sync_result: Option<Receiver<Result<Vec<gyro_sync::SyncPoint>, String>>>,
-    /// Stops the synchronization if the video is closed earlier.
-    stop_sync: Arc<AtomicBool>,
     pub duration: Option<f64>,
     pub size: [usize; 2],
     /// Time of the frame shown, in seconds.
@@ -117,8 +111,8 @@ struct SeamJob {
 
 impl Playback {
     /// Opens the file, shows the first frame and starts.
-    /// In the `Preview` view it is lighter: no gyroscope synchronization (default offset)
-    /// and no dynamic stitching, two heavy jobs not worth it for a small preview.
+    /// In the `Preview` view it is lighter: no dynamic stitching, a heavy job not worth it for a
+    /// small preview.
     pub fn open(path: &Path, slot: Slot, ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> Result<Self, String> {
         let (reader, first) = start_reader(path, slot, 0.0, false, ctx, rs)?;
         let (audio, audio_warning) = open_audio(path, 0.0, &reader);
@@ -137,45 +131,12 @@ impl Playback {
         } else {
             start_seam(lenses, size[0], size[1], ctx)?
         };
-        // the small copy of the video, if there is one, for the work that does not need the details:
-        // looked for once, by the first thread that needs it (it takes ~0.1 s)
-        let small = {
+        // one reader for all the work beside playback, on the small copy of the video if there is one
+        // (looked for by its thread: it takes ~0.1 s)
+        let frames = {
             let path = path.to_path_buf();
-            Arc::new(LazyLock::new(move || video::proxy(&path)))
+            FrameServer::start(&path.clone(), move || video::proxy(&path))?
         };
-        // the offset of the gyroscope: from the times of the file, or measured on the images in the
-        // background (only if there is a gyroscope)
-        let file_offset = trailer.as_ref().and_then(stabilization::file_offset_ms);
-        let stop_sync = Arc::new(AtomicBool::new(false));
-        let (sync, sync_result) = match (&stabilizer, reader.duration) {
-            // already in the stabilizer
-            (Some(_), _) if let Some(offset_ms) = file_offset => (SyncState::FromFile { offset_ms }, None),
-            _ if light => (SyncState::Failed(tr!("player-sync-preview")), None),
-            (Some(_), Some(duration)) => {
-                let (send, receive) = mpsc::channel();
-                let (p, small, stop, ctx) = (path.to_path_buf(), Arc::clone(&small), Arc::clone(&stop_sync), ctx.clone());
-                let spawned = thread::Builder::new().name("gyro-sync".into()).spawn(move || {
-                    let measure = |images: &Path| gyro_sync::measure_offsets(&p, images, duration, &|| stop.load(Ordering::Relaxed));
-                    let outcome = match small.as_deref().map(measure) {
-                        Some(Ok(points)) => Ok(points),
-                        Some(Err(e)) => {
-                            eprintln!("small copy not used: {e}");
-                            measure(&p)
-                        }
-                        None => measure(&p),
-                    };
-                    let _ = send.send(outcome);
-                    ctx.request_repaint();
-                });
-                match spawned {
-                    Ok(_) => (SyncState::Running, Some(receive)),
-                    Err(e) => (SyncState::Failed(e.to_string()), None),
-                }
-            }
-            _ => (SyncState::Failed(tr!("player-sync-no-gyro")), None),
-        };
-        // one reader for all the work beside playback
-        let frames = FrameServer::start(path, move || (**small).clone())?;
         let scrubber = {
             let ctx = ctx.clone();
             Scrubber::new(frames.clone(), move || ctx.request_repaint())
@@ -203,9 +164,6 @@ impl Playback {
             audio,
             audio_warning,
             stabilizer,
-            sync,
-            sync_result,
-            stop_sync,
             duration: reader.duration,
             direct: reader.direct,
             reader,
@@ -501,7 +459,6 @@ impl Playback {
     /// To be called at every repaint: uploads to the GPU the right frame for the clock.
     /// `volume` is already 0 if the audio is muted.
     pub fn update(&mut self, rs: &egui_wgpu::RenderState, volume: f32) {
-        self.receive_sync();
         while let Ok(shifts) = self.seam_results.try_recv() {
             self.seam_shifts = shifts;
         }
@@ -582,38 +539,6 @@ impl Drop for Playback {
     fn drop(&mut self) {
         self.save_keyframes();
         self.save_color();
-        self.stop_sync.store(true, Ordering::Relaxed);
-    }
-}
-
-/// State of the automatic gyroscope ↔ video synchronization.
-pub enum SyncState {
-    Running,
-    /// Offset known from the times of the file.
-    FromFile { offset_ms: f64 },
-    /// Measured offset (median) and number of segments used.
-    Done { offset_ms: f64, points: usize },
-    Failed(String),
-}
-
-impl Playback {
-    fn receive_sync(&mut self) {
-        let Some(r) = &self.sync_result else { return };
-        let Ok(outcome) = r.try_recv() else { return };
-        self.sync_result = None;
-        self.sync = match outcome {
-            Ok(points) if !points.is_empty() => {
-                let mut v: Vec<f64> = points.iter().map(|p| p.offset_ms).collect();
-                v.sort_by(f64::total_cmp);
-                let median = v[v.len() / 2];
-                if let Some(s) = &mut self.stabilizer {
-                    s.set_offset(median);
-                }
-                SyncState::Done { offset_ms: median, points: points.len() }
-            }
-            Ok(_) => SyncState::Failed(tr!("player-sync-little-motion")),
-            Err(e) => SyncState::Failed(e),
-        };
     }
 }
 

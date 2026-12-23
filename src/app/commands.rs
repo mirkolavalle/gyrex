@@ -7,7 +7,6 @@ use eframe::egui;
 use super::menu::Command;
 use super::{Asked, Gyrex, timeline};
 use crate::export;
-use crate::playback::SyncState;
 use crate::reframe::Framing;
 
 impl Gyrex {
@@ -63,10 +62,6 @@ impl Gyrex {
     /// Opens the Export window for the video being played.
     fn open_export(&mut self, only_range: bool) {
         let Some(v) = &self.video else { return };
-        let gyro_offset_ms = match v.sync {
-            SyncState::Done { offset_ms, .. } | SyncState::FromFile { offset_ms } => Some(offset_ms),
-            _ => None,
-        };
         let source = export::Source {
             video: &v.path,
             duration: v.duration.unwrap_or(0.0),
@@ -76,7 +71,6 @@ impl Gyrex {
             keyframes: v.keyframes.clone(),
             stabilization: self.stabilize,
             has_gyro: v.stabilizer.is_some(),
-            gyro_offset_ms,
         };
         self.export.open_for(source, only_range);
     }

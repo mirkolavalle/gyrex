@@ -373,7 +373,6 @@ mod tests {
             stabilization: Mode::Horizon,
             dynamic_seam: true,
             color: Default::default(),
-            gyro_offset_ms: None,
             output: out.join("speed_360.mp4"),
         };
         let exporter = Exporter::start(job, device, queue, || {}).unwrap();
@@ -427,7 +426,6 @@ mod tests {
                 stabilization: Mode::Horizon,
                 dynamic_seam: true,
                 color: Default::default(),
-                gyro_offset_ms: None,
                 output: out.join(name),
             };
             let exporter = Exporter::start(job.clone(), device.clone(), queue.clone(), || {}).unwrap();
@@ -495,7 +493,6 @@ mod tests {
                     stabilization: Mode::Horizon,
                     dynamic_seam: true,
                     color: Default::default(),
-                    gyro_offset_ms: None,
                     output: out.join(format!("{stem}_{name}.mp4")),
                 };
                 let exporter = Exporter::start(job.clone(), device.clone(), queue.clone(), || {}).unwrap();
@@ -534,7 +531,6 @@ mod tests {
                 stabilization: Mode::Horizon,
                 dynamic_seam: true,
                 color: Default::default(),
-                gyro_offset_ms: None,
                 output: out.join(format!("{stem}_reframe.mp4")),
             };
             let exporter = Exporter::start(job.clone(), device.clone(), queue.clone(), || {}).unwrap();

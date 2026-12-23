@@ -116,25 +116,12 @@ player-dropped = dropped { $count }
 player-panel-title = Settings
 player-panel-close = close (reopen it from the View menu)
 player-stabilize = Stabilize (G)
-player-syncing = syncing…
-player-synced = gyroscope synced ({ $offset } ms)
-player-synced-hint =
-    { $points ->
-        [one] gyroscope ↔ video offset measured on { $points } segment
-       *[other] gyroscope ↔ video offset measured on { $points } segments
-    }
-player-synced-file-hint = gyroscope ↔ video offset computed from the times in the file
-player-sync-default = default sync
-player-sync-failed = automatic sync failed: { $reason }
 player-no-gyro = no gyroscope data: stabilization not available
 player-format = Aspect ratio
 player-dynamic-seam-hint = aligns the two lenses on the seam frame by frame
 # Notice over the video
 player-seam-on = Dynamic seam ON
 player-seam-off = Dynamic seam OFF
-player-sync-preview = preview: default sync
-player-sync-no-gyro = no gyroscope data
-player-sync-little-motion = too little motion to measure
 
 ## Aspect ratios and stabilization
 
@@ -426,9 +413,6 @@ error-trailer-record =
         [one] record { $id } too long ({ $bytes } byte)
        *[other] record { $id } too long ({ $bytes } bytes)
     }
-error-no-trailer = no trailer
-error-no-gyro-data = no gyroscope data
-error-no-exposure = no exposure data
 
 ## Errors: import
 

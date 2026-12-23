@@ -189,8 +189,6 @@ pub struct Source<'a> {
     pub view_aspect: Option<Aspect>,
     pub stabilization: Mode,
     pub has_gyro: bool,
-    /// Gyroscope ↔ video offset found by the player (`None` = default).
-    pub gyro_offset_ms: Option<f64>,
     /// The video's keyframes (a copy: the window decides whether the export follows them).
     pub keyframes: Keyframes,
 }
@@ -214,7 +212,6 @@ pub struct Job {
     pub stabilization: Mode,
     pub dynamic_seam: bool,
     pub color: crate::color::ColorAdjust,
-    pub gyro_offset_ms: Option<f64>,
     pub output: PathBuf,
 }
 
@@ -248,10 +245,7 @@ mod tests {
     /// exported and saves them as PNG next to the output: `NAME_prova1.png`…
     fn save_test_frames(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Vec<PathBuf>, String> {
         let trailer = Trailer::read(&job.video).unwrap_or(None);
-        let mut stabilizer = trailer.as_ref().and_then(Stabilizer::from_trailer);
-        if let (Some(s), Some(offset)) = (&mut stabilizer, job.gyro_offset_ms) {
-            s.set_offset(offset);
-        }
+        let stabilizer = trailer.as_ref().and_then(Stabilizer::from_trailer);
         let mut reader = KeyframeReader::open(&job.video)?;
         let (a, b) = job.span;
         let stem = job.output.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "export".into());
@@ -491,7 +485,6 @@ mod tests {
                 stabilization: Mode::Horizon,
                 dynamic_seam: true,
                 color,
-                gyro_offset_ms: None,
                 output: out.join(format!("{stem}_{name}.mp4")),
             };
             let start = std::time::Instant::now();
@@ -517,7 +510,6 @@ mod tests {
             stabilization: Mode::Off,
             dynamic_seam: false,
             color: Default::default(),
-            gyro_offset_ms: None,
             output: PathBuf::new(),
         };
         assert_eq!(job.framing_at(1.0).yaw, 10.0);
