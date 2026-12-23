@@ -1,31 +1,33 @@
-//! The application: state of the window (`Gyrex`) and its `eframe::App`.
+//! The application: state of the window (`Gyrex`), what happens at every frame, opening of
+//! files and folders, settings.
 
 mod camera_info;
 mod color_window;
+mod commands;
+mod library_panel;
 mod menu;
-pub(crate) mod player;
+pub(crate) mod overlays;
+mod player;
 mod settings_window;
 pub(crate) mod timeline;
+mod video_area;
 mod welcome;
 pub(crate) mod widgets;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use crate::export;
 use crate::gpu::view360;
 use crate::import;
-use crate::insta360::{seam, stabilization};
 use crate::media::hwdecode::Card;
 use crate::media::library::{Library, Order};
-use crate::playback::{self, Playback};
-use crate::reframe::Framing;
+use crate::playback::Playback;
 use crate::settings::Settings;
 use crate::tr;
 use crate::insta360::stabilization::Mode;
 use menu::Command;
-use widgets::library_row;
 
 /// Changes to the export range asked during a frame (keys, menu, timeline handles).
 #[derive(Default)]
@@ -33,6 +35,21 @@ struct MarkChange {
     set_in: Option<f64>,
     set_out: Option<f64>,
     clear: bool,
+}
+
+/// What is asked during a frame by menus, keys, panels and video: it is carried out
+/// after everything has been drawn (see `commands.rs`).
+#[derive(Default)]
+struct Asked {
+    command: Option<Command>,
+    marks: MarkChange,
+    /// Video chosen in the library.
+    open: Option<PathBuf>,
+    /// Second to jump to.
+    seek_to: Option<f64>,
+    /// Second under the pointer while the timeline is dragged: quick preview.
+    scrub_to: Option<f64>,
+    toggle_play: bool,
 }
 
 pub struct Gyrex {
@@ -63,7 +80,7 @@ pub struct Gyrex {
     restore_pending: bool,
     /// File or folder given on the command line (double click on a `.insv`): opened on
     /// the first frame instead of the last session.
-    open_pending: Option<std::path::PathBuf>,
+    open_pending: Option<PathBuf>,
     /// Maximize the window on the first frame: some window managers (XFCE on X11)
     /// ignore the request made when the window is created.
     maximize_pending: bool,
@@ -81,7 +98,7 @@ pub struct Gyrex {
     export: export::ExportWindow,
     /// "Remove all keyframes…" was chosen: asking for confirmation.
     confirm_clear_keyframes: bool,
-    /// Photos of the camera models and the Informazioni sulla camera window.
+    /// Photos of the camera models and the Camera information window.
     camera_photos: camera_info::CameraPhotos,
     /// View → Color adjustments… window.
     color_open: bool,
@@ -94,7 +111,7 @@ pub struct Gyrex {
 const SAVE_DELAY: Duration = Duration::from_secs(1);
 
 impl Gyrex {
-    pub fn new(settings: Settings, open_at_start: Option<std::path::PathBuf>) -> Self {
+    pub fn new(settings: Settings, open_at_start: Option<PathBuf>) -> Self {
         let mut app = Self {
             video: None,
             view: Default::default(),
@@ -142,7 +159,6 @@ impl Gyrex {
         self.show_settings = s.show_panel;
         self.export.engine = if s.export_gpu { export::Engine::Gpu } else { export::Engine::Cpu };
     }
-
 
     /// Takes settings changed by a window (options that are not part of `current_settings`)
     /// and schedules saving them.
@@ -308,7 +324,6 @@ impl Gyrex {
         }
     }
 
-
     /// Confirmation of "Remove all keyframes…".
     fn clear_keyframes_window(&mut self, ctx: &egui::Context) {
         if !self.confirm_clear_keyframes {
@@ -356,252 +371,114 @@ impl Gyrex {
             }
         } else if v.paused {
             v.resume();
+            self.error = None;
         } else {
             v.pause();
         }
     }
-}
 
-impl eframe::App for Gyrex {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-
+    /// What waits for the first frame: the maximized window, and the files to open.
+    fn first_frame(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         if std::mem::take(&mut self.maximize_pending) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
         }
         if std::mem::take(&mut self.restore_pending) {
-            self.restore(&ctx, frame);
+            self.restore(ctx, frame);
         }
         if let Some(p) = self.open_pending.take() {
-            self.open_dropped(&p, &ctx, frame);
+            self.open_dropped(&p, ctx, frame);
         }
+    }
 
+    /// Takes the new images of the video, of the timeline and of the library.
+    fn update_media(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         if let (Some(v), Some(rs)) = (&mut self.video, frame.wgpu_render_state()) {
             v.update(rs, if self.muted { 0.0 } else { self.volume });
             view360::set_color(rs, view360::Slot::Main, if self.color_compare { Default::default() } else { v.color });
             if v.is_playing() {
                 ctx.request_repaint();
             }
+            if v.take_interrupted() {
+                self.error = Some(tr!("error-playback-interrupted"));
+            }
         }
-
         if let Some(l) = &mut self.library {
-            l.update(&ctx);
+            l.update(ctx);
         }
         if let Some(f) = self.video.as_mut().and_then(|v| v.filmstrip.as_mut()) {
-            f.update(&ctx);
+            f.update(ctx);
         }
         if let (Some(l), Some(v)) = (&mut self.library, &self.video)
             && let Some(image) = v.filmstrip.as_ref().and_then(|f| f.take_cover())
         {
-            l.give_thumbnail(&v.path, image, &ctx);
+            l.give_thumbnail(&v.path, image, ctx);
         }
+    }
 
-        let mut toggle_play = false;
-        let mut marks = MarkChange::default();
-        // menu commands and their shortcuts
-        let mut command = menu::read_shortcuts(&ctx);
-        // files dragged onto the window
-        let dropped: Option<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()));
-        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
-        self.menu_bar(ui, &mut command, &mut marks);
-
-        // video library on the left, full height (added before the bottom panels, so these
-        // stay under the video only)
-        let mut to_open: Option<std::path::PathBuf> = None;
-        if let Some(library) = &self.library {
-            let opened = self.video.as_ref().map(|v| v.path.as_path());
-            egui::Panel::left("library").resizable(true).default_size(320.0).show(ui, |ui| {
-                let folder = library.folder.file_name().unwrap_or_default().to_string_lossy();
-                ui.strong(tr!("app-library-title", folder = folder.as_ref(), count = library.entries.len()))
-                    .on_hover_text(library.folder.display().to_string());
-                ui.separator();
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    for entry in &library.entries {
-                        let selected = opened == Some(entry.path.as_path());
-                        let r = library_row(ui, entry, selected, None, 0.0).on_hover_text(entry.name());
-                        if r.clicked() && !selected {
-                            to_open = Some(entry.path.clone());
-                        }
-                    }
-                });
-            });
-        }
-
-        // bottom: play/pause next to the timeline (strip of thumbnails, the only progress bar),
-        // then a thin row with the time on the left and the audio on the right
-        let mut seek_to: Option<f64> = None;
-        let mut scrub_to: Option<f64> = None;
-        self.bottom_panel(ui, &mut marks, &mut command, &mut toggle_play, &mut seek_to, &mut scrub_to);
-
+    fn error_panel(&self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error {
             egui::Panel::bottom("error").show(ui, |ui| {
                 ui.colored_label(egui::Color32::LIGHT_RED, error);
             });
         }
+    }
 
+    /// Saves keyframes and color adjustments of the video, shortly after their last change.
+    fn save_video_edits(&mut self, ctx: &egui::Context) {
+        // this window comes first: it can remove all the keyframes
+        self.clear_keyframes_window(ctx);
+        if let Some(v) = &mut self.video {
+            if let Some(wait) = v.save_keyframes_if_due() {
+                ctx.request_repaint_after(wait);
+            }
+            if let Some(wait) = v.save_color_if_due() {
+                ctx.request_repaint_after(wait);
+            }
+            self.export.color = v.color;
+        }
+    }
+
+    /// The windows over the main one, those that are open.
+    fn windows(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        self.settings_window(ctx);
+        self.color_window(ctx);
+        self.camera_window(ctx);
+        self.import_window(ctx, frame);
+        // the Export window belongs to the video it was opened for
+        if self.export.open && self.video.is_none() {
+            self.export.open = false;
+        }
+        self.export.show(ctx, &self.view, frame.wgpu_render_state(), self.video.as_ref());
+    }
+}
+
+impl eframe::App for Gyrex {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.first_frame(&ctx, frame);
+        self.update_media(&ctx, frame);
+
+        let mut asked = Asked { command: menu::read_shortcuts(&ctx), ..Default::default() };
+        // files dragged onto the window
+        let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()));
+        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+
+        self.menu_bar(ui, &mut asked);
+        self.library_panel(ui, &mut asked);
+        self.bottom_panel(ui, &mut asked);
+        self.error_panel(ui);
         // during an export the player is paused and not drawn: the GPU is left to the export
         // (drawing the player at the same time slowed the export down several times)
         let exporting = self.export.is_running();
         if exporting && let Some(v) = &mut self.video {
             v.pause();
         }
-        egui::CentralPanel::no_frame().show(ui, |ui| {
-            if self.video.is_some() && exporting {
-                let rect = ui.max_rect();
-                ui.painter().rect_filled(rect, 0.0, egui::Color32::from_gray(14));
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    tr!("app-exporting"),
-                    egui::FontId::proportional(16.0),
-                    ui.visuals().weak_text_color(),
-                );
-            } else if self.video.is_some() {
-                // with keyframes the view shows their framing at the time shown (also while
-                // dragging the timeline); a change made by hand during this frame (mouse, wheel,
-                // view keys: they act inside `view360::show`) goes into the keyframe when paused
-                // on one (white diamond), otherwise it frees the view until the next Play, jump or F
-                if let Some(v) = &self.video
-                    && !v.free_view
-                    && let Some(f) = v.keyframes.framing_at(self.dragging.unwrap_or(v.position))
-                {
-                    f.apply_to(&mut self.view);
-                }
-                let before = Framing::from_view(&self.view);
-                let correction = self.video.as_ref().map_or(stabilization::IDENTITY, |v| v.correction(self.stabilize));
-                let seam_shifts = self.video.as_ref().map_or([seam::Shift::default(); seam::SECTORS], |v| v.seam_shifts);
-                let response = view360::show(ui, view360::Slot::Main, &mut self.view, self.view_aspect, correction, seam_shifts);
-                let after = Framing::from_view(&self.view);
-                if after != before
-                    && let Some(v) = &mut self.video
-                    && !v.keyframes.is_empty()
-                {
-                    if self.dragging.is_none() && !v.is_playing() && let Some(t) = v.keyframe_here() {
-                        v.keyframes.set(t, after);
-                        v.keyframes_changed();
-                    } else {
-                        v.free_view = true;
-                    }
-                }
-                if response.double_clicked() {
-                    toggle_play = true;
-                }
-                self.video_overlays(ui, response.rect);
-                let strip = egui::Rect::from_min_max(
-                    egui::pos2(response.rect.left(), response.rect.bottom() - player::STRIP_HEIGHT),
-                    response.rect.right_bottom(),
-                );
-                self.camera_badge(ui, strip);
-            } else if self.library.is_some() {
-                welcome::hint(ui, hovering);
-            } else {
-                match welcome::show(ui, hovering) {
-                    Some(welcome::Choice::OpenFile) => command = Some(Command::OpenFile),
-                    Some(welcome::Choice::OpenFolder) => command = Some(Command::OpenFolder),
-                    None => {}
-                }
-            }
-        });
+        self.video_area(ui, hovering, exporting, &mut asked);
+        self.playback_keys(&ctx, frame, &mut asked);
 
-        self.playback_keys(&ctx, frame, &mut marks, &mut toggle_play, &mut seek_to);
-        if let Some(p) = to_open {
-            self.open(&p, &ctx, frame);
-        }
-        if let Some(p) = dropped {
-            self.open_dropped(&p, &ctx, frame);
-        }
-        match command {
-            Some(Command::OpenFile) => self.pick_file(&ctx, frame),
-            Some(Command::OpenFolder) => self.pick_folder(&ctx),
-            Some(Command::Import) => self.import.open = true,
-            Some(Command::Export(only_range)) => {
-                if let Some(v) = &self.video {
-                    self.export.open_for(
-                        export::Source {
-                            video: &v.path,
-                            duration: v.duration.unwrap_or(0.0),
-                            range: v.range(),
-                            view: &self.view,
-                            view_aspect: self.view_aspect,
-                            keyframes: v.keyframes.clone(),
-                            stabilization: self.stabilize,
-                            has_gyro: v.stabilizer.is_some(),
-                            gyro_offset_ms: match v.sync {
-                                playback::SyncState::Done { offset_ms, .. } | playback::SyncState::FromFile { offset_ms } => {
-                                    Some(offset_ms)
-                                }
-                                _ => None,
-                            },
-                        },
-                        only_range,
-                    );
-                }
-            }
-            Some(Command::AddKeyframe) => {
-                if let Some(v) = &mut self.video {
-                    // on an existing keyframe (within a frame) it is that one that is updated
-                    let t = v.keyframe_here().unwrap_or(v.position);
-                    v.keyframes.set(t, Framing::from_view(&self.view));
-                    v.free_view = false;
-                    v.keyframes_changed();
-                }
-            }
-            Some(Command::RemoveKeyframeHere) => {
-                if let Some(v) = &mut self.video
-                    && let Some(i) = v.keyframes.nearest_within(v.position, timeline::HERE)
-                {
-                    v.keyframes.remove(i);
-                    v.keyframes_changed();
-                }
-            }
-            Some(Command::PreviousKeyframe) => {
-                if let Some(v) = &self.video {
-                    seek_to = v.keyframes.previous_time(v.position, timeline::HERE).or(seek_to);
-                }
-            }
-            Some(Command::NextKeyframe) => {
-                if let Some(v) = &self.video {
-                    seek_to = v.keyframes.next_time(v.position, timeline::HERE).or(seek_to);
-                }
-            }
-            Some(Command::ClearKeyframes) => self.confirm_clear_keyframes = true,
-            Some(Command::Settings) => self.settings_window = true,
-            Some(Command::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            None => {}
-        }
-
-        if let Some(t) = scrub_to
-            && let Some(v) = &mut self.video
-        {
-            v.scrub(t);
-        }
-        if let Some(t) = seek_to {
-            self.seek(t, &ctx, frame);
-        }
-        if toggle_play && !exporting {
-            self.toggle_play(&ctx, frame);
-        }
-        self.clear_keyframes_window(&ctx);
-        if let Some(v) = &mut self.video
-            && let Some(wait) = v.save_keyframes_if_due()
-        {
-            ctx.request_repaint_after(wait);
-        }
-        if let Some(v) = &mut self.video {
-            if let Some(wait) = v.save_color_if_due() {
-                ctx.request_repaint_after(wait);
-            }
-            self.export.color = v.color;
-        }
-        self.settings_window(&ctx);
-        self.color_window(&ctx);
-        self.camera_window(&ctx);
-        self.import_window(&ctx, frame);
-        // the Export window belongs to the video it was opened for
-        if self.export.open && self.video.is_none() {
-            self.export.open = false;
-        }
-        self.export.show(&ctx, &self.view, frame.wgpu_render_state(), self.video.as_ref());
+        self.carry_out(asked, dropped.as_deref(), exporting, &ctx, frame);
+        self.save_video_edits(&ctx);
+        self.windows(&ctx, frame);
         self.sync_settings(&ctx);
     }
 

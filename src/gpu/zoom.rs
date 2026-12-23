@@ -4,7 +4,7 @@ use eframe::egui;
 
 use super::projection::{fov_showing, shown_angle};
 use super::view360::{FOV_MAX, FOV_MIN, View};
-use crate::app::player::STRIP_HEIGHT;
+use crate::app::overlays::STRIP_HEIGHT;
 use crate::tr;
 
 /// Longest track, points; on a low video it takes at most half of the height.

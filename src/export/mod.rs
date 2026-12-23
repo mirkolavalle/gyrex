@@ -1,5 +1,6 @@
 //! Export: the choices (`Format`, `Aspect`, `Codec`, `Quality`, `Engine`, `Framing`, `Job`),
-//! the Export window (`window`, `preview`), the encoder and the spherical metadata.
+//! the Export window (`window`, `settings`, `footer`, `preview`), the export itself (`job`, `pipeline`,
+//! `video_encoder`, `audio`) and the spherical metadata.
 
 use std::path::{Path, PathBuf};
 
@@ -8,9 +9,14 @@ use crate::insta360::stabilization::Mode;
 use crate::reframe::Keyframes;
 use crate::tr;
 
-pub mod encoder;
+mod audio;
+mod footer;
+mod job;
+mod pipeline;
 mod preview;
+mod settings;
 pub mod spherical;
+mod video_encoder;
 mod window;
 
 pub use window::ExportWindow;

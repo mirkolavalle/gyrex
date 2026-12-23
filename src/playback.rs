@@ -12,17 +12,15 @@ use eframe::egui_wgpu;
 
 use crate::media::audio::Audio;
 use crate::insta360::gyro_sync;
-use crate::insta360::camera_store::{self, Measurement};
-use crate::insta360::lens_rotation;
-use crate::insta360::lenses::{Lenses, RotationSource, Source};
+use crate::insta360::lenses::Lenses;
 use crate::insta360::seam::{SECTORS, SeamTracker, Shift};
 use crate::insta360::stabilization::{self, Mode, Stabilizer};
 use crate::app::timeline::{Filmstrip, Zoom};
 use crate::color::ColorAdjust;
 use crate::insta360::trailer::Trailer;
-use crate::media::background::{FrameServer, Priority, Scrubber};
+use crate::media::background::{FrameServer, Scrubber};
 use crate::media::hwdecode;
-use crate::media::video::{self, Next, Picture, VideoReader};
+use crate::media::video::{self, Hardware, Next, Picture, VideoReader};
 use crate::gpu::view360::{self, Slot};
 use crate::reframe::{self, Keyframes};
 use crate::tr;
@@ -64,8 +62,12 @@ pub struct Playback {
     /// Video time at the instant `start` (playback clock).
     base: f64,
     start: Instant,
-    /// When decoding was last started again after an error.
-    reopened: Option<Instant>,
+    /// The frames of this video have stayed on the GPU: if they no longer do, it is a passing fault.
+    direct: bool,
+    /// When decoding was last started again after an error, and how many times in a row.
+    restarted: Option<(Instant, u32)>,
+    /// Decoding stopped and could not be started again (see `take_interrupted`).
+    interrupted: bool,
     /// Already decoded, waiting for its moment to come.
     next: Option<Picture>,
     /// Shifts of the dynamic stitching for the frame shown (latest measurement).
@@ -74,14 +76,6 @@ pub struct Playback {
     pub camera: Option<crate::insta360::trailer::Camera>,
     /// Where the lens geometry comes from (factory calibration or default values).
     pub lens_source: crate::insta360::lenses::Source,
-    /// Geometry of the lenses now in use (changes when the rotation measurement ends).
-    lenses: Lenses,
-    /// Rotation between the lenses of this camera: stored, being measured, or the default.
-    pub rotation: RotationState,
-    /// Result of the measurement of the rotation, when it arrives.
-    rotation_result: Option<Receiver<Result<Measurement, String>>>,
-    /// Stops the measurement of the rotation if the video is closed earlier.
-    stop_rotation: Arc<AtomicBool>,
     ctx: egui::Context,
     /// Frames sent to the seam measurement thread, and its results.
     seam_jobs: SyncSender<SeamJob>,
@@ -109,8 +103,10 @@ pub struct Playback {
     pub free_view: bool,
 }
 
-/// A decoder that fails again within this time is given up.
-const REOPEN_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+/// Decoding errors closer than this are one series.
+const SAME_FAULT: std::time::Duration = std::time::Duration::from_secs(3);
+/// In a series, how many times decoding starts again as before; then once on the CPU.
+const RESTARTS: u32 = 3;
 
 /// A frame to measure the seam on.
 struct SeamJob {
@@ -124,7 +120,7 @@ impl Playback {
     /// In the `Preview` view it is lighter: no gyroscope synchronization (default offset)
     /// and no dynamic stitching, two heavy jobs not worth it for a small preview.
     pub fn open(path: &Path, slot: Slot, ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> Result<Self, String> {
-        let (reader, first) = start_reader(path, slot, 0.0, ctx, rs)?;
+        let (reader, first) = start_reader(path, slot, 0.0, false, ctx, rs)?;
         let (audio, audio_warning) = open_audio(path, 0.0, &reader);
         let trailer = Trailer::read(path).unwrap_or_else(|e| {
             eprintln!("trailer: {e}");
@@ -187,7 +183,7 @@ impl Playback {
         let filmstrip = match reader.duration {
             Some(duration) if !light => {
                 let ctx = ctx.clone();
-                Filmstrip::start(frames.clone(), duration, lenses, move || ctx.request_repaint())
+                Filmstrip::start(frames, duration, lenses, move || ctx.request_repaint())
                     .inspect_err(|e| eprintln!("filmstrip: {e}"))
                     .ok()
             }
@@ -201,24 +197,6 @@ impl Playback {
         let position = first.time();
         let _ = seam_jobs.send(SeamJob { picture: first, reset: true });
         let camera = trailer.as_ref().and_then(Trailer::camera);
-        // rotation between the lenses: measured once per camera, in the background
-        let stop_rotation = Arc::new(AtomicBool::new(false));
-        let stored = camera.as_ref().and_then(|c| camera_store::cached(&c.serial));
-        // the first `camera_store::VIDEOS` videos of each camera are measured, then averaged
-        let video_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let more = stored.as_ref().is_none_or(|m| m.wants_more() && !m.has_video(&video_name));
-        let (rotation, rotation_result) = match (&camera, stored) {
-            (_, Some(m)) if lenses.rotation == RotationSource::Measured && (light || !more) => {
-                (RotationState::Measured(m), None)
-            }
-            (Some(c), _) if !light && more && lenses.source == Source::Factory && !c.serial.is_empty() => {
-                match start_rotation_measurement(path, reader.duration, frames, c, Arc::clone(&stop_rotation), ctx) {
-                    Ok(receive) => (RotationState::Running, Some(receive)),
-                    Err(e) => (RotationState::Failed(e), None),
-                }
-            }
-            _ => (RotationState::Default, None),
-        };
         Ok(Self {
             path: path.to_path_buf(),
             slot,
@@ -229,6 +207,7 @@ impl Playback {
             sync_result,
             stop_sync,
             duration: reader.duration,
+            direct: reader.direct,
             reader,
             size,
             position,
@@ -238,15 +217,12 @@ impl Playback {
             preparing,
             base: position,
             start: Instant::now(),
-            reopened: None,
+            restarted: None,
+            interrupted: false,
             next: None,
             seam_shifts: [Shift::default(); SECTORS],
             camera,
             lens_source: lenses.source,
-            lenses,
-            rotation,
-            rotation_result,
-            stop_rotation,
             ctx: ctx.clone(),
             seam_jobs,
             seam_results,
@@ -273,7 +249,7 @@ impl Playback {
         self.next = None;
         let _promise = self.promise();
         self.reader.close();
-        let (reader, first) = start_reader(&self.path, self.slot, t, ctx, rs)?;
+        let (reader, first) = start_reader(&self.path, self.slot, t, self.direct, ctx, rs)?;
         // end of the preview: forget its frames still on the way
         self.scrubbing = false;
         let _ = self.scrubber.latest();
@@ -303,28 +279,53 @@ impl Playback {
         hwdecode::Promise::new(hwdecode::decoder_memory(w as u32, h as u32))
     }
 
-    /// Starts decoding again from second `t` after an error, without touching the audio: with the
-    /// 8K videos of the X5 the decoder of some GPUs now and then hangs and is reset by the system.
-    /// False if it has just been done, or is not possible.
-    fn reopen(&mut self, t: f64, rs: &egui_wgpu::RenderState) -> bool {
-        if self.reopened.is_some_and(|i| i.elapsed() < REOPEN_AGAIN_AFTER) {
-            return false;
-        }
-        self.reopened = Some(Instant::now());
+    /// Starts decoding again from second `t` after an error: with the
+    /// 8K videos of the X5 the decoder of some GPUs now and then hangs and is reset by the system,
+    /// sometimes more than once in a row. False if it is not possible in any way.
+    fn restart(&mut self, t: f64, rs: &egui_wgpu::RenderState) -> bool {
+        let mut times = self.restarted.take().filter(|(last, _)| last.elapsed() < SAME_FAULT).map_or(0, |(_, n)| n);
         let ctx = self.ctx.clone();
         let _promise = self.promise();
         self.reader.close();
-        match start_reader(&self.path, self.slot, t, &ctx, rs) {
-            Ok((reader, first)) => {
-                self.reader = reader;
-                self.position = first.time();
-                true
+        while times <= RESTARTS {
+            // the sound goes on during a single interruption, but in a series it would run ahead
+            if times > 0 && let Some(a) = &self.audio {
+                a.set_paused(true);
             }
-            Err(e) => {
-                eprintln!("{e}");
-                false
+            let hw = match times {
+                RESTARTS => Hardware::Never,
+                _ if self.direct => Hardware::Direct,
+                _ => Hardware::ToMemory,
+            };
+            if hw == Hardware::Never {
+                eprintln!("decoding goes on with the CPU");
+            }
+            times += 1;
+            match start_reader_with(hw, &self.path, self.slot, t, &ctx, rs) {
+                // the GPU is still being reset, and the frames would take the slow way
+                Ok((reader, _)) if hw == Hardware::Direct && !reader.direct => {
+                    drop(reader);
+                    thread::sleep(GPU_RESET);
+                }
+                Ok((reader, first)) => {
+                    self.reader = reader;
+                    self.position = first.time();
+                    self.restarted = Some((Instant::now(), times));
+                    if let Some(a) = &self.audio {
+                        a.set_paused(false);
+                    }
+                    return true;
+                }
+                Err(e) => eprintln!("{e}"),
             }
         }
+        false
+    }
+
+    /// Whether playback has just been paused because the video could not be decoded any more
+    /// (Play tries again from there). Says it once.
+    pub fn take_interrupted(&mut self) -> bool {
+        std::mem::take(&mut self.interrupted)
     }
 
     /// While the progress bar is dragged: shows the keyframe at or before second `t`, without
@@ -501,7 +502,6 @@ impl Playback {
     /// `volume` is already 0 if the audio is muted.
     pub fn update(&mut self, rs: &egui_wgpu::RenderState, volume: f32) {
         self.receive_sync();
-        self.receive_rotation(rs);
         while let Ok(shifts) = self.seam_results.try_recv() {
             self.seam_shifts = shifts;
         }
@@ -536,7 +536,14 @@ impl Playback {
                 match self.reader.next() {
                     Next::Ready(f) => self.next = Some(f),
                     Next::Pending => break,
-                    Next::End if self.reader.failed() && self.reopen(t, rs) => break,
+                    // (an error in the last instants is the same as the end)
+                    Next::End if self.reader.failed() && self.duration.is_none_or(|d| t < d - 0.5) => {
+                        if !self.restart(t, rs) {
+                            self.interrupted = true;
+                            self.pause();
+                        }
+                        break;
+                    }
                     Next::End => {
                         self.finished = true;
                         break;
@@ -576,68 +583,7 @@ impl Drop for Playback {
         self.save_keyframes();
         self.save_color();
         self.stop_sync.store(true, Ordering::Relaxed);
-        self.stop_rotation.store(true, Ordering::Relaxed);
     }
-}
-
-/// State of the rotation between the two lenses of the camera.
-#[derive(Clone, Debug)]
-pub enum RotationState {
-    /// The rotation measured on the reference X2 (not measurable: old model, or preview).
-    Default,
-    Running,
-    /// Measured for this camera (now or on an earlier day) and saved.
-    Measured(Measurement),
-    Failed(String),
-}
-
-/// Serials whose rotation is being measured in this process: one measurement per camera at a time.
-static MEASURING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Removes the serial from `MEASURING` when the measurement thread ends, however it ends.
-struct MeasuringGuard(String);
-
-impl Drop for MeasuringGuard {
-    fn drop(&mut self) {
-        MEASURING.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| *s != self.0);
-    }
-}
-
-/// Starts the thread `lens-rotation` that measures the rotation between the lenses on `path`, whose
-/// keyframes come from `frames`, and saves it.
-fn start_rotation_measurement(
-    path: &Path,
-    duration: Option<f64>,
-    frames: FrameServer,
-    camera: &crate::insta360::trailer::Camera,
-    stop: Arc<AtomicBool>,
-    ctx: &egui::Context,
-) -> Result<Receiver<Result<Measurement, String>>, String> {
-    {
-        let mut running = MEASURING.lock().unwrap_or_else(|e| e.into_inner());
-        if running.contains(&camera.serial) {
-            return Err(tr!("error-measure-busy"));
-        }
-        running.push(camera.serial.clone());
-    }
-    let guard = MeasuringGuard(camera.serial.clone());
-    let (send, receive) = mpsc::channel();
-    let (path, ctx) = (path.to_path_buf(), ctx.clone());
-    thread::Builder::new()
-        .name("lens-rotation".into())
-        .spawn(move || {
-            // combined with the videos of the camera measured before, then saved
-            let mut keyframe = |t| frames.keyframe(Priority::Measure, t);
-            let outcome = lens_rotation::measure_video(&path, duration, &mut keyframe, &|| stop.load(Ordering::Relaxed)).and_then(|m| {
-                let all = camera_store::cached(&m.serial).map_or_else(|| m.clone(), |stored| stored.combined_with(&m));
-                camera_store::save(&all).map(|()| all)
-            });
-            drop(guard);
-            let _ = send.send(outcome);
-            ctx.request_repaint();
-        })
-        .map_err(|e| tr!("error-measure-start", error = e.to_string()))?;
-    Ok(receive)
 }
 
 /// State of the automatic gyroscope ↔ video synchronization.
@@ -668,31 +614,6 @@ impl Playback {
             Ok(_) => SyncState::Failed(tr!("player-sync-little-motion")),
             Err(e) => SyncState::Failed(e),
         };
-    }
-}
-
-impl Playback {
-    /// When the measurement of the rotation ends: the lenses are rebuilt with it, sent to the
-    /// GPU, and the seam thread is restarted with them.
-    fn receive_rotation(&mut self, rs: &egui_wgpu::RenderState) {
-        let Some(r) = &self.rotation_result else { return };
-        let Ok(outcome) = r.try_recv() else { return };
-        self.rotation_result = None;
-        match outcome {
-            Ok(m) => {
-                self.lenses = self.lenses.with_back_rotation_deg(m.back_rotation_deg);
-                view360::set_lenses(rs, self.slot, self.lenses);
-                match start_seam(self.lenses, self.size[0], self.size[1], &self.ctx) {
-                    Ok((jobs, results)) => (self.seam_jobs, self.seam_results) = (jobs, results),
-                    Err(e) => eprintln!("{e}"),
-                }
-                self.rotation = RotationState::Measured(m);
-            }
-            Err(e) => {
-                eprintln!("lens rotation: {e}");
-                self.rotation = RotationState::Failed(e);
-            }
-        }
     }
 }
 
@@ -744,36 +665,117 @@ fn start_seam(
 /// Set if the frames could not stay on the GPU: from then on they pass through memory.
 static NOT_DIRECT: AtomicBool = AtomicBool::new(false);
 
-/// Starts a reader from second `from` and shows the first frame.
+/// Starts a reader from second `from` and shows the first frame. `was_direct`: the frames of this
+/// video have already stayed on the GPU.
 fn start_reader(
+    path: &Path,
+    slot: Slot,
+    from: f64,
+    was_direct: bool,
+    ctx: &egui::Context,
+    rs: &egui_wgpu::RenderState,
+) -> Result<(VideoReader<Picture>, Picture), String> {
+    let start = |hw| start_reader_with(hw, path, slot, from, ctx, rs);
+    if !crate::gpu::direct::supported(&rs.device) || NOT_DIRECT.load(Ordering::Relaxed) {
+        return start(Hardware::ToMemory);
+    }
+    let first_try = start(Hardware::Direct);
+    if was_direct && !first_try.as_ref().is_ok_and(|(reader, _)| reader.direct) {
+        // the GPU is being reset: in a moment it works again
+        drop(first_try);
+        thread::sleep(GPU_RESET);
+        return start(Hardware::Direct).or_else(|_| start(Hardware::ToMemory));
+    }
+    first_try.or_else(|e| {
+        eprintln!("frames through memory: {e}");
+        let r = start(Hardware::ToMemory)?;
+        // memory works and the GPU does not: do not try again at every jump
+        NOT_DIRECT.store(true, Ordering::Relaxed);
+        Ok(r)
+    })
+}
+
+/// How long to leave to a GPU that has just failed.
+const GPU_RESET: std::time::Duration = std::time::Duration::from_millis(200);
+
+fn start_reader_with(
+    hw: Hardware,
     path: &Path,
     slot: Slot,
     from: f64,
     ctx: &egui::Context,
     rs: &egui_wgpu::RenderState,
 ) -> Result<(VideoReader<Picture>, Picture), String> {
-    let start = |direct| {
-        let ctx = ctx.clone();
-        let reader = VideoReader::open_for_screen(path, from, direct, move || ctx.request_repaint())?;
-        let first = reader.next_blocking().ok_or_else(|| tr!("error-no-frame-decoded"))?;
-        view360::show_picture(rs, slot, &first)?;
-        Ok((reader, first))
-    };
-    if crate::gpu::direct::supported(&rs.device) && !NOT_DIRECT.load(Ordering::Relaxed) {
-        match start(true) {
-            Ok(r) => return Ok(r),
-            Err(e) => eprintln!("frames through memory: {e}"),
-        }
-        let r = start(false)?;
-        // memory works and the GPU does not: do not try again at every jump
-        NOT_DIRECT.store(true, Ordering::Relaxed);
-        return Ok(r);
-    }
-    start(false)
+    let ctx = ctx.clone();
+    let reader = VideoReader::open_for_screen(path, from, hw, move || ctx.request_repaint())?;
+    let first = reader.next_blocking().ok_or_else(|| tr!("error-no-frame-decoded"))?;
+    view360::show_picture(rs, slot, &first)?;
+    Ok((reader, first))
 }
 
 /// Formats seconds as m:ss.
 pub fn format_time(s: f64) -> String {
     let s = s.max(0.0) as u64;
     format!("{}:{:02}", s / 60, s % 60)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::media::video::faults;
+    use eframe::egui_wgpu::wgpu;
+
+    fn block_on<T>(f: impl Future<Output = T>) -> T {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                return v;
+            }
+            thread::yield_now();
+        }
+    }
+
+    /// With a decoder that stops, playback must go on; if it cannot, it must pause where it is
+    /// and go on from there with Play.
+    /// `GYREX_VIDEO=… cargo test --release playback_with_faults -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn playback_with_faults() {
+        video::init().unwrap();
+        let path = PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
+        let config = egui_wgpu::WgpuConfiguration { wgpu_setup: crate::gpu::direct::setup().into(), ..Default::default() };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
+        view360::init(&rs);
+        let ctx = egui::Context::default();
+        // the preview: nothing else decodes at the same time
+        let mut v = Playback::open(&path, Slot::Preview, &ctx, &rs).unwrap();
+        let direct = v.direct;
+        println!("frames on the GPU: {direct}");
+        let run = |v: &mut Playback, until: f64| {
+            let start = Instant::now();
+            while v.position < until && v.is_playing() && start.elapsed().as_secs() < 15 {
+                v.update(&rs, 0.0);
+                thread::sleep(std::time::Duration::from_millis(8));
+            }
+            println!("at {:.2} s after {:.1} s, playing {}, on the GPU {}", v.position, start.elapsed().as_secs_f64(), v.is_playing(), v.reader.direct);
+        };
+        // once, then (more than `SAME_FAULT` later) three times in a row
+        for (at, times, until) in [(1.0, 1, 4.6), (5.0, 3, 6.0)] {
+            faults::set(&[(0, at, times)]);
+            run(&mut v, until);
+            assert!(v.is_playing() && v.position >= until && v.reader.direct == direct);
+        }
+        // for good
+        faults::set(&[(0, 6.5, 1000)]);
+        run(&mut v, 9.0);
+        assert!(!v.is_playing() && !v.finished && v.take_interrupted() && !v.take_interrupted());
+        let stopped = v.position;
+        assert!(stopped > 5.9 && stopped < 7.5);
+        faults::set(&[]);
+        v.resume();
+        run(&mut v, stopped + 1.5);
+        assert!(v.is_playing() && v.position < stopped + 4.0 && v.reader.direct == direct);
+    }
 }

@@ -1,0 +1,498 @@
+//! Continuous reading: all the frames of a video in order, decoded in separate threads.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::thread;
+
+use ffmpeg::codec::threading;
+use ffmpeg_next as ffmpeg;
+
+use super::convert::Converter;
+#[cfg(test)]
+use super::faults;
+use super::frame::{CardPicture, Frame, Picture, compose};
+use super::layout::{SourceSpec, find_sources};
+use super::source::{Hardware, Source};
+use crate::media::hwdecode::{self, CardImage};
+use crate::tr;
+
+/// How many decoded frames can wait in the queue (each ~11 MB in 4K).
+const QUEUE_LEN: usize = 4;
+/// The same for the frames that stay on the GPU: each holds images of the decoder.
+const DIRECT_QUEUE_LEN: usize = 2;
+
+/// Half a frame, so that the first one asked for is not discarded because of rounding.
+const FROM_TOLERANCE: f64 = 0.5 / 30.0;
+
+/// Outcome of a frame request to the reader.
+pub enum Next<T = Frame> {
+    Ready(T),
+    /// The decoder has not finished the next frame yet.
+    Pending,
+    /// The video is over (or decoding stopped).
+    End,
+}
+
+/// What a `VideoReader` delivers: `Frame`s in memory (export, measurements) or `Picture`s.
+pub trait Deliver: Sized + Send + 'static {
+    fn time(&self) -> f64;
+    /// From a decoded frame; `direct` = leave it on the GPU, if the type allows it.
+    fn from_decoded(raw: ffmpeg::frame::Video, time: f64, conv: &mut Converter, direct: bool) -> Result<Self, String>;
+    /// Two images side by side; `None` if they do not match.
+    fn compose(left: Self, right: Self) -> Option<Self>;
+}
+
+impl Deliver for Frame {
+    fn time(&self) -> f64 {
+        self.time
+    }
+    fn from_decoded(raw: ffmpeg::frame::Video, time: f64, conv: &mut Converter, _: bool) -> Result<Self, String> {
+        conv.convert(&raw, time)
+    }
+    fn compose(left: Self, right: Self) -> Option<Self> {
+        compose(left, right)
+    }
+}
+
+impl Deliver for Picture {
+    fn time(&self) -> f64 {
+        self.time()
+    }
+    fn from_decoded(raw: ffmpeg::frame::Video, time: f64, conv: &mut Converter, direct: bool) -> Result<Self, String> {
+        if !direct {
+            return conv.convert(&raw, time).map(|f| Self::Memory(Arc::new(f)));
+        }
+        let (full_range, bt709) = conv.hint.of(&raw);
+        Ok(Self::Card(Arc::new(CardPicture { images: vec![CardImage::new(raw)?], time, full_range, bt709 })))
+    }
+    fn compose(left: Self, right: Self) -> Option<Self> {
+        match (left, right) {
+            (Self::Card(l), Self::Card(r)) => {
+                // just decoded: nobody else has them yet
+                let (l, r) = (Arc::into_inner(l)?, Arc::into_inner(r)?);
+                let images: Vec<_> = l.images.into_iter().chain(r.images).collect();
+                let same = images.iter().all(|i| i.height() == images[0].height());
+                same.then(|| Self::Card(Arc::new(CardPicture { images, ..r })))
+            }
+            (Self::Memory(l), Self::Memory(r)) => {
+                compose(Arc::into_inner(l)?, Arc::into_inner(r)?).map(|f| Self::Memory(Arc::new(f)))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Decodes a video in a separate thread and delivers its frames in order.
+/// When the `VideoReader` is dropped, the thread stops by itself.
+pub struct VideoReader<T = Frame> {
+    receiver: Receiver<T>,
+    /// Set when decoding stopped because of an error.
+    failed: Arc<AtomicBool>,
+    threads: Vec<thread::JoinHandle<()>>,
+    /// The frames stay on the GPU.
+    pub direct: bool,
+    /// Duration in seconds (if known).
+    pub duration: Option<f64>,
+    /// Absolute time (s) of the video stream that corresponds to `time` 0 of the frames.
+    pub start_seconds: f64,
+}
+
+impl VideoReader {
+    /// Opens the file and starts decoding from second `from` (0 = from the start), with the
+    /// frames in memory. `wake` is called for every ready frame.
+    pub fn open(path: &Path, from: f64, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
+        Self::start(&find_sources(path)?, from, Hardware::ToMemory, wake)
+    }
+
+    /// Like `open`, for who needs only the front lens: if each lens has its own image, only the
+    /// front one is decoded and delivered. Side-by-side videos come as usual, with both.
+    pub fn open_front(path: &Path, from: f64) -> Result<Self, String> {
+        let specs = find_sources(path)?;
+        // the last source is the front lens (`left_right`)
+        Self::start(&specs[specs.len() - 1..], from, Hardware::Background, || {})
+    }
+}
+
+impl VideoReader<Picture> {
+    /// Like `VideoReader::open`, for the screen: with `Hardware::Direct` the frames stay on the
+    /// GPU, if it can decode this video (see `direct`).
+    pub fn open_for_screen(path: &Path, from: f64, hw: Hardware, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
+        let hw = if hw == Hardware::Direct && !hwdecode::shares_images() { Hardware::ToMemory } else { hw };
+        Self::start(&find_sources(path)?, from, hw, wake)
+    }
+}
+
+impl<T: Deliver> VideoReader<T> {
+    fn start(specs: &[SourceSpec], from: f64, hw: Hardware, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
+        let mut sources = specs
+            .iter()
+            .map(|s| Source::open(s, threading::Type::Frame, hw))
+            .collect::<Result<Vec<_>, _>>()?;
+        let direct = hw == Hardware::Direct && sources.iter().all(|s| s.hardware);
+        if let [l, r] = &sources[..]
+            && (l.decoder.height() != r.decoder.height() || l.decoder.width() % 2 != 0)
+        {
+            return Err(tr!("error-image-sizes"));
+        }
+        if from > 0.0 {
+            // jump to the previous keyframe; the frames before `from` are discarded by the thread
+            for s in &mut sources {
+                s.seek(from)?;
+            }
+        }
+        // the primary source (the last one) gives duration, start and the reference clock
+        let primary = sources.last().expect("at least one source");
+        let duration = primary.duration;
+        let start_seconds = primary.start.map_or(0.0, |i| i as f64 * primary.time_base);
+        let tolerance = primary.frame_period * 0.5;
+
+        let (sender, receiver) = mpsc::sync_channel(if direct { DIRECT_QUEUE_LEN } else { QUEUE_LEN });
+        let mut threads = Vec::new();
+        let mut spawn = |name: &str, f: Box<dyn FnOnce() + Send>| {
+            let thread = thread::Builder::new().name(name.into()).spawn(f);
+            threads.push(thread.map_err(|e| tr!("error-decode-thread", error = e.to_string()))?);
+            Ok::<_, String>(())
+        };
+        let failed = Arc::new(AtomicBool::new(false));
+        let error = Arc::clone(&failed);
+        let run = move |s: Source, sender: SyncSender<T>, wake: Box<dyn Fn() + Send>| {
+            if let Err(e) = decode(s, from, direct, sender, wake) {
+                eprintln!("decoding stopped: {e}");
+                error.store(true, Ordering::Relaxed);
+            }
+        };
+        if sources.len() == 1 {
+            let s = sources.pop().unwrap();
+            spawn("decode", Box::new(move || run(s, sender, Box::new(wake))))?;
+        } else {
+            // one decoding thread per image, then a thread that pairs and composes
+            let mut channels = Vec::new();
+            for (name, s) in ["decode-left", "decode-right"].into_iter().zip(sources) {
+                let (tx, rx) = mpsc::sync_channel(2);
+                let run = run.clone();
+                spawn(name, Box::new(move || run(s, tx, Box::new(|| {}))))?;
+                channels.push(rx);
+            }
+            let right = channels.pop().unwrap();
+            let left = channels.pop().unwrap();
+            spawn("compose", Box::new(move || compose_loop(left, right, tolerance, sender, wake)))?;
+        }
+        Ok(Self { receiver, failed, threads, direct, duration, start_seconds })
+    }
+
+    /// Stops decoding and waits until the decoder is closed and its memory free (a few frames'
+    /// time). From then on `next` gives `End`.
+    pub fn close(&mut self) {
+        // without a receiver the threads stop at the next frame
+        self.receiver = mpsc::sync_channel(0).1;
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+
+    /// After `Next::End`: whether decoding stopped because of an error, not at the end.
+    pub fn failed(&mut self) -> bool {
+        // the frames end an instant before the error is written
+        self.close();
+        self.failed.load(Ordering::Relaxed)
+    }
+
+    /// Takes the next frame without waiting.
+    pub fn next(&self) -> Next<T> {
+        match self.receiver.try_recv() {
+            Ok(f) => Next::Ready(f),
+            Err(TryRecvError::Empty) => Next::Pending,
+            Err(TryRecvError::Disconnected) => Next::End,
+        }
+    }
+
+    /// Waits for the next frame (used only for the first one, when opening).
+    pub fn next_blocking(&self) -> Option<T> {
+        self.receiver.recv().ok()
+    }
+}
+
+/// Loop of the decoding thread: the frames of `source`, except those before second `from`; with
+/// `direct` they stay on the GPU. Ends at end of file or when the receiver is gone.
+/// The frames are prepared by a second thread: taking a hardware frame waits until it is decoded,
+/// and meanwhile the decoder must already be working on the next ones.
+fn decode<T: Deliver>(
+    source: Source,
+    from: f64,
+    direct: bool,
+    sender: SyncSender<T>,
+    wake: impl Fn() + Send,
+) -> Result<(), String> {
+    let Source { mut input, mut decoder, index, time_base, mut start, hint, .. } = source;
+    let mut raw = ffmpeg::frame::Video::empty();
+    let threshold = from - FROM_TOLERANCE;
+    #[cfg(test)]
+    let mut broken = false;
+
+    thread::scope(|scope| {
+        let (decoded, to_copy) = mpsc::sync_channel::<(ffmpeg::frame::Video, f64)>(hwdecode::FRAMES_AHEAD);
+        let copier = scope.spawn(move || -> Result<(), String> {
+            let mut conv = Converter::new(hint);
+            for (raw, time) in to_copy {
+                if sender.send(T::from_decoded(raw, time, &mut conv, direct)?).is_err() {
+                    break;
+                }
+                wake();
+            }
+            Ok(())
+        });
+
+        // Passes on all frames ready in the decoder; false if nobody wants them any more.
+        let mut drain = |decoder: &mut ffmpeg::decoder::Video| -> bool {
+            while decoder.receive_frame(&mut raw).is_ok() {
+                let pts = raw.timestamp().unwrap_or(0);
+                let t0 = *start.get_or_insert(pts);
+                let time = (pts - t0) as f64 * time_base;
+                if time < threshold {
+                    continue;
+                }
+                #[cfg(test)]
+                if faults::hit(index, time) {
+                    broken = true;
+                    return false;
+                }
+                let frame = std::mem::replace(&mut raw, ffmpeg::frame::Video::empty());
+                if decoded.send((frame, time)).is_err() {
+                    return false;
+                }
+            }
+            true
+        };
+        let mut read_all = || -> Result<(), String> {
+            for (stream, packet) in input.packets() {
+                if stream.index() != index {
+                    continue;
+                }
+                decoder.send_packet(&packet).map_err(|e| format!("decoding error: {e}"))?;
+                if !drain(&mut decoder) {
+                    return Ok(());
+                }
+            }
+            // end of file: flush the frames left in the decoder
+            decoder.send_eof().map_err(|e| format!("decoding error: {e}"))?;
+            drain(&mut decoder);
+            Ok(())
+        };
+        let read = read_all();
+        // closes the channel, so the copier ends after the last frame
+        drop(decoded);
+        #[cfg(test)]
+        let read = if broken { Err("fault of the test".into()) } else { read };
+        let copied = copier.join().unwrap_or_else(|_| Err("copy thread panicked".into()));
+        read.and(copied)
+    })
+}
+
+/// Pairs the frames of the two sources by time and sends the composed frames. Ends when
+/// either source ends or the receiver is gone.
+fn compose_loop<T: Deliver>(
+    left: Receiver<T>,
+    right: Receiver<T>,
+    tolerance: f64,
+    sender: SyncSender<T>,
+    wake: impl Fn(),
+) {
+    let (mut l, mut r) = (left.recv().ok(), right.recv().ok());
+    while let (Some(a), Some(b)) = (l.take(), r.take()) {
+        let d = a.time() - b.time();
+        if d.abs() <= tolerance {
+            let Some(f) = T::compose(a, b) else { return };
+            if sender.send(f).is_err() {
+                return;
+            }
+            wake();
+            (l, r) = (left.recv().ok(), right.recv().ok());
+        } else if d < 0.0 {
+            // left is behind: drop its frame
+            (l, r) = (left.recv().ok(), Some(b));
+        } else {
+            (l, r) = (Some(a), right.recv().ok());
+        }
+    }
+}
+
+/// Reads a video for the export, where no frame may be missing: when decoding stops because of an
+/// error (some GPUs now and then hang and are reset by the system) it starts again from the next
+/// frame. If it stops again in the same place, it goes on with the CPU.
+pub struct SteadyReader {
+    path: PathBuf,
+    reader: VideoReader,
+    /// Where the reading starts, then the time of the last frame delivered.
+    from: f64,
+    last: Option<f64>,
+    /// Whether a frame has arrived since the reader was opened.
+    advanced: bool,
+    on_cpu: bool,
+}
+
+impl SteadyReader {
+    pub fn open(path: &Path, from: f64) -> Result<Self, String> {
+        let reader = VideoReader::open(path, from, || {})?;
+        Ok(Self { path: path.to_path_buf(), reader, from, last: None, advanced: false, on_cpu: false })
+    }
+
+    /// See `VideoReader::start_seconds`.
+    pub fn start_seconds(&self) -> f64 {
+        self.reader.start_seconds
+    }
+
+    /// The next frame, `None` at the end of the video. Error if it cannot be read in any way.
+    pub fn next_blocking(&mut self) -> Result<Option<Frame>, String> {
+        loop {
+            if let Some(f) = self.reader.next_blocking() {
+                // after starting again: only what is still missing
+                if self.last.is_some_and(|l| f.time <= l + 1e-6) {
+                    continue;
+                }
+                self.last = Some(f.time);
+                self.advanced = true;
+                return Ok(Some(f));
+            }
+            if !self.reader.failed() {
+                return Ok(None);
+            }
+            // just after the last frame: `from` lets through also those half a frame before it
+            let from = self.last.map_or(self.from, |l| l + FROM_TOLERANCE);
+            if !self.advanced {
+                if self.on_cpu {
+                    return Err(tr!("error-export-read", time = crate::playback::format_time(from)));
+                }
+                self.on_cpu = true;
+            }
+            eprintln!("decoding starts again at {from:.2} s{}", if self.on_cpu { " on the CPU" } else { "" });
+            self.advanced = false;
+            let hardware = if self.on_cpu { Hardware::Never } else { Hardware::ToMemory };
+            self.reader = VideoReader::start(&find_sources(&self.path)?, from, hardware, || {})?;
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::media::video::{env_path, init};
+
+    /// With a decoder that stops, the frames must be the same as without: none missing, none twice.
+    /// `GYREX_VIDEO=… cargo test --release steady_reader -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn steady_reader() {
+        init().unwrap();
+        let path = env_path("GYREX_VIDEO");
+        let read = |faults: &[(usize, f64, u32)]| -> Result<Vec<(f64, u64)>, String> {
+            faults::set(faults);
+            let mut reader = SteadyReader::open(&path, 3.0)?;
+            let mut frames = Vec::new();
+            while let Some(f) = reader.next_blocking()? {
+                if f.time >= 6.0 {
+                    break;
+                }
+                let sum = f.y.iter().step_by(97).fold(0u64, |s, v| s.wrapping_mul(31).wrapping_add(u64::from(*v)));
+                frames.push((f.time, sum));
+            }
+            Ok(frames)
+        };
+        let expected = read(&[]).unwrap();
+        println!("{} frames", expected.len());
+        assert!(expected.len() >= 74);
+        // now and then, in one stream; also right at the start
+        assert!(read(&[(0, 4.0, 1), (0, 5.1, 1)]).unwrap() == expected, "scattered interruptions");
+        assert!(read(&[(0, 3.0, 1)]).unwrap() == expected, "interruption at the start");
+        // twice in the same place: goes on with the CPU
+        assert!(read(&[(0, 4.5, 2)]).unwrap() == expected, "on the CPU");
+        // always: an error, not a short video
+        let error = read(&[(0, 4.5, 100)]).unwrap_err();
+        println!("{error}");
+        faults::set(&[]);
+    }
+
+    /// Measures decoding speed on a real file (given by GYREX_VIDEO).
+    /// `GYREX_VIDEO=/path/file.insv cargo test --release decoding_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn decoding_speed() {
+        init().unwrap();
+        let path = std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO");
+        let reader = VideoReader::open(Path::new(&path), 0.0, || {}).unwrap();
+        let start = std::time::Instant::now();
+        let mut n = 0;
+        let mut last = 0.0;
+        while n < 300 {
+            let Some(f) = reader.next_blocking() else { break };
+            last = f.time;
+            n += 1;
+        }
+        let s = start.elapsed().as_secs_f64();
+        println!("{n} frames (up to {last:.2} s of video) in {s:.2} s = {:.1} fps", n as f64 / s);
+    }
+
+    /// Seeking must reach the right frame in little time.
+    #[test]
+    #[ignore]
+    fn seek() {
+        init().unwrap();
+        let path = std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO");
+        for from in [60.0, 120.5] {
+            let start = std::time::Instant::now();
+            let reader = VideoReader::open(Path::new(&path), from, || {}).unwrap();
+            let f = reader.next_blocking().unwrap();
+            println!("jump to {from} s: first frame at {:.3} s, in {:.0} ms", f.time, start.elapsed().as_secs_f64() * 1000.0);
+            assert!((f.time - from).abs() < 1.0 / 30.0);
+        }
+    }
+
+    /// Jumps like the player: the old reader closed, then the new one. Prints how long closing takes.
+    /// `GYREX_VIDEO=… cargo test --release close_before_jump -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn close_before_jump() {
+        init().unwrap();
+        let path = env_path("GYREX_VIDEO");
+        let mut reader = VideoReader::open(&path, 0.0, || {}).unwrap();
+        for from in [3.5, 12.0, 7.7, 20.0, 1.0, 15.0] {
+            let first = reader.next_blocking().unwrap();
+            thread::sleep(std::time::Duration::from_millis(300));
+            let start = std::time::Instant::now();
+            reader.close();
+            let closed = start.elapsed().as_secs_f64() * 1000.0;
+            assert!(matches!(reader.next(), Next::End) && !reader.failed());
+            reader = VideoReader::open(&path, from, || {}).unwrap();
+            println!("from {:.2} s: closed in {closed:.0} ms", first.time);
+        }
+    }
+
+    /// Pairing by time must drop frames of the source that is ahead.
+    #[test]
+    fn pairs_by_time() {
+        let mk = |w: usize, t: f64, val: u8| Frame {
+            width: w,
+            height: 2,
+            y: vec![val; w * 2],
+            u: vec![val; w.div_ceil(2)],
+            v: vec![val; w.div_ceil(2)],
+            time: t,
+            full_range: true,
+            bt709: false,
+        };
+        let (ls, lr) = mpsc::sync_channel(8);
+        let (rs, rr) = mpsc::sync_channel(8);
+        let (os, or) = mpsc::sync_channel(8);
+        for t in [0.0, 1.0, 2.0] {
+            ls.send(mk(4, t, 1)).unwrap();
+        }
+        for t in [1.0, 2.0] {
+            rs.send(mk(4, t, 2)).unwrap();
+        }
+        drop((ls, rs));
+        compose_loop(lr, rr, 0.5, os, || {});
+        let times: Vec<f64> = or.iter().map(|f| f.time).collect();
+        assert_eq!(times, vec![1.0, 2.0]);
+    }
+}

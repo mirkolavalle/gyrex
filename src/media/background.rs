@@ -1,9 +1,8 @@
-//! Frames for the work done beside playback: preview while dragging, timeline thumbnails, lens
-//! measurement, library thumbnails. Every open decoder takes a lot of memory (with the X5 about
+//! Frames for the work done beside playback: preview while dragging, timeline thumbnails, library
+//! thumbnails. Every open decoder takes a lot of memory (with the X5 about
 //! 450 MB per lens, on any graphics card), so this work shares one reader per video
 //! (`FrameServer`), and only one reader at a time is open in the whole app (`Turn`). If the camera
-//! left a small copy of the video beside it, the frames come from there, which is much quicker;
-//! only the lens measurement needs the original.
+//! left a small copy of the video beside it, the frames come from there, which is much quicker.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -25,19 +24,14 @@ pub enum Priority {
     Library,
     /// The other thumbnails of the timeline.
     TimelineRest,
-    /// Rotation between the lenses: nobody sees it, so it comes last.
-    Measure,
 }
 
-const PRIORITIES: usize = 5;
+const PRIORITIES: usize = 4;
 
 /// How long an unused reader stays open, in case other frames are asked.
 const IDLE: Duration = Duration::from_secs(2);
 /// The same when somebody else waits for the turn: enough for who asks one frame after another.
 const IDLE_WANTED: Duration = Duration::from_millis(200);
-/// The lens measurement starts only when nobody else has asked for frames for this long, so it does
-/// not slip in between one thumbnail and the next.
-const QUIET: Duration = Duration::from_millis(50);
 /// How often an unused reader checks whether somebody waits for the turn.
 const CHECK: Duration = Duration::from_millis(50);
 
@@ -107,7 +101,7 @@ impl Gate {
     fn wanted(&self) -> Option<Priority> {
         use Priority::*;
         let s = lock(&self.state);
-        [Drag, Timeline, Library, TimelineRest, Measure].into_iter().find(|p| s.waiting[*p as usize] > 0)
+        [Drag, Timeline, Library, TimelineRest].into_iter().find(|p| s.waiting[*p as usize] > 0)
     }
 }
 
@@ -128,7 +122,7 @@ struct Queue {
 impl Queue {
     fn most_urgent(&self) -> Option<Priority> {
         use Priority::*;
-        [Drag, Timeline, Library, TimelineRest, Measure].into_iter().find(|p| self.requests[*p as usize].is_some())
+        [Drag, Timeline, Library, TimelineRest].into_iter().find(|p| self.requests[*p as usize].is_some())
     }
 
     fn take(&mut self) -> Option<Request> {
@@ -189,11 +183,9 @@ impl FrameServer {
 
 /// The thread of a `FrameServer`.
 fn serve(shared: &Shared, path: &Path, mut small: Option<PathBuf>) {
-    // the reader is dropped before its turn; `true` = it reads the small copy
-    let mut open: Option<(KeyframeReader, Turn, bool)> = None;
+    // the reader is dropped before its turn; it reads the small copy, as long as there is one
+    let mut open: Option<(KeyframeReader, Turn)> = None;
     let mut used = Instant::now();
-    // last frame for somebody more urgent than the lens measurement
-    let mut urgent: Option<Instant> = None;
     loop {
         let mut queue = lock(&shared.queue);
         if queue.closed {
@@ -211,19 +203,7 @@ fn serve(shared: &Shared, path: &Path, mut small: Option<PathBuf>) {
             }
             continue;
         };
-        if let Some(left) = urgent.and_then(|u| QUIET.checked_sub(u.elapsed()))
-            && priority == Priority::Measure
-        {
-            drop(shared.changed.wait_timeout(queue, left));
-            continue;
-        }
         if open.is_some() && READERS.wanted().is_some_and(|other| other < priority) {
-            drop(queue);
-            open = None;
-            continue;
-        }
-        let from_small = small.is_some() && priority != Priority::Measure;
-        if open.as_ref().is_some_and(|(_, _, is_small)| *is_small != from_small) {
             drop(queue);
             open = None;
             continue;
@@ -235,10 +215,10 @@ fn serve(shared: &Shared, path: &Path, mut small: Option<PathBuf>) {
             if lock(&shared.queue).closed {
                 return;
             }
-            let file = small.as_deref().filter(|_| from_small).unwrap_or(path);
+            let file = small.as_deref().unwrap_or(path);
             match KeyframeReader::open(file) {
-                Ok(reader) => open = Some((reader, turn, from_small)),
-                Err(e) if from_small => {
+                Ok(reader) => open = Some((reader, turn)),
+                Err(e) if small.is_some() => {
                     eprintln!("small copy not used: {e}");
                     small = None;
                 }
@@ -253,9 +233,9 @@ fn serve(shared: &Shared, path: &Path, mut small: Option<PathBuf>) {
         }
         let request = queue.take();
         drop(queue);
-        if let (Some(r), Some((reader, _, is_small))) = (request, &mut open) {
+        if let (Some(r), Some((reader, _))) = (request, &mut open) {
             let answer = reader.keyframe(r.t);
-            if *is_small && !matches!(answer, Ok(Some(_))) {
+            if small.is_some() && !matches!(answer, Ok(Some(_))) {
                 // from now on the original, this request included (unless a newer one has come)
                 eprintln!("small copy not used: {}", answer.err().unwrap_or_default());
                 (small, open) = (None, None);
@@ -268,9 +248,6 @@ fn serve(shared: &Shared, path: &Path, mut small: Option<PathBuf>) {
             if failed {
                 // the decoder may be unusable from now on: the next request opens another
                 open = None;
-            }
-            if priority != Priority::Measure {
-                urgent = Some(used);
             }
         }
     }
@@ -320,9 +297,9 @@ mod test {
     #[test]
     fn the_most_urgent_enters_first() {
         static GATE: Gate = Gate::new();
-        let first = GATE.enter(Priority::Measure);
+        let first = GATE.enter(Priority::TimelineRest);
         let (send, receive) = mpsc::channel();
-        let waiting: Vec<_> = [Priority::Library, Priority::Measure, Priority::TimelineRest, Priority::Drag, Priority::Timeline]
+        let waiting: Vec<_> = [Priority::Library, Priority::TimelineRest, Priority::Drag, Priority::Timeline]
             .into_iter()
             .map(|p| {
                 let send = send.clone();
@@ -340,7 +317,7 @@ mod test {
         drop(first);
         waiting.into_iter().for_each(|t| t.join().unwrap());
         let order: Vec<_> = receive.try_iter().collect();
-        assert_eq!(order, [Priority::Drag, Priority::Timeline, Priority::Library, Priority::TimelineRest, Priority::Measure]);
+        assert_eq!(order, [Priority::Drag, Priority::Timeline, Priority::Library, Priority::TimelineRest]);
         assert_eq!(GATE.wanted(), None);
     }
 
@@ -348,7 +325,7 @@ mod test {
     fn a_newer_request_replaces_the_older() {
         let mut queue = Queue::default();
         let request = |t| Some(Request { t, reply: Box::new(|_| {}) });
-        queue.requests[Priority::Measure as usize] = request(1.0);
+        queue.requests[Priority::TimelineRest as usize] = request(1.0);
         queue.requests[Priority::Drag as usize] = request(2.0);
         queue.requests[Priority::Drag as usize] = request(3.0);
         assert_eq!(queue.most_urgent(), Some(Priority::Drag));
@@ -363,7 +340,7 @@ mod test {
         for _ in 0..2 {
             assert!(server.keyframe(Priority::Timeline, 0.0).is_err());
         }
-        assert!(server.keyframe(Priority::Measure, 0.0).is_err());
+        assert!(server.keyframe(Priority::Library, 0.0).is_err());
     }
 
     /// The preview must deliver the keyframe at or before the requested time, quickly.
@@ -401,7 +378,7 @@ mod test {
         let damaged = std::env::var_os("GYREX_DAMAGED").map(PathBuf::from);
         for small in [Some("/no/copy.insv".into()), damaged].into_iter().flatten() {
             let server = FrameServer::start(&path, move || Some(small)).unwrap();
-            for priority in [Priority::Timeline, Priority::Measure] {
+            for priority in [Priority::Timeline, Priority::TimelineRest] {
                 let f = server.keyframe(priority, 5.0).unwrap().unwrap();
                 assert_eq!((f.width, f.time), (expected.width, expected.time));
             }

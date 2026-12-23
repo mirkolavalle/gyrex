@@ -160,11 +160,6 @@ camera-credit-image = Immagine: { $credit }
 camera-credit-photo = Foto: { $credit }
 camera-lenses-factory = lenti di fabbrica
 camera-lenses-default = lenti predefinite
-camera-rotation-default = predefinita (della ONE X2 di riferimento)
-camera-rotation-running = misura in corso…
-camera-rotation-measured = misurata il { $date } su { $videos } video ({ $frames } fotogrammi): { $x }°, { $y }°, { $z }°
-camera-rotation-refining = (si affina sui prossimi video)
-camera-rotation-failed = misura non riuscita: { $error }
 camera-badge-hint = Informazioni sulla camera
 camera-title = Informazioni sulla camera
 camera-no-video = Nessun video aperto.
@@ -174,7 +169,6 @@ camera-serial = Numero di serie
 camera-lenses = Lenti
 camera-lenses-from-file = calibrazione di fabbrica (dal file)
 camera-lenses-measured = valori predefiniti (misurati su una ONE X2)
-camera-rotation = Rotazione fra le lenti
 camera-no-calibration =
     Il file non contiene una calibrazione leggibile:
     la giunzione fra le lenti potrebbe essere meno precisa.
@@ -373,6 +367,7 @@ error-image-sizes = le due immagini hanno dimensioni incompatibili
 error-decode-thread = impossibile avviare il thread di decodifica: { $error }
 error-frame-not-found = fotogramma non trovato
 error-no-frame-decoded = nessun fotogramma decodificato
+error-playback-interrupted = la lettura del video si è interrotta: premi Play per riprovare da qui
 error-color-unavailable = conversione colore non disponibile: { $error }
 error-color = errore di conversione colore: { $error }
 error-hw-download = copia dalla scheda video non riuscita: { $error }
@@ -396,17 +391,6 @@ error-trailer-record = record { $id } troppo lungo ({ $bytes } byte)
 error-no-trailer = nessun trailer
 error-no-gyro-data = nessun dato del giroscopio
 error-no-exposure = nessuna esposizione
-error-serial-invalid = numero di serie non valido
-error-data-folder = cartella dei dati sconosciuta
-error-serial-unknown = numero di serie della camera sconosciuto
-error-duration-unknown = durata del video sconosciuta
-error-no-factory-calibration = il file non ha la calibrazione di fabbrica delle lenti
-error-measure-busy = misura già in corso su un altro video
-error-measure-start = impossibile avviare la misura: { $error }
-error-measure-frames = pochi fotogrammi utili per la misura ({ $usable } su { $total }, ne servono { $minimum })
-error-measure-interrupted = misura interrotta
-error-measure-implausible = risultato poco credibile ({ $angles }): scartato
-error-measure-no-gain = la misura non migliora la rotazione predefinita
 
 ## Errors: import
 

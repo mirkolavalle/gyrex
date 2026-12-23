@@ -1,11 +1,11 @@
 //! Geometry of the two lenses.
 //!
-//! When the file has it, the shape of each lens comes from the factory calibration in the
-//! info record (`0x101`): the "unified omnidirectional" model of C. Mei (the one of OpenCV's
-//! `omnidir`), with ξ, focal lengths, center and distortion k1 k2 k3 p1 p2, referred to the
-//! whole sensor. The rotation between the lenses is not decoded from the record: it is the
-//! one measured on a ONE X2. Without the factory calibration: equidistant model with
-//! scale and rotation measured on a ONE X2 and the centers of the short calibration.
+//! When the file has it, everything comes from the factory calibration in the info record
+//! (`0x101`). The shape of each lens: the "unified omnidirectional" model of C. Mei (the one of
+//! OpenCV's `omnidir`), with ξ, focal lengths, center and distortion k1 k2 k3 p1 p2, referred to
+//! the whole sensor. The rotation between the lenses: the three angles of each one
+//! (`factory_back_rotation`). Without the factory calibration: equidistant model with scale and
+//! rotation measured on a ONE X2 and the centers of the short calibration.
 
 use crate::insta360::trailer::{ID_INFO, SensorCrop, Trailer};
 use glam::{Mat3, Vec2, Vec3};
@@ -18,8 +18,9 @@ const F_BACK: f32 = 575.2;
 /// Rotation of the back lens relative to the front one (degrees, around x, y, z
 /// applied in this order), measured on a ONE X2 with the equidistant model.
 const BACK_ROTATION_DEG: [f32; 3] = [0.46, 0.10, 1.40];
-/// The same, measured with the factory model (11 frames of 5 videos).
-pub const FACTORY_BACK_ROTATION_DEG: [f32; 3] = [0.554, 0.496, 1.247];
+/// The factory angles describe small imperfections: a bigger rotation between the lenses would mean
+/// that a camera writes them in another way, and then they are not used.
+const MAX_ROTATION_DEG: f32 = 5.0;
 /// Part of each lens's square of the sensor used by the video, for files that do not say
 /// it (field 27 of the info record): the X2's, the central 2880 of 3040 pixels (found by
 /// measurement first, then read in the files).
@@ -28,19 +29,10 @@ const DEFAULT_SENSOR_CROP: f32 = 2880.0 / 3040.0;
 /// Where the geometry comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// Factory calibration of the camera (shape of the lenses).
+    /// Factory calibration of the camera.
     Factory,
     /// Values measured on a ONE X2 (the file has no factory calibration we can read).
     Default,
-}
-
-/// Where the rotation between the lenses comes from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RotationSource {
-    /// The one measured on a ONE X2 (the same for every camera).
-    Default,
-    /// Measured on this camera's own footage (`lens_rotation`, saved in `camera_store`).
-    Measured,
 }
 
 /// One lens, in texture coordinates (0..1 over the whole frame).
@@ -63,7 +55,6 @@ pub struct Lenses {
     /// Rotation of the back lens, column-major.
     pub back_rotation: Mat3,
     pub source: Source,
-    pub rotation: RotationSource,
 }
 
 impl Lenses {
@@ -74,20 +65,7 @@ impl Lenses {
 
     /// Factory calibration if present; otherwise equidistant with the centers of the short
     /// calibration; otherwise nominal geometry.
-    /// With a factory calibration, the rotation between the lenses measured for this camera
-    /// (`camera_store`) replaces the default one.
     pub fn from_trailer(t: Option<&Trailer>, width: f32, height: f32) -> Self {
-        let mut lenses = Self::from_trailer_default(t, width, height);
-        if lenses.source == Source::Factory
-            && let Some(m) = t.and_then(Trailer::camera).and_then(|c| crate::insta360::camera_store::cached(&c.serial))
-        {
-            lenses = lenses.with_back_rotation_deg(m.back_rotation_deg);
-        }
-        lenses
-    }
-
-    /// Like `from_trailer`, ignoring the stored measurements (for the measurement itself).
-    pub fn from_trailer_default(t: Option<&Trailer>, width: f32, height: f32) -> Self {
         let info = t.and_then(|t| t.record(ID_INFO));
         let crop = t.and_then(Trailer::sensor_crop);
         if let Some(l) = info.and_then(|info| factory(info, crop, width, height)) {
@@ -97,14 +75,6 @@ impl Lenses {
             Some((front, back)) => Self::equidistant(front, back, width, height),
             None => Self::nominal(width, height),
         }
-    }
-
-    /// The same lenses with another rotation of the back lens (degrees, as
-    /// `FACTORY_BACK_ROTATION_DEG`), marked as measured.
-    pub fn with_back_rotation_deg(mut self, degrees: [f32; 3]) -> Self {
-        self.back_rotation = rotation_xyz(degrees);
-        self.rotation = RotationSource::Measured;
-        self
     }
 
     /// Texture coordinates (0..1) where one lens sees the camera direction `d`:
@@ -150,7 +120,6 @@ impl Lenses {
             back: lens(back, F_BACK),
             back_rotation: rotation_xyz(BACK_ROTATION_DEG),
             source: Source::Default,
-            rotation: RotationSource::Default,
         }
     }
 }
@@ -198,6 +167,8 @@ fn factory(info: &[u8], crop: Option<SensorCrop>, width: f32, height: f32) -> Op
             None => (sensor_w / 2.0, sensor_h, sensor_w / 2.0 * DEFAULT_SENSOR_CROP, sensor_h * DEFAULT_SENSOR_CROP),
         };
         let (scale_x, scale_y) = (width / 2.0 / used, height / used_y);
+        // the first lens is the back one (left half)
+        let angles = |l: &[f32]| [l[5], l[6], l[7]];
         let mut front = None;
         let mut back = None;
         for l in lenses {
@@ -217,12 +188,30 @@ fn factory(info: &[u8], crop: Option<SensorCrop>, width: f32, height: f32) -> Op
         return Some(Lenses {
             front: front?,
             back: back?,
-            back_rotation: rotation_xyz(FACTORY_BACK_ROTATION_DEG),
+            back_rotation: factory_back_rotation(angles(lenses[1]), angles(lenses[0])),
             source: Source::Factory,
-            rotation: RotationSource::Default,
         });
     }
     None
+}
+
+/// Rotation of the back lens relative to the front one, from the three factory angles of each
+/// (degrees). Each lens is turned by them around x, y and z, starting from its place in the camera:
+/// the front one looks forward, the back one is turned half a turn around x. The third angle
+/// includes how the sensor is mounted (ONE X2: 0° and 180°, X3 and X5: 90° both), which cancels out
+/// between the two. Order and signs were found by comparing all the possible ones with the distant
+/// objects that both lenses see, in videos of a ONE X2 and an X5.
+fn factory_back_rotation(front: [f32; 3], back: [f32; 3]) -> Mat3 {
+    let turned = |[a, b, c]: [f32; 3]| {
+        let [a, b, c] = [-a, b, c].map(f32::to_radians);
+        Mat3::from_rotation_x(a) * Mat3::from_rotation_y(b) * Mat3::from_rotation_z(c)
+    };
+    let half_turn = std::f32::consts::PI;
+    let from_front = turned(back) * Mat3::from_rotation_x(half_turn) * turned(front).transpose();
+    // `uv` mirrors x and z before applying it (half a turn around y)
+    let rotation = from_front * Mat3::from_rotation_y(half_turn);
+    let angle = ((rotation.x_axis.x + rotation.y_axis.y + rotation.z_axis.z - 1.0) / 2.0).clamp(-1.0, 1.0).acos();
+    if angle.to_degrees() > MAX_ROTATION_DEG { Mat3::IDENTITY } else { rotation }
 }
 
 /// The texts made of numbers separated by '_' in the info record, as lists of numbers.
@@ -241,18 +230,12 @@ pub fn rotation_xyz(degrees: [f32; 3]) -> Mat3 {
     Mat3::from_rotation_z(c) * Mat3::from_rotation_y(b) * Mat3::from_rotation_x(a)
 }
 
-/// The X2 factory lenses of the test calibration, for the tests of other modules.
-#[cfg(test)]
-pub fn test_x2_lenses(width: f32, height: f32) -> Lenses {
-    factory(test::X2_INFO, None, width, height).expect("factory calibration")
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
 
     /// The calibration texts of a ONE X2 (record `0x101`).
-    pub(super) const X2_INFO: &[u8] = b"\x2a\x6f2_1483.310_1528.160_1523.160_0.579_-0.166_179.792_1478.630_4554.160_1541.780_-0.641_-0.328_1.322_6080_3040_3113\x00\xb2\x03\x95\x022_1482.120_1527.310_1523.020_0.699_-0.284_179.758_0.000000_0.000000_0.000000_1.00000000_-0.15308382_0.27284628_-0.11250454_6080_3040_41_1477.230_4554.950_1541.920_-0.760_-0.483_1.356_0.000177_-0.006521_-0.021821_1.00000000_-0.15358973_0.27235246_-0.11193087_6080_3040_41_134144\x00\xb2\x03\xd1\x022_1.728590_2325.480_2325.360_1526.540_1527.350_0.937_-0.293_179.697_0.000000_0.000000_0.000000_0.23027499_-0.15056542_-0.97466505_-0.00145688_0.00012807_6080_3040_41_1.728590_2315.330_2315.370_4555.790_1537.970_-1.005_-0.554_1.400_0.000257_-0.001630_-0.021360_0.24333988_-0.24176076_-0.79831713_0.00123597_-0.00031697_6080_3040_41_199680\x00";
+    const X2_INFO: &[u8] = b"\x2a\x6f2_1483.310_1528.160_1523.160_0.579_-0.166_179.792_1478.630_4554.160_1541.780_-0.641_-0.328_1.322_6080_3040_3113\x00\xb2\x03\x95\x022_1482.120_1527.310_1523.020_0.699_-0.284_179.758_0.000000_0.000000_0.000000_1.00000000_-0.15308382_0.27284628_-0.11250454_6080_3040_41_1477.230_4554.950_1541.920_-0.760_-0.483_1.356_0.000177_-0.006521_-0.021821_1.00000000_-0.15358973_0.27235246_-0.11193087_6080_3040_41_134144\x00\xb2\x03\xd1\x022_1.728590_2325.480_2325.360_1526.540_1527.350_0.937_-0.293_179.697_0.000000_0.000000_0.000000_0.23027499_-0.15056542_-0.97466505_-0.00145688_0.00012807_6080_3040_41_1.728590_2315.330_2315.370_4555.790_1537.970_-1.005_-0.554_1.400_0.000257_-0.001630_-0.021360_0.24333988_-0.24176076_-0.79831713_0.00123597_-0.00031697_6080_3040_41_199680\x00";
 
     #[test]
     fn centers_from_text() {
@@ -267,7 +250,9 @@ mod test {
     fn factory_model_as_measured() {
         // the crop as written in the X2's files: the same as the default
         let crop = SensorCrop { lens: [3040, 3040], used: [2880, 2880] };
-        let l = factory(X2_INFO, Some(crop), 3840.0, 1920.0).expect("factory calibration");
+        let mut l = factory(X2_INFO, Some(crop), 3840.0, 1920.0).expect("factory calibration");
+        // the script used the rotation measured on the images
+        l.back_rotation = rotation_xyz([0.554, 0.496, 1.247]);
         let default = factory(X2_INFO, None, 3840.0, 1920.0).unwrap();
         assert_eq!((l.front, l.back), (default.front, default.back));
         assert_eq!(l.source, Source::Factory);
@@ -292,6 +277,27 @@ mod test {
         // straight behind the back lens: not visible
         let behind = l.uv(Vec3::Z, false);
         assert!(behind.x < 0.0 && behind.y < 0.0);
+    }
+
+    /// The factory angles of three cameras, whose sensors are mounted in different ways.
+    #[test]
+    fn rotation_from_the_factory_angles() {
+        let cases = [
+            // ONE X2, X3, X5: front angles, back angles, expected rotation around x, y, z
+            ([-1.005, -0.554, 1.400], [0.937, -0.293, 179.697], [0.06, 0.28, 1.09]),
+            ([0.033, -0.117, 90.268], [-0.032, -0.132, 90.087], [0.0, -0.02, 0.36]),
+            ([-0.391, -0.355, 89.578], [0.402, -0.432, 90.003], [-0.01, -0.08, -0.42]),
+        ];
+        for (front, back, expected) in cases {
+            let r = factory_back_rotation(front, back);
+            // small angles: the rotation vector is in the antisymmetric part
+            let found = [r.y_axis.z - r.z_axis.y, r.z_axis.x - r.x_axis.z, r.x_axis.y - r.y_axis.x].map(|v| (v / 2.0).to_degrees());
+            for (f, e) in found.iter().zip(expected) {
+                assert!((f - e).abs() < 0.03, "{found:?} / {expected:?}");
+            }
+        }
+        // angles written in some other way: not used
+        assert_eq!(factory_back_rotation([0.0, 0.0, 0.0], [0.0, 0.0, 90.0]), Mat3::IDENTITY);
     }
 
     #[test]

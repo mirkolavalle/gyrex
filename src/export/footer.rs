@@ -1,0 +1,151 @@
+//! Lower part of the Export window: the progress of the export, how the last one ended, and
+//! the buttons.
+
+use std::path::Path;
+
+use eframe::egui;
+use egui_phosphor::regular as icons;
+
+use super::SETTINGS_WIDTH;
+use super::job::{Outcome, Progress, State};
+use super::window::ExportWindow;
+use crate::media::library::format_size;
+use crate::playback::format_time;
+use crate::tr;
+
+/// Rows of the part above the buttons (progress bar, text, confirmation).
+const FOOTER_ROWS: f32 = 3.0;
+
+/// The buttons at the bottom: which one was pressed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Pressed {
+    Export,
+    Close,
+}
+
+impl ExportWindow {
+    /// Fixed-height part above the buttons: the progress while exporting, otherwise the
+    /// outcome of the last export (the height never changes: the window is resizable and
+    /// would grow at every frame if the content overflowed).
+    pub(super) fn footer(&mut self, ui: &mut egui::Ui) {
+        let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+        let size = egui::vec2(SETTINGS_WIDTH, FOOTER_ROWS * row);
+        ui.allocate_ui(size, |ui| {
+            ui.set_min_size(size);
+            if self.is_running() {
+                self.export_progress(ui);
+            } else {
+                self.export_result(ui);
+            }
+        });
+    }
+
+    /// Progress bar, frames and time left, Cancel, and the question asked when closing.
+    fn export_progress(&mut self, ui: &mut egui::Ui) {
+        let Some(e) = &self.exporter else { return };
+        let p = e.progress();
+        let fraction = if p.frames_total > 0 { (p.frames_done as f32 / p.frames_total as f32).min(1.0) } else { 0.0 };
+        ui.add(egui::ProgressBar::new(fraction).show_percentage());
+        ui.horizontal(|ui| {
+            ui.add(egui::Label::new(progress_text(&p)).truncate());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(format!("{}  {}", icons::X_CIRCLE, tr!("common-cancel"))).clicked() {
+                    e.cancel();
+                }
+            });
+        });
+        if self.confirm_close {
+            self.stop_question(ui);
+        }
+    }
+
+    /// "Stop the export?": yes also closes the window.
+    fn stop_question(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.colored_label(egui::Color32::YELLOW, tr!("export-stop-question"));
+            let stop = ui.button(tr!("common-yes-stop")).clicked();
+            if ui.button(tr!("common-no")).clicked() {
+                self.confirm_close = false;
+            }
+            if stop {
+                // dropping the exporter cancels it and waits for the thread
+                self.exporter = None;
+                self.confirm_close = false;
+                self.open = false;
+            }
+        });
+    }
+
+    /// How the last export ended, or why it did not start.
+    fn export_result(&self, ui: &mut egui::Ui) {
+        if let Some(e) = &self.start_error {
+            ui.colored_label(egui::Color32::LIGHT_RED, format!("{}  {e}", icons::WARNING));
+        }
+        match &self.last_outcome {
+            Some(Outcome::Completed { bytes, elapsed }) => {
+                let name = self.output.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let done = tr!("export-done", name = name, size = format_size(*bytes), time = format_time(elapsed.as_secs_f64()));
+                let text = egui::RichText::new(format!("{}  {done}", icons::CHECK_CIRCLE)).color(egui::Color32::LIGHT_GREEN);
+                ui.add(egui::Label::new(text).truncate());
+                if ui.button(format!("{}  {}", icons::PLAY, tr!("export-open"))).clicked() {
+                    open_with_system(&self.output);
+                }
+            }
+            Some(Outcome::Cancelled) => {
+                ui.colored_label(egui::Color32::YELLOW, format!("{}  {}", icons::WARNING, tr!("export-cancelled")));
+            }
+            Some(Outcome::Failed(e)) => {
+                let text = format!("{}  {}", icons::WARNING, tr!("export-failed", error = e.as_str()));
+                ui.add(egui::Label::new(egui::RichText::new(text).color(egui::Color32::LIGHT_RED)).wrap());
+            }
+            None => {}
+        }
+    }
+
+    /// Export and Close; `ready` if there is a graphics card to draw with.
+    pub(super) fn buttons(&self, ui: &mut egui::Ui, ready: bool) -> Option<Pressed> {
+        let running = self.is_running();
+        let ready = ready && !self.output.as_os_str().is_empty();
+        let mut pressed = None;
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let button = egui::Button::new(format!("{}  {}", icons::EXPORT, tr!("export-button")));
+                let why_not = if running { tr!("export-in-progress") } else { tr!("export-choose-output") };
+                if ui.add_enabled(ready && !running, button).on_disabled_hover_text(why_not).clicked() {
+                    pressed = Some(Pressed::Export);
+                }
+                if ui.button(tr!("common-close")).clicked() {
+                    pressed = Some(Pressed::Close);
+                }
+            });
+        });
+        pressed
+    }
+}
+
+fn progress_text(p: &Progress) -> String {
+    match p.state {
+        State::Starting => tr!("export-starting"),
+        State::Finishing => tr!("export-finishing"),
+        State::Encoding => {
+            let mut t = tr!("export-frame", done = p.frames_done, total = p.frames_total);
+            if p.fps() > 0.0 {
+                t += &format!(" · {} fps", crate::i18n::decimal(p.fps(), 1));
+            }
+            if let Some(left) = p.seconds_left() {
+                t += &format!(" · {}", tr!("common-time-left", time = format_time(left)));
+            }
+            t
+        }
+    }
+}
+
+/// Opens the exported file in the system's player.
+fn open_with_system(path: &Path) {
+    let mut open = std::process::Command::new("xdg-open");
+    if std::env::var_os("APPDIR").is_some() {
+        // the libraries of the AppImage are not for the player of the system
+        open.env_remove("LD_LIBRARY_PATH");
+    }
+    let _ = open.arg(path).spawn();
+}

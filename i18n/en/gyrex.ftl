@@ -185,19 +185,6 @@ camera-credit-image = Image: { $credit }
 camera-credit-photo = Photo: { $credit }
 camera-lenses-factory = factory calibration
 camera-lenses-default = default calibration
-camera-rotation-default = default (from the reference ONE X2)
-camera-rotation-running = measuring…
-camera-rotation-measured =
-    measured on { $date } from { $videos ->
-        [one] { $videos } video
-       *[other] { $videos } videos
-    } ({ $frames ->
-        [one] { $frames } frame
-       *[other] { $frames } frames
-    }): { $x }°, { $y }°, { $z }°
-# Added after the measurement
-camera-rotation-refining = (improves with the next videos)
-camera-rotation-failed = measurement failed: { $error }
 camera-badge-hint = Camera info
 # Title of the window
 camera-title = Camera info
@@ -209,7 +196,6 @@ camera-serial = Serial number
 camera-lenses = Lenses
 camera-lenses-from-file = factory calibration (from the file)
 camera-lenses-measured = default values (measured on a ONE X2)
-camera-rotation = Rotation between the lenses
 camera-no-calibration =
     The file has no readable calibration:
     the seam between the lenses may be less accurate.
@@ -414,6 +400,7 @@ error-image-sizes = the two images have incompatible sizes
 error-decode-thread = could not start the decoding thread: { $error }
 error-frame-not-found = frame not found
 error-no-frame-decoded = no frame decoded
+error-playback-interrupted = the video could not be read any further: press Play to try again from here
 error-color-unavailable = color conversion not available: { $error }
 error-color = color conversion error: { $error }
 error-hw-download = copy from the graphics card failed: { $error }
@@ -442,17 +429,6 @@ error-trailer-record =
 error-no-trailer = no trailer
 error-no-gyro-data = no gyroscope data
 error-no-exposure = no exposure data
-error-serial-invalid = invalid serial number
-error-data-folder = unknown data folder
-error-serial-unknown = unknown camera serial number
-error-duration-unknown = unknown video duration
-error-no-factory-calibration = the file has no factory lens calibration
-error-measure-busy = a measurement is already running on another video
-error-measure-start = could not start the measurement: { $error }
-error-measure-frames = too few usable frames for the measurement ({ $usable } of { $total }, { $minimum } needed)
-error-measure-interrupted = measurement interrupted
-error-measure-implausible = implausible result ({ $angles }): discarded
-error-measure-no-gain = the measurement does not improve on the default rotation
 
 ## Errors: import
 

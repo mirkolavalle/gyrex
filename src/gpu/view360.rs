@@ -68,12 +68,14 @@ impl Default for View {
 
 impl View {
     pub fn set(&mut self, yaw: f32, pitch: f32, fov: f32) {
-        // yaw in (-180, 180]
-        let mut y = (yaw + 180.0).rem_euclid(360.0) - 180.0;
-        if y == -180.0 {
-            y = 180.0;
-        }
-        self.yaw = y;
+        // yaw in (-180, 180]; one already there stays exactly as it is: the rounding would look
+        // like a change made by hand, and free the view from the keyframes
+        self.yaw = if yaw > -180.0 && yaw <= 180.0 {
+            yaw
+        } else {
+            let y = (yaw + 180.0).rem_euclid(360.0) - 180.0;
+            if y == -180.0 { 180.0 } else { y }
+        };
         self.pitch = pitch.clamp(-90.0, 90.0);
         self.fov = fov.clamp(FOV_MIN, FOV_MAX);
     }
@@ -709,6 +711,21 @@ impl egui_wgpu::CallbackTrait for Draw {
 mod test {
     use super::wgpu::naga;
     use super::*;
+
+    /// Setting the view to where it already is changes nothing, not even by rounding.
+    #[test]
+    fn set_keeps_the_same_view() {
+        let mut view = View::default();
+        for i in -1799..=1800 {
+            let (yaw, pitch, fov) = (i as f32 * 0.1, i as f32 * 0.05, 100.0 + i as f32 * 0.03);
+            view.set(yaw, pitch, fov);
+            assert_eq!((view.yaw, view.pitch, view.fov), (yaw, pitch, fov));
+        }
+        for (yaw, expected) in [(-180.0, 180.0), (190.0, -170.0), (-190.0, 170.0), (540.0, 180.0)] {
+            view.set(yaw, 0.0, 100.0);
+            assert_eq!(view.yaw, expected);
+        }
+    }
 
     /// What you see is what comes out: the player's rectangle for a shape covers the same
     /// tangent plane extent (width and height) as the export of that shape.

@@ -8,9 +8,7 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::Gyrex;
-use crate::insta360::camera_store;
 use crate::insta360::lenses::Source;
-use crate::playback::RotationState;
 use crate::tr;
 
 /// Photo of a camera model.
@@ -86,7 +84,7 @@ const PHOTO_PADDING: f32 = 20.0;
 #[derive(Default)]
 pub(super) struct CameraPhotos {
     textures: HashMap<&'static str, Option<[egui::TextureHandle; 2]>>,
-    /// The Informazioni sulla camera window is open.
+    /// The Camera information window is open.
     pub open: bool,
 }
 
@@ -162,31 +160,6 @@ fn lenses_text(source: Source) -> String {
     }
 }
 
-/// How the rotation between the lenses is described in the camera window.
-fn rotation_text(rotation: &RotationState) -> String {
-    match rotation {
-        RotationState::Default => tr!("camera-rotation-default"),
-        RotationState::Running => tr!("camera-rotation-running"),
-        RotationState::Measured(m) => {
-            let [x, y, z] = m.back_rotation_deg.map(|a| format!("{a:.2}"));
-            let mut text = tr!(
-                "camera-rotation-measured",
-                date = camera_store::format_date(m.measured_at),
-                videos = m.videos(),
-                frames = m.frames,
-                x = x,
-                y = y,
-                z = z
-            );
-            if m.wants_more() {
-                text += &format!(" {}", tr!("camera-rotation-refining"));
-            }
-            text
-        }
-        RotationState::Failed(e) => tr!("camera-rotation-failed", error = e.as_str()),
-    }
-}
-
 impl Gyrex {
     /// At the right end of the information strip over the video (`strip`): icon of the
     /// camera, model and lens geometry; a click opens the camera window.
@@ -227,8 +200,8 @@ impl Gyrex {
         }
         let mut open = true;
         let camera =
-            self.video.as_ref().map(|v| (v.camera.clone().unwrap_or_default(), v.lens_source, v.rotation.clone()));
-        let textures = camera.as_ref().and_then(|(c, _, _)| self.camera_photos.textures(ctx, &c.model));
+            self.video.as_ref().map(|v| (v.camera.clone().unwrap_or_default(), v.lens_source));
+        let textures = camera.as_ref().and_then(|(c, _)| self.camera_photos.textures(ctx, &c.model));
         egui::Window::new(format!("{}  {}", icons::CAMERA, tr!("camera-title")))
             .id(egui::Id::unique("camera info"))
             .open(&mut open)
@@ -237,7 +210,7 @@ impl Gyrex {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
-                let Some((camera, source, rotation)) = &camera else {
+                let Some((camera, source)) = &camera else {
                     ui.label(tr!("camera-no-video"));
                     return;
                 };
@@ -271,9 +244,6 @@ impl Gyrex {
                                 Source::Factory => tr!("camera-lenses-from-file"),
                                 Source::Default => tr!("camera-lenses-measured"),
                             });
-                            ui.end_row();
-                            ui.weak(tr!("camera-rotation"));
-                            ui.label(rotation_text(rotation));
                             ui.end_row();
                         });
                         if *source == Source::Default {

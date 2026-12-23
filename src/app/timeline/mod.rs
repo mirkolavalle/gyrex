@@ -1,0 +1,136 @@
+//! Timeline: a strip of thumbnails under the view, with a thin overview bar on top.
+//! Click to jump, drag to scroll (with the keyframe preview); Ctrl+wheel zooms around the
+//! pointer, the wheel moves along; the overview shows (and moves) the visible part, a double
+//! click on it shows the whole video again. It carries the export range (I/O) and, in a thin
+//! lane under the thumbnails, the reframing keyframes (diamonds).
+//!
+//! `show` first reads the mouse, then draws. The parts: `zoom` (what is visible), `range`,
+//! `keyframes`, `filmstrip` (the thumbnails) and `draw` (what only needs drawing).
+
+mod draw;
+mod filmstrip;
+mod keyframes;
+mod range;
+mod zoom;
+
+use eframe::egui;
+
+use crate::reframe::Keyframes;
+
+pub use filmstrip::Filmstrip;
+pub use keyframes::{HERE, KEYFRAME_COLOR};
+pub use range::RANGE_COLOR;
+pub use zoom::Zoom;
+
+/// Heights: overview bar, gap, strip of thumbnails.
+const OVERVIEW_HEIGHT: f32 = 8.0;
+const GAP: f32 = 4.0;
+const STRIP_HEIGHT: f32 = 60.0;
+/// Overview bar + strip: the height of the Play button next to the timeline.
+pub const BUTTON_HEIGHT: f32 = OVERVIEW_HEIGHT + GAP + STRIP_HEIGHT;
+/// Lane of the reframing keyframes under the strip (fixed height).
+const LANE_GAP: f32 = 2.0;
+const LANE_HEIGHT: f32 = 14.0;
+/// Height of the whole timeline on screen.
+pub const HEIGHT: f32 = BUTTON_HEIGHT + LANE_GAP + LANE_HEIGHT;
+
+/// What happened on the timeline.
+pub struct Interaction {
+    /// The strip of thumbnails (click to jump, drag to scroll).
+    pub response: egui::Response,
+    /// Time under the pointer while it is pressed or released on the strip.
+    pub pointer_time: Option<f64>,
+    /// New position of the range start / end, while their handle is dragged.
+    pub drag_in: Option<f64>,
+    pub drag_out: Option<f64>,
+    /// A keyframe was clicked or "Go to keyframe" chosen: jump to this second.
+    pub keyframe_seek: Option<f64>,
+    /// The keyframes were changed (moved, removed, curve) and must be saved.
+    pub keyframes_changed: bool,
+}
+
+/// Which second is where on the strip (and on the lane, which is as wide).
+#[derive(Clone, Copy)]
+struct Scale {
+    strip: egui::Rect,
+    /// The visible part, seconds.
+    start: f64,
+    length: f64,
+    duration: f64,
+}
+
+impl Scale {
+    fn time_at(&self, x: f32) -> f64 {
+        (self.start + ((x - self.strip.left()) / self.strip.width()) as f64 * self.length).clamp(0.0, self.duration)
+    }
+
+    fn x_of(&self, t: f64) -> f32 {
+        self.strip.left() + ((t - self.start) / self.length) as f32 * self.strip.width()
+    }
+}
+
+/// Draws the timeline for a video of `duration` seconds: position marker at `shown`, export
+/// range `range` (start, end) with draggable ends. While `follow` (playing), the visible part
+/// keeps the position in view. The keyframes are drawn in the lane under the strip, and edited
+/// there (drag = move in time, click = jump, right click = menu).
+#[allow(clippy::too_many_arguments)]
+pub fn show(
+    ui: &mut egui::Ui,
+    filmstrip: Option<&Filmstrip>,
+    zoom: &mut Zoom,
+    duration: f64,
+    shown: f64,
+    range: Option<(f64, f64)>,
+    follow: bool,
+    keyframes: &mut Keyframes,
+) -> Interaction {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEIGHT), egui::Sense::hover());
+    let [overview_rect, strip_rect, lane_rect] = areas(rect);
+    let overview = ui.interact(overview_rect, ui.scope_id().with("overview"), egui::Sense::click_and_drag());
+    let response = ui.interact(strip_rect, ui.scope_id().with("strip"), egui::Sense::click_and_drag());
+    let mut result =
+        Interaction { response, pointer_time: None, drag_in: None, drag_out: None, keyframe_seek: None, keyframes_changed: false };
+    if duration <= 0.0 {
+        return result;
+    }
+
+    // the mouse
+    zoom.wheel(ui, &result.response, duration);
+    zoom.overview(overview, duration);
+    if follow {
+        zoom.follow(shown, duration);
+    }
+    let (start, length) = zoom.window(duration);
+    let scale = Scale { strip: strip_rect, start, length, duration };
+    result.pointer_time = result.response.interact_pointer_pos().map(|p| scale.time_at(p.x));
+    // registered after the strip, so they win where they overlap
+    let handles = range.map(|r| range::handles(ui, &scale, r, &mut result)).unwrap_or_default();
+    let lane = keyframes::edit(ui, lane_rect, &scale, keyframes, &mut result);
+
+    // the drawing, from back to front
+    if ui.is_rect_visible(rect) {
+        draw::overview(ui, overview_rect, &scale, shown, range);
+        draw::thumbnails(ui, &scale, filmstrip);
+        if let Some(r) = range {
+            range::draw_band(ui, &scale, r);
+        }
+        draw::pointer(ui, &scale, &result.response);
+        draw::position(ui, &scale, shown);
+        // after the position marker, to stay visible when they are at the same place
+        range::draw_handles(ui, &scale, &handles);
+        lane.draw(ui, lane_rect, &scale, keyframes, shown);
+        zoom.draw_hint(ui, strip_rect);
+    }
+    result
+}
+
+/// Overview bar, strip of thumbnails and keyframe lane inside `rect`.
+fn areas(rect: egui::Rect) -> [egui::Rect; 3] {
+    let strip_top = rect.top() + OVERVIEW_HEIGHT + GAP;
+    [
+        rect.top()..=rect.top() + OVERVIEW_HEIGHT,
+        strip_top..=strip_top + STRIP_HEIGHT,
+        rect.bottom() - LANE_HEIGHT..=rect.bottom(),
+    ]
+    .map(|y| egui::Rect::from_x_y_ranges(rect.x_range(), y))
+}
