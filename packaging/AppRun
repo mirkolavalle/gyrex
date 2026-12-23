@@ -1,0 +1,25 @@
+#!/bin/sh
+# Starts Gyrex from the AppImage.
+#
+# Some libraries must be those of the system, such as the ones that work together with the driver of
+# the graphics card.
+# The AppImage has a copy of them in usr/fallback, one folder per group, used only when the system
+# does not have the whole group: without them the program would not even start.
+here=$(dirname "$(readlink -f "$0")")
+spare=
+known=$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p 2> /dev/null)
+for group in "$here"/usr/fallback/*/; do
+    for lib in "$group"*.so*; do
+        case "$known" in
+            *"${lib##*/} "*) ;;
+            *)
+                LD_LIBRARY_PATH="${group%/}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+                spare=yes
+                break
+                ;;
+        esac
+    done
+done
+# the spare copies need in turn libraries of the AppImage
+[ -z "$spare" ] || export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$here/usr/lib"
+exec "$here/usr/bin/gyrex" "$@"

@@ -612,7 +612,12 @@ impl ExportWindow {
                         .truncate(),
                     );
                     if ui.button(format!("{}  {}", icons::PLAY, tr!("export-open"))).clicked() {
-                        let _ = std::process::Command::new("xdg-open").arg(&self.output).spawn();
+                        let mut open = std::process::Command::new("xdg-open");
+                        if std::env::var_os("APPDIR").is_some() {
+                            // the libraries of the AppImage are not for the player of the system
+                            open.env_remove("LD_LIBRARY_PATH");
+                        }
+                        let _ = open.arg(&self.output).spawn();
                     }
                 }
                 Some(Outcome::Cancelled) => {

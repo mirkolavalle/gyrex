@@ -48,22 +48,37 @@ If you have a camera that is not listed as working, reports are welcome.
 
 ## Install
 
-On **Ubuntu 24.04** (x86_64) and the distributions based on it, such as Linux Mint 22, download the
-`.deb` from the [latest release](https://github.com/mirkolavalle/gyrex/releases/latest) and install it
-from the folder where you saved it:
+Both files are in the [latest release](https://github.com/mirkolavalle/gyrex/releases/latest), for
+x86_64. It works on X11 desktops: it is developed on one (Xfce). Wayland support is built in but has
+not been tried yet.
+
+### Ubuntu 24.04, Linux Mint 22: `.deb`
+
+Download the `.deb` and install it from the folder where you saved it:
 
 ```sh
 sudo apt install ./gyrex_0.1.0-1_amd64.deb
 ```
 
-It works on X11 desktops: it is developed on one (Xfce). Wayland support is built in but has not been
-tried yet.
-
 Gyrex then appears in the applications menu and opens `.insv` files with a double click. To remove it:
 `sudo apt remove gyrex`.
 
 The package uses the system's FFmpeg 6.1, so it does not install on Debian or on Ubuntu releases with
-another FFmpeg version: there, build it from source.
+another FFmpeg version: there, use the AppImage.
+
+### Other distributions: AppImage
+
+One file of about 100 MB with FFmpeg inside, nothing to install. It needs a distribution as recent as
+Ubuntu 24.04 (glibc 2.39 or newer):
+
+```sh
+chmod +x gyrex-0.1.0-x86_64.AppImage
+./gyrex-0.1.0-x86_64.AppImage
+```
+
+It opens and plays a video on clean Debian 13, Fedora 45 and Arch Linux systems, tried in containers
+without a real graphics card. The drivers of the card (Vulkan, and VA-API or NVIDIA's) are those of
+the system.
 
 ## Building
 
@@ -93,6 +108,10 @@ cargo install cargo-deb
 packaging/build-deb.sh
 sudo apt install ./target/package/debian/gyrex_0.1.0-1_amd64.deb
 ```
+
+`packaging/build-appimage.sh` builds the AppImage; it needs
+[linuxdeploy](https://github.com/linuxdeploy/linuxdeploy) and
+[appimagetool](https://github.com/AppImage/appimagetool).
 
 ## Controls
 
