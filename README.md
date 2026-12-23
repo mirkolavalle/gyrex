@@ -46,6 +46,25 @@ The export uses the same shader as the player, so what you see is what you get.
 5.7K recordings split into two files (`_00_` and `_10_`) are treated as a single video.
 If you have a camera that is not listed as working, reports are welcome.
 
+## Install
+
+On **Ubuntu 24.04** (x86_64) and the distributions based on it, such as Linux Mint 22, download the
+`.deb` from the [latest release](https://github.com/mirkolavalle/gyrex/releases/latest) and install it
+from the folder where you saved it:
+
+```sh
+sudo apt install ./gyrex_0.1.0-1_amd64.deb
+```
+
+It works on X11 desktops: it is developed on one (Xfce). Wayland support is built in but has not been
+tried yet.
+
+Gyrex then appears in the applications menu and opens `.insv` files with a double click. To remove it:
+`sudo apt remove gyrex`.
+
+The package uses the system's FFmpeg 6.1, so it does not install on Debian or on Ubuntu releases with
+another FFmpeg version: there, build it from source.
+
 ## Building
 
 Gyrex is developed on Ubuntu 24.04 (x86_64) with FFmpeg 6.1 and Rust 1.100. It needs a GPU with
@@ -71,8 +90,8 @@ files with a double click:
 
 ```sh
 cargo install cargo-deb
-cargo deb
-sudo apt install ./target/debian/gyrex_0.1.0-1_amd64.deb
+packaging/build-deb.sh
+sudo apt install ./target/package/debian/gyrex_0.1.0-1_amd64.deb
 ```
 
 ## Controls

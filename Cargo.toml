@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "360 video player and exporter for Insta360 cameras"
+repository = "https://github.com/mirkolavalle/gyrex"
 
 [dependencies]
 cpal = "0.18.2"
@@ -39,7 +40,11 @@ with calibrated lenses, gyroscope stabilization, dynamic stitching, import \
 from the camera, 360 or flat export with keyframes."""
 section = "video"
 priority = "optional"
-depends = "$auto"
+# after `$auto`: the libraries opened at run time, which it cannot see
+depends = """\
+$auto, libvulkan1, libegl1, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, \
+libxkbcommon0, libxkbcommon-x11-0"""
+recommends = "mesa-vulkan-drivers | vulkan-icd, va-driver-all | va-driver, xdg-desktop-portal"
 assets = [
     ["target/release/gyrex", "usr/bin/", "755"],
     ["packaging/gyrex.desktop", "usr/share/applications/", "644"],
