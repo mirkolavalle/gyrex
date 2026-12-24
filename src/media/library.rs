@@ -62,14 +62,19 @@ pub fn main_file(path: &Path) -> PathBuf {
 }
 
 /// The small copy that the camera records beside a video, if it is next to `path`:
-/// `VID_…_00_….insv` → `LRV_…_01_….insv`. Only by name: `video::proxy` checks what it holds.
+/// `VID_…_00_….insv` → `LRV_…_01_….insv` (ONE X2), `LRV_…_01_….lrv` (X4) or `LRV_…_11_….lrv`
+/// (X3, for a pair). Only by name: `video::proxy` checks what it holds.
 pub fn proxy_path(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?.to_string_lossy().into_owned();
     let (0, main) = pair_part(&name)? else { return None };
-    let mut parts: Vec<&str> = main.split('_').collect();
-    (parts[0], parts[3]) = ("LRV", "01");
-    let small = path.with_file_name(parts.join("_"));
-    small.is_file().then_some(small)
+    let (stem, extension) = main.rsplit_once('.')?;
+    let mut parts: Vec<&str> = stem.split('_').collect();
+    parts[0] = "LRV";
+    ["01", "11"].into_iter().find_map(|part| {
+        parts[3] = part;
+        let stem = parts.join("_");
+        [extension, "lrv"].into_iter().map(|e| path.with_file_name(format!("{stem}.{e}"))).find(|p| p.is_file())
+    })
 }
 
 pub struct Entry {
@@ -78,8 +83,7 @@ pub struct Entry {
     /// All the files of the video with their sizes: one, or two for a 5.7K pair
     /// (the `_10_` file first, then the `_00_` one).
     pub files: Vec<(PathBuf, u64)>,
-    /// The small copy recorded beside the video, with its size (`proxy_path`). Not for the pairs,
-    /// where it is not used.
+    /// The small copy recorded beside the video, with its size (`proxy_path`).
     pub small: Option<(PathBuf, u64)>,
     /// Date and time read from the file name, if recognizable.
     pub date: Option<FileDate>,
@@ -292,7 +296,7 @@ fn settled(before: &Files, now: &Files) -> Option<Files> {
 /// The entries of the list, sorted by name.
 fn make_entries(files: Files) -> Vec<Entry> {
     let mut entries = group(files);
-    for e in entries.iter_mut().filter(|e| e.files.len() == 1) {
+    for e in &mut entries {
         e.small = proxy_path(&e.path).and_then(|p| std::fs::metadata(&p).ok().map(|m| (p, m.len())));
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -598,6 +602,18 @@ mod test_folder {
         let p = |name: &str| folder.join(name);
         std::fs::write(p("LRV_20250304_160430_01_012.insv"), b"a").unwrap();
         assert_eq!(proxy_path(&p("VID_20250304_160430_00_012.insv")), Some(p("LRV_20250304_160430_01_012.insv")));
+        // as the X4 and the X3 write it
+        std::fs::write(p("LRV_20250304_161500_01_014.lrv"), b"a").unwrap();
+        std::fs::write(p("LRV_20250304_162000_11_015.lrv"), b"a").unwrap();
+        assert_eq!(proxy_path(&p("VID_20250304_161500_00_014.insv")), Some(p("LRV_20250304_161500_01_014.lrv")));
+        assert_eq!(proxy_path(&p("VID_20250304_162000_00_015.insv")), Some(p("LRV_20250304_162000_11_015.lrv")));
+        // a pair is imported with its small copy, which goes first
+        std::fs::write(p("VID_20250304_162000_00_015.insv"), b"back").unwrap();
+        std::fs::write(p("VID_20250304_162000_10_015.insv"), b"front").unwrap();
+        let entries = make_entries(video_files(&folder).unwrap());
+        assert_eq!(entries.len(), 1);
+        let names = ["LRV_20250304_162000_11_015.lrv", "VID_20250304_162000_10_015.insv", "VID_20250304_162000_00_015.insv"];
+        assert_eq!(entries[0].to_import(true).into_iter().map(|(f, _)| f).collect::<Vec<_>>(), names.map(p));
         // the second file of a pair, another recording, a renamed video
         assert_eq!(proxy_path(&p("VID_20250304_160430_10_012.insv")), None);
         assert_eq!(proxy_path(&p("VID_20250304_160737_00_013.insv")), None);

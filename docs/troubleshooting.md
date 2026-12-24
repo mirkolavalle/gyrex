@@ -22,8 +22,10 @@ Gyrex never changes your original videos: whatever you see here, they are safe.
 - **It worked, and stopped after you chose another graphics card.** Gyrex should go back to the automatic choice by
   itself. If it does not, close it and delete `~/.config/gyrex/settings.json`: you lose the settings, not the
   keyframes.
-- **You use Wayland.** Gyrex has only been tried on X11 desktops. If something is wrong on yours, try an X11
-  session if your desktop offers one, and please [report it](#reporting-a-problem).
+- **You use Wayland.** Dragging a file or a folder onto the window does nothing there: use **File → Open video…** or
+  **Open folder…**, or double-click the file. The rest works the same on the desktops tried so far, GNOME and labwc. If
+  something is wrong on yours, try an X11 session if your desktop offers one, and please
+  [report it](#reporting-a-problem).
 
 ## Finding and opening videos
 
@@ -105,7 +107,7 @@ gyrex
 or, with the AppImage, from the folder where it is:
 
 ```sh
-./gyrex-0.1.6-x86_64.AppImage
+./gyrex-0.1.7-x86_64.AppImage
 ```
 
 Some messages are harmless. These are the useful ones:

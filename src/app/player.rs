@@ -12,9 +12,10 @@ use crate::tr;
 
 impl Gyrex {
     /// Bottom: play/pause next to the timeline (strip of thumbnails, the only progress bar),
-    /// then a thin row with the time on the left and the audio on the right.
+    /// then a thin row with the time on the left and the audio on the right. With a folder
+    /// open and no video yet it is there but empty, so that nothing moves when one is chosen.
     pub(super) fn bottom_panel(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
-        if self.video.is_none() {
+        if self.video.is_none() && self.library.is_none() {
             return;
         }
         egui::Panel::bottom("player").show(ui, |ui| {
@@ -25,11 +26,13 @@ impl Gyrex {
     }
 
     fn play_and_timeline(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
-        let Some(v) = &mut self.video else { return };
-        if play_button(ui, v.is_playing()) {
+        if play_button(ui, self.video.as_ref().map(Playback::is_playing)) {
             asked.toggle_play = true;
         }
-        let Some(duration) = v.duration else { return };
+        let Some((v, duration)) = self.video.as_mut().and_then(|v| v.duration.map(|d| (v, d))) else {
+            timeline::show_empty(ui);
+            return;
+        };
         let shown = self.dragging.unwrap_or(v.position);
         let (range, follow) = (v.range(), v.is_playing() && self.dragging.is_none());
         let timeline::Interaction {
@@ -75,16 +78,20 @@ impl Gyrex {
     }
 
     fn time_and_volume(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
-        let Some(v) = &mut self.video else { return };
-        let duration = v.duration.unwrap_or(0.0);
-        time_and_range(ui, v, self.dragging.unwrap_or(v.position), duration, asked);
+        match &self.video {
+            Some(v) => time_and_range(ui, v, self.dragging.unwrap_or(v.position), v.duration.unwrap_or(0.0), asked),
+            None => {
+                let nothing = format!("{} / {}", format_time(0.0), format_time(0.0));
+                ui.weak(egui::RichText::new(nothing).monospace());
+            }
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             volume_controls(ui, &mut self.volume, &mut self.muted);
-            if let Some(warning) = &v.audio_warning {
+            if let Some(warning) = self.video.as_ref().and_then(|v| v.audio_warning.as_ref()) {
                 ui.colored_label(crate::theme::colors().warning, format!("{}  {}", icons::WARNING, tr!("player-no-audio"))).on_hover_text(warning);
             }
             ui.separator();
-            timeline_zoom_buttons(ui, v, duration);
+            timeline_zoom_buttons(ui, self.video.as_mut());
         });
     }
 
@@ -154,11 +161,14 @@ impl Gyrex {
     }
 }
 
-/// `true` = clicked.
-fn play_button(ui: &mut egui::Ui, playing: bool) -> bool {
-    let (icon, hint) = if playing { (icons::PAUSE, tr!("player-pause")) } else { (icons::PLAY, tr!("player-play")) };
+/// `playing` is `None` without a video: the button is there, but disabled. `true` = clicked.
+fn play_button(ui: &mut egui::Ui, playing: Option<bool>) -> bool {
+    let (icon, hint) = if playing == Some(true) { (icons::PAUSE, tr!("player-pause")) } else { (icons::PLAY, tr!("player-play")) };
     let r = ui
-        .add_sized([48.0, timeline::BUTTON_HEIGHT], egui::Button::new(egui::RichText::new(icon).size(24.0)))
+        .add_enabled(
+            playing.is_some(),
+            egui::Button::new(egui::RichText::new(icon).size(24.0)).min_size(egui::vec2(48.0, timeline::BUTTON_HEIGHT)),
+        )
         .on_hover_text(hint);
     r.surrender_focus();
     r.clicked()
@@ -233,18 +243,22 @@ fn volume_controls(ui: &mut egui::Ui, volume: &mut f32, muted: &mut bool) {
     r.surrender_focus();
 }
 
-/// Zoom of the timeline (also Ctrl+wheel on it), from right to left.
-fn timeline_zoom_buttons(ui: &mut egui::Ui, v: &mut Playback, duration: f64) {
-    let zoomed = v.timeline_zoom.is_zoomed();
-    let anchor = v.position;
+/// Zoom of the timeline (also Ctrl+wheel on it), from right to left. Disabled without a video.
+fn timeline_zoom_buttons(ui: &mut egui::Ui, v: Option<&mut Playback>) {
+    let zoomed = v.as_ref().is_some_and(|v| v.timeline_zoom.is_zoomed());
     let small = |icon: &str| egui::Button::new(egui::RichText::new(icon).size(15.0)).frame(false);
-    if ui.add_enabled(zoomed, small(icons::ARROWS_OUT_LINE_HORIZONTAL)).on_hover_text(tr!("player-zoom-all")).clicked() {
+    let all = ui.add_enabled(zoomed, small(icons::ARROWS_OUT_LINE_HORIZONTAL)).on_hover_text(tr!("player-zoom-all"));
+    let closer = ui.add_enabled(v.is_some(), small(icons::MAGNIFYING_GLASS_PLUS)).on_hover_text(tr!("player-zoom-in"));
+    let wider = ui.add_enabled(zoomed, small(icons::MAGNIFYING_GLASS_MINUS)).on_hover_text(tr!("player-zoom-out"));
+    let Some(v) = v else { return };
+    let (anchor, duration) = (v.position, v.duration.unwrap_or(0.0));
+    if all.clicked() {
         v.timeline_zoom = Default::default();
     }
-    if ui.add(small(icons::MAGNIFYING_GLASS_PLUS)).on_hover_text(tr!("player-zoom-in")).clicked() {
+    if closer.clicked() {
         v.timeline_zoom.zoom_around(2.0, anchor, duration);
     }
-    if ui.add_enabled(zoomed, small(icons::MAGNIFYING_GLASS_MINUS)).on_hover_text(tr!("player-zoom-out")).clicked() {
+    if wider.clicked() {
         v.timeline_zoom.zoom_around(0.5, anchor, duration);
     }
 }

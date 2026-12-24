@@ -68,3 +68,14 @@ pre code { background: none; padding: 0; overflow-wrap: normal; }
   .home section { margin-top: 64px; }
   .pair { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Pictures enlarged with a click (zoom.js) */
+.picture { display: block; width: fit-content; max-width: 100%; cursor: zoom-in; }
+.zoom { border: 0; padding: 0; margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; background: none; overflow: auto; }
+.zoom[open] { display: grid; }
+.zoom::backdrop { background: rgb(15 16 18 / .93); }
+.zoom img { margin: auto; width: min(94vw, var(--most, 94vw)); max-width: none; max-height: 92dvh; object-fit: contain; }
+.zoom.can-grow img { cursor: zoom-in; }
+.zoom.full img { width: auto; max-height: none; cursor: zoom-out; }
+.zoom button { position: fixed; top: 12px; right: 16px; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--strong); font-size: 1.5rem; line-height: 1; cursor: pointer; }
+.zoom button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }

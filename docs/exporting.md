@@ -34,7 +34,7 @@ You can export the whole video or a **range** of it. To mark a range:
 1. Go to where it should start and press <kbd>I</kbd>.
 2. Go to where it should end and press <kbd>O</kbd>.
 
-![The timeline with a range in amber between two brackets, and its times written below](images/range.jpg)
+![The timeline with a range in amber between two brackets, and its times written below](site/images/range.jpg)
 
 The range appears in amber on the timeline, and everything outside it is darker. To adjust it, drag the two
 brackets `[` `]`, or right-click the timeline and use **Set start here** and **Set end here**. The time and length
@@ -59,7 +59,7 @@ Each export makes one file with one range. For several pieces, export several ti
 
 When it ends, **Open in the system player** shows the result.
 
-![The Export window, set for a vertical video that follows the keyframes: the options on the left, the preview on the right](images/export.jpg)
+![The Export window, set for a vertical video that follows the keyframes: the options on the left, the preview on the right](site/images/export.jpg)
 
 *In this picture **Fast** is gray because that computer has no graphics card that can encode video.*
 

@@ -20,7 +20,7 @@ Everything on this page changes only how the video is shown. The original file i
 
 - **File → Open video…** (<kbd>Ctrl</kbd>+<kbd>O</kbd>) opens an `.insv` file.
 - **File → Open folder…** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd>) lists all the videos of a folder.
-- You can also drag a file or a folder onto the window.
+- You can also drag a file or a folder onto the window (on X11 desktops; not on Wayland).
 
 A video split into two files (`_00_` and `_10_`) opens as one, from either file, as long as both are in the
 same folder.
@@ -30,7 +30,7 @@ its first images are read. Press <kbd>Space</kbd> to start it at once.
 
 ## The window
 
-![The Gyrex window: the video list on the left, the view with the color and settings panels, and the timeline below](images/gyrex.jpg)
+![The Gyrex window: the video list on the left, the view with the color and settings panels, and the timeline below](site/images/gyrex.jpg)
 
 - **On the left**, the videos of the folder, with date, duration and size. Click one to open it, or use
   <kbd>N</kbd> and <kbd>P</kbd> for the next and the previous. The list follows the folder: files that you
@@ -43,7 +43,7 @@ its first images are read. Press <kbd>Space</kbd> to start it at once.
 
 ### The settings panel
 
-![The settings panel: stabilization, rolling shutter correction, aspect ratio, dynamic seam](images/panel.png)
+![The settings panel: stabilization, rolling shutter correction, aspect ratio, dynamic seam](site/images/panel.png)
 
 It holds the choices you change most often while watching. The letter in brackets is the key that does the same.
 Each one is explained below: [stabilization](#stabilization),
@@ -98,7 +98,7 @@ more, until the whole scene fits in it:
 - **looking down**, the ground becomes a small planet with the sky all around: **View → Little planet**;
 - **looking up**, the scene becomes a tunnel around the sky: **View → Tunnel**.
 
-![The same moment as a little planet, on the left, and as a tunnel, on the right](images/planet-tunnel.jpg)
+![The same moment as a little planet, on the left, and as a tunnel, on the right](site/images/planet-tunnel.jpg)
 
 The two menu entries go straight there; from then on drag and zoom as usual. <kbd>0</kbd> goes back to the
 normal view.

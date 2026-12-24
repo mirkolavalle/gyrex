@@ -296,6 +296,8 @@ pub fn apply(ctx: &egui::Context, theme: Theme) {
     for t in [egui::Theme::Dark, egui::Theme::Light] {
         ctx.set_visuals_of(t, colors.visuals());
     }
+    // the title bar too, where the desktop leaves it to us (GNOME on Wayland)
+    ctx.set_theme(if colors.dark { egui::Theme::Dark } else { egui::Theme::Light });
 }
 
 impl Colors {

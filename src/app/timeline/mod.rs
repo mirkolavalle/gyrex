@@ -123,6 +123,14 @@ pub fn show(
     result
 }
 
+/// The timeline when there is no video: as high as the real one, with nothing on it.
+pub fn show_empty(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEIGHT), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        draw::empty(ui, areas(rect));
+    }
+}
+
 /// Overview bar, strip of thumbnails and keyframe lane inside `rect`.
 fn areas(rect: egui::Rect) -> [egui::Rect; 3] {
     let strip_top = rect.top() + OVERVIEW_HEIGHT + GAP;

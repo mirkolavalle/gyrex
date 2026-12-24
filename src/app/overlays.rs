@@ -42,7 +42,8 @@ impl Gyrex {
             .corner_radius(10.0)
             .inner_margin(egui::Margin::symmetric(12, 10));
         egui::Area::new(egui::Id::unique("view settings"))
-            .order(egui::Order::Foreground)
+            // same level as the windows: one opened later goes in front of the panel
+            .order(egui::Order::Middle)
             .pivot(egui::Align2::RIGHT_TOP)
             .fixed_pos(rect.right_top() + egui::vec2(-12.0, 12.0))
             .show(ui.ctx(), |ui| {

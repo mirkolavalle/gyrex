@@ -5,6 +5,7 @@ mod camera_info;
 mod color_window;
 mod commands;
 mod library_panel;
+pub(crate) mod maximize;
 mod menu;
 pub(crate) mod overlays;
 mod player;
@@ -27,6 +28,7 @@ use crate::playback::Playback;
 use crate::settings::Settings;
 use crate::tr;
 use crate::insta360::stabilization::Mode;
+use maximize::Maximize;
 use menu::Command;
 
 /// Changes to the export range asked during a frame (keys, menu, timeline handles).
@@ -83,9 +85,8 @@ pub struct Gyrex {
     /// File or folder given on the command line (double click on a `.insv`): opened on
     /// the first frame instead of the last session.
     open_pending: Option<PathBuf>,
-    /// Maximize the window on the first frame: some window managers (XFCE on X11)
-    /// ignore the request made when the window is created.
-    maximize_pending: bool,
+    /// The window opens maximized (see `maximize.rs`).
+    maximize: Maximize,
     /// The File → Settings… window is open.
     settings_window: bool,
     /// Graphics cards shown there, and when their memory was read.
@@ -129,7 +130,7 @@ impl Gyrex {
             show_settings: true,
             restore_pending: settings.reopen_last && open_at_start.is_none(),
             open_pending: open_at_start,
-            maximize_pending: true,
+            maximize: Maximize::Ask,
             settings_window: false,
             cards: None,
             card_at_start: settings.graphics_card.clone(),
@@ -382,11 +383,8 @@ impl Gyrex {
         }
     }
 
-    /// What waits for the first frame: the maximized window, and the files to open.
+    /// The files to open, which wait for the first frame.
     fn first_frame(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
-        if std::mem::take(&mut self.maximize_pending) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
-        }
         if std::mem::take(&mut self.restore_pending) {
             self.restore(ctx, frame);
         }
@@ -460,6 +458,7 @@ impl Gyrex {
 impl eframe::App for Gyrex {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.maximize.update(&ctx);
         self.first_frame(&ctx, frame);
         self.update_media(&ctx, frame);
 
@@ -469,9 +468,9 @@ impl eframe::App for Gyrex {
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
 
         self.menu_bar(ui, &mut asked);
-        self.library_panel(ui, &mut asked);
         self.bottom_panel(ui, &mut asked);
         self.error_panel(ui);
+        self.library_panel(ui, &mut asked);
         // during an export the player is paused and not drawn: the GPU is left to the export
         // (drawing the player at the same time slowed the export down several times)
         let exporting = self.export.is_running();

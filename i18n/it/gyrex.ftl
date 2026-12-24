@@ -281,7 +281,7 @@ import-selected =
        *[other] { $count } selezionati · { $size }
     }
 import-small = Includi anche i file ridotti (LRV)
-import-small-hint = Copie a bassa risoluzione create dalla camera: rendono più veloci timeline e anteprime. Occupano circa il 40% in più.
+import-small-hint = Copie a bassa risoluzione create dalla camera: rendono più veloci timeline e anteprime. Occupano spazio in più: circa il 40% con la ONE X2, il 5% con X3 e X4.
 import-verify = Controlla i file copiati
 import-verify-hint = Rilegge ogni file dalla camera e lo confronta con la copia: scopre e corregge gli errori di trasferimento. L'importazione dura circa il doppio.
 import-disabled-destination = scegli prima la cartella di destinazione

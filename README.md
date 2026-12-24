@@ -8,14 +8,14 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.1.6), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.1.7), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
 **[Read the manual](docs/README.md)**: installing, importing, watching, keyframes, exporting, shortcuts and common
 problems.
 
-![Gyrex showing a very wide, curved view of a dirt road from a 360° motorcycle video, with the video list, the color and stabilization panels, and the timeline with three keyframes](docs/images/gyrex.jpg)
+![Gyrex showing a very wide, curved view of a dirt road from a 360° motorcycle video, with the video list, the color and stabilization panels, and the timeline with three keyframes](docs/site/images/gyrex.jpg)
 
 ## Features
 
@@ -73,23 +73,24 @@ same folder. If you have a camera or a mode that is not in the table, reports ar
 ## Install
 
 The files are in the [latest release](https://github.com/mirkolavalle/gyrex/releases/latest), for
-x86_64. Gyrex works on X11 desktops; Wayland support is built in but has not been tried yet.
+x86_64. Gyrex works on X11 and Wayland. The author uses it on X11; on Wayland it has been tried on GNOME
+and labwc, where only dragging a file onto the window does not work.
 
 **Ubuntu 24.04, Linux Mint 22**: download the `.deb` and, from the folder where you saved it, run
 
 ```sh
-sudo apt install ./gyrex_0.1.6-1_amd64.deb
+sudo apt install ./gyrex_0.1.7-1_amd64.deb
 ```
 
-**Debian 13** has a package of its own, installed in the same way: `gyrex_0.1.6-1+deb13_amd64.deb`.
+**Debian 13** has a package of its own, installed in the same way: `gyrex_0.1.7-1+deb13_amd64.deb`.
 
 With both, `apt` also installs the libraries that Gyrex needs.
 
 **Other distributions as recent as Ubuntu 24.04** (glibc 2.39 or newer): download the AppImage and run
 
 ```sh
-chmod +x gyrex-0.1.6-x86_64.AppImage
-./gyrex-0.1.6-x86_64.AppImage
+chmod +x gyrex-0.1.7-x86_64.AppImage
+./gyrex-0.1.7-x86_64.AppImage
 ```
 
 FFmpeg is inside. The few libraries it takes from the system are already there on most desktops; if it

@@ -7,6 +7,16 @@ use super::Scale;
 use crate::playback::format_time;
 use crate::theme;
 
+/// Overview, strip and lane without a video: a line along the strip, where the images will be.
+pub(super) fn empty(ui: &egui::Ui, [overview, strip, lane]: [egui::Rect; 3]) {
+    let colors = theme::colors();
+    ui.painter().rect_filled(overview, 3.0, colors.track);
+    ui.painter().rect_filled(strip, 4.0, colors.strip);
+    ui.painter().rect_filled(lane, 3.0, colors.lane);
+    let line = egui::Stroke::new(2.0, colors.placeholder);
+    ui.painter().hline(strip.shrink(12.0).x_range(), strip.center().y, line);
+}
+
 /// The overview bar: the whole video, with the visible part, the range and the position.
 pub(super) fn overview(ui: &egui::Ui, rect: egui::Rect, scale: &Scale, shown: f64, range: Option<(f64, f64)>) {
     let painter = ui.painter_at(rect);

@@ -18,7 +18,7 @@
 | **System** | A Linux distribution as recent as Ubuntu 24.04, that is with glibc 2.39 or newer. `ldd --version` shows yours on the first line |
 | **Graphics card** | One with Vulkan drivers: Gyrex draws everything on the card. Used so far on Intel graphics and on one NVIDIA card with NVIDIA's own driver; not yet on AMD |
 | **Video decoding on the card** | Not required, but 8K files need it to play smoothly. Without it, Gyrex decodes on the processor |
-| **Desktop** | X11. Wayland support is built in but has not been tried yet |
+| **Desktop** | X11 or Wayland. Used every day on X11 (XFCE); on Wayland tried on GNOME 46 and labwc, not yet on KDE Plasma. [What changes on Wayland](troubleshooting.md#starting-gyrex) |
 
 ## Which file to download
 
@@ -27,13 +27,13 @@ Everything is on the [latest release](https://github.com/mirkolavalle/gyrex/rele
 
 | File | For |
 |---|---|
-| `gyrex_0.1.6-1_amd64.deb` | Ubuntu 24.04, Linux Mint 22 and others based on Ubuntu 24.04 |
-| `gyrex_0.1.6-1+deb13_amd64.deb` | Debian 13 and others based on it |
-| `gyrex-0.1.6-x86_64.AppImage` | any other distribution that is recent enough, such as Fedora and Arch Linux |
+| `gyrex_0.1.7-1_amd64.deb` | Ubuntu 24.04, Linux Mint 22 and others based on Ubuntu 24.04 |
+| `gyrex_0.1.7-1+deb13_amd64.deb` | Debian 13 and others based on it |
+| `gyrex-0.1.7-x86_64.AppImage` | any other distribution that is recent enough, such as Fedora and Arch Linux |
 | `SHA256SUMS` | [checking the download](#checking-the-download), optional |
-| `gyrex-0.1.6-x86_64.AppImage.zsync` | used by programs that update AppImages; you do not need to download it |
+| `gyrex-0.1.7-x86_64.AppImage.zsync` | used by programs that update AppImages; you do not need to download it |
 
-The commands on this page use version 0.1.6: with a newer one, change the number.
+The commands on this page use version 0.1.7: with a newer one, change the number.
 
 They all do the same things. The `.deb` packages are much smaller (6 MB instead of 100) because they use
 the libraries of your system, and they add Gyrex to the applications menu. The AppImage brings most
@@ -48,13 +48,13 @@ it.
 **Ubuntu 24.04, Linux Mint 22**
 
 ```sh
-sudo apt install ./gyrex_0.1.6-1_amd64.deb
+sudo apt install ./gyrex_0.1.7-1_amd64.deb
 ```
 
 **Debian 13**
 
 ```sh
-sudo apt install ./gyrex_0.1.6-1+deb13_amd64.deb
+sudo apt install ./gyrex_0.1.7-1+deb13_amd64.deb
 ```
 
 The `./` matters: without it, `apt` looks for a package with that name online. `apt` also downloads the
@@ -107,14 +107,14 @@ If you usually install with `--no-install-recommends`, add the ones you need you
 It is a single file, with nothing to install. Make it executable once, then start it:
 
 ```sh
-chmod +x gyrex-0.1.6-x86_64.AppImage
-./gyrex-0.1.6-x86_64.AppImage
+chmod +x gyrex-0.1.7-x86_64.AppImage
+./gyrex-0.1.7-x86_64.AppImage
 ```
 
 To open a video or a folder directly, add its path:
 
 ```sh
-./gyrex-0.1.6-x86_64.AppImage ~/Videos/VID_example.insv
+./gyrex-0.1.7-x86_64.AppImage ~/Videos/VID_example.insv
 ```
 
 - **Update:** download the new file and delete the old one. The file also contains the information that
@@ -166,7 +166,7 @@ tried in the same way, by playing a video.
   package, or do without:
 
   ```sh
-  ./gyrex-0.1.6-x86_64.AppImage --appimage-extract-and-run
+  ./gyrex-0.1.7-x86_64.AppImage --appimage-extract-and-run
   ```
 
   This unpacks it into a temporary folder every time, so it takes a little longer to start.

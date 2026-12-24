@@ -1,5 +1,5 @@
 # The website, https://mirkolavalle.github.io/gyrex/: GitHub builds it from this folder.
-# index.html is the first page, every .md file is a page of the manual.
+# Every .md file here is a page of the manual. The first page, the look and the pictures are in site/.
 title: Gyrex
 description: >-
   Watch, stabilize, reframe and export 360° videos (.insv) from Insta360 cameras on Linux. Free and
@@ -7,6 +7,7 @@ description: >-
 url: https://mirkolavalle.github.io
 baseurl: /gyrex
 lang: en
+layouts_dir: site/_layouts
 plugins:
   - jekyll-sitemap
   - jekyll-relative-links

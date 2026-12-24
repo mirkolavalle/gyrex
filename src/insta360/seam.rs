@@ -522,7 +522,7 @@ mod real_file_test {
         let small = crate::media::video::proxy(&path).expect("no small copy");
         println!("found in {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
         let trailer = Trailer::read(&path).unwrap();
-        for t in [5.0, 40.0, 80.0, 120.0] {
+        for t in [5.0, 25.0, 45.0, 70.0] {
             let [a, b] = [&path, &small].map(|p| VideoReader::open(p, t, || {}).unwrap().next_blocking().unwrap());
             assert!((a.time - b.time).abs() < 0.001, "{} {}", a.time, b.time);
             let lenses = Lenses::from_trailer(trailer.as_ref(), a.width as f32, a.height as f32);

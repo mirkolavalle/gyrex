@@ -69,7 +69,7 @@ const PHOTOS: &[Photo] = &[
 ];
 
 /// Short name of a model for matching: "Insta360 ONE X2" → "x2", "Insta360 X5" → "x5"
-/// (only the X5 name is confirmed by a file; the others are written the same way).
+/// (all these names were seen in files of the cameras).
 fn model_key(model: &str) -> String {
     model.to_lowercase().replace("insta360", "").replace("one", "").split_whitespace().collect()
 }
@@ -77,6 +77,9 @@ fn model_key(model: &str) -> String {
 /// Height of the photo in the window and of the icon in the strip (points).
 const PHOTO_HEIGHT: f32 = 240.0;
 const ICON_HEIGHT: f32 = 20.0;
+/// Average brightness of the icon, at least (0–255): the strip is almost black, and so are
+/// some of the cameras.
+const ICON_BRIGHTNESS: f32 = 110.0;
 /// Room around the photo in the window (points).
 const PHOTO_PADDING: f32 = 20.0;
 
@@ -113,8 +116,37 @@ fn load(ctx: &egui::Context, photo: &Photo) -> Option<[egui::TextureHandle; 2]> 
     // enough pixels for a screen with 2 pixels per point
     let icon_height = (ICON_HEIGHT * 2.0) as u32;
     let icon_width = (image.width() * icon_height).div_ceil(image.height());
-    let icon = image::imageops::resize(&image, icon_width, icon_height, image::imageops::FilterType::Lanczos3);
+    let mut icon = image::imageops::resize(&image, icon_width, icon_height, image::imageops::FilterType::Lanczos3);
+    lighten(&mut icon, ICON_BRIGHTNESS);
     Some([texture("foto", &image), texture("icona", &icon)])
+}
+
+/// Average brightness (0–255) of the pixels that belong to the camera, not to the background.
+fn brightness(image: &image::RgbaImage) -> f32 {
+    let (mut sum, mut count) = (0.0, 0u32);
+    for image::Rgba([r, g, b, a]) in image.pixels() {
+        if *a > 128 {
+            sum += 0.299 * f32::from(*r) + 0.587 * f32::from(*g) + 0.114 * f32::from(*b);
+            count += 1;
+        }
+    }
+    sum / count.max(1) as f32
+}
+
+/// Lightens a dark image to about this average brightness, with a gamma curve: black and
+/// white stay where they are. Lighter images are left as they are.
+fn lighten(image: &mut image::RgbaImage, target: f32) {
+    let now = brightness(image);
+    if now < 1.0 || now >= target {
+        return;
+    }
+    let gamma = (target / 255.0).ln() / (now / 255.0).ln();
+    let curve: [u8; 256] = std::array::from_fn(|v| ((v as f32 / 255.0).powf(gamma) * 255.0).round() as u8);
+    for image::Rgba([r, g, b, _]) in image.pixels_mut() {
+        for c in [r, g, b] {
+            *c = curve[usize::from(*c)];
+        }
+    }
 }
 
 /// Generic camera, for the models without a photo: a rounded body with a lens.
@@ -274,9 +306,11 @@ mod test {
         assert!(CameraPhotos::photo("Insta360 ONE X").is_none());
         assert!(CameraPhotos::photo("Insta360 ONE RS").is_none());
         assert!(CameraPhotos::photo("").is_none());
-        // every photo is a valid PNG
+        // every photo is a valid PNG, and its icon can be seen on the dark strip
         for p in PHOTOS {
-            assert!(image::load_from_memory_with_format(p.png, image::ImageFormat::Png).is_ok(), "{}", p.model);
+            let mut image = image::load_from_memory_with_format(p.png, image::ImageFormat::Png).expect(p.model).to_rgba8();
+            lighten(&mut image, ICON_BRIGHTNESS);
+            assert!(brightness(&image) > 90.0, "{}: {}", p.model, brightness(&image));
         }
     }
 }

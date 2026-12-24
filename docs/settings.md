@@ -5,7 +5,7 @@
 Open them with **File → Settings…** (<kbd>Ctrl</kbd>+<kbd>,</kbd>). Changes are applied and saved at once: there is
 nothing to confirm.
 
-![The Settings window](images/settings.png)
+![The Settings window](site/images/settings.png)
 
 - [Language](#language)
 - [Theme](#theme)

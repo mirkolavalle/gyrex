@@ -30,7 +30,7 @@ Gyrex does not import over Wi-Fi. Importing over USB has only been tried with a 
 
 ## Importing
 
-![The Import window: source and destination at the top, the list of videos on the left, the preview of one of them on the right](images/import.jpg)
+![The Import window: source and destination at the top, the list of videos on the left, the preview of one of them on the right](site/images/import.jpg)
 
 1. Open **File → Import…** (<kbd>Ctrl</kbd>+<kbd>I</kbd>).
 2. **Source**: Gyrex finds the camera or the card by itself, even if you connect it while the window is
@@ -65,8 +65,8 @@ Both are on every time you open the window.
 
 **Include the small files too (LRV).** The camera records a low-resolution copy beside each video. When
 it is next to the original, Gyrex uses it to make the timeline and the preview while dragging faster.
-Playback and export always use the original. These copies take about 40% more space; without them
-everything still works, only a little slower.
+Playback and export always use the original. These copies take more space: about 40% with the ONE X2, 5% with
+the X3 and X4. Without them everything still works, only a little slower.
 
 **Check the copied files.** Gyrex reads every file from the camera a second time and compares it with
 the copy. If a piece differs, it reads it again and corrects the copy; if the readings never agree, it
@@ -95,8 +95,7 @@ Before starting, Gyrex makes sure that there is enough free space.
 | File on the card | What it is | Copied |
 |---|---|---|
 | `VID_….insv` | the videos | yes, if selected |
-| `LRV_….insv` | low-resolution copies, ONE X2 in 4K | yes, with **Include the small files too** |
-| `LRV_….lrv` | low-resolution copies of the X3 and X4 | no, Gyrex does not use them yet |
+| `LRV_….insv`, `LRV_….lrv` | low-resolution copies of the selected videos | yes, with **Include the small files too** |
 | photos, thumbnails and the rest | | no |
 
 If you plan to erase the card and want to keep everything that is on it, copy the other files with the

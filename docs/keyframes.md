@@ -65,9 +65,9 @@ If the diamonds are too close together to be picked, zoom into the timeline: <kb
 Each keyframe has a curve, which decides how the view travels **from it to the next one**. To change it, right-click
 the diamond where the movement starts, then **Curve to the next keyframe**.
 
-![The menu of a keyframe on the timeline, open on the list of curves](images/curve-menu.jpg)
+![The menu of a keyframe on the timeline, open on the list of curves](site/images/curve-menu.jpg)
 
-![How far the view has moved between two keyframes, over time, for eight of the curves](images/curves.svg)
+![How far the view has moved between two keyframes, over time, for eight of the curves](site/images/curves.svg)
 
 *From left to right, time; from bottom to top, how far the view has gone towards the next keyframe.*
 

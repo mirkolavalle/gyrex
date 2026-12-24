@@ -7,7 +7,7 @@ use super::{Asked, Gyrex};
 use crate::tr;
 
 impl Gyrex {
-    /// Full height: added before the bottom panels, so these stay under the video only.
+    /// Beside the video only: added after the bottom panels, so the timeline takes the whole width.
     pub(super) fn library_panel(&self, ui: &mut egui::Ui, asked: &mut Asked) {
         let Some(library) = &self.library else { return };
         let opened = self.video.as_ref().map(|v| v.path.as_path());

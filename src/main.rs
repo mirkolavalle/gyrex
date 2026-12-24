@@ -43,7 +43,7 @@ fn main() -> eframe::Result {
             .with_app_id("gyrex")
             .with_icon(icon)
             // size used when the window is restored from maximized
-            .with_inner_size([1280.0, 760.0])
+            .with_inner_size(app::maximize::WINDOW_SIZE)
             .with_maximized(true),
         ..Default::default()
     };
