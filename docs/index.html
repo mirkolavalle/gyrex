@@ -1,0 +1,109 @@
+---
+layout: base
+full_title: Gyrex – Insta360 videos on Linux
+description: >-
+  Free app to watch, stabilize, reframe and export 360° videos from Insta360 cameras on Linux. Opens .insv
+  files directly, with no conversion first.
+---
+<main class="home">
+<div class="hero">
+  <h1>Insta360 videos on Linux</h1>
+  <p class="lead">Gyrex opens the <code>.insv</code> files of Insta360 cameras as they are: look around in them,
+  keep the horizon level, choose what to frame and export a video that plays anywhere.</p>
+  <div class="actions">
+    <a class="first" href="https://github.com/mirkolavalle/gyrex/releases/latest">Download Gyrex</a>
+    <a href="installation.html">How to install it</a>
+  </div>
+  <p class="small">Free and open source. For Ubuntu 24.04, Linux Mint 22, Debian 13 and, as an AppImage, other
+  recent distributions.</p>
+  <figure>
+    <img class="shot" src="images/gyrex.jpg" width="1920" height="1060" alt="The Gyrex window: a very wide view of a dirt road from a motorcycle, the list of videos, the color and stabilization panels, and the timeline with three keyframes">
+  </figure>
+</div>
+
+<section>
+  <h2>From the camera to a finished video</h2>
+  <div class="pair">
+    <div>
+      <h3>Import from the camera</h3>
+      <p>Connect the camera by USB, or put its microSD card in the computer. You see the videos with their
+      thumbnails and a 360° preview, and the ones you already have are skipped.</p>
+      <p>Each copied file can be read again and compared with the original.</p>
+      <a href="importing.html">Importing</a>
+    </div>
+    <img class="shot" src="images/import.jpg" width="1082" height="680" loading="lazy" alt="The Import window, with the list of videos on the camera and the preview of one of them">
+  </div>
+  <div class="pair">
+    <div>
+      <h3>Watch it in every direction</h3>
+      <p>Drag to look around and use the wheel to zoom. Zoom all the way out and the road becomes a little
+      planet or, looking up, a tunnel around the sky.</p>
+      <a href="watching.html">Watching</a>
+    </div>
+    <img class="shot" src="images/planet-tunnel.jpg" width="1400" height="399" loading="lazy" alt="The same moment as a little planet and as a tunnel">
+  </div>
+  <div class="pair">
+    <div>
+      <h3>Choose the framing afterwards</h3>
+      <p>Put keyframes on the timeline and the view moves from one to the next, with ten kinds of movement
+      between them.</p>
+      <a href="keyframes.html">Keyframes</a>
+    </div>
+    <img class="shot" src="images/curve-menu.jpg" width="1080" height="300" loading="lazy" alt="Keyframes on the timeline, with the menu of the curves open">
+  </div>
+  <div class="pair">
+    <div>
+      <h3>Export for where it will be seen</h3>
+      <p>Flat, in 16:9, 9:16, 4:5 or 1:1, up to 4K. Or still in 360°, with the metadata that YouTube and VLC
+      need to let people look around.</p>
+      <p>H.264 or H.265, on the processor or on the graphics card.</p>
+      <a href="exporting.html">Exporting</a>
+    </div>
+    <img class="shot" src="images/export.jpg" width="862" height="700" loading="lazy" alt="The Export window, set for a vertical video that follows the keyframes">
+  </div>
+
+  <div class="more">
+    <div><h3>Steady, with a level horizon</h3><p>The stabilization uses the gyroscope data recorded by the
+    camera, row by row of each frame, so vibrations bend the image less.</p></div>
+    <div><h3>The two lenses, joined</h3><p>The shape of the lenses comes from the factory calibration in each
+    file. The seam then adapts to what is close to the camera, frame by frame.</p></div>
+    <div><h3>Your originals stay as they are</h3><p>Gyrex never changes the files of the camera. Keyframes and
+    colors are saved apart, on your computer.</p></div>
+  </div>
+</section>
+
+<section id="cameras">
+  <h2>Cameras it has been tried with</h2>
+  <div class="scroll"><table>
+    <tr><th>Camera</th><th>Recording mode</th><th>State</th></tr>
+    <tr><td>ONE X2</td><td>4K, 5.7K</td><td>Works. It is the author's camera, used on a motorcycle</td></tr>
+    <tr><td>X3</td><td>5.7K</td><td>Works</td></tr>
+    <tr><td>X4</td><td>8K</td><td>Works</td></tr>
+    <tr><td>X5</td><td>8K</td><td>Works</td></tr>
+    <tr><td>X6</td><td>8K, 10-bit</td><td>Opens and plays, with limits: the seam is still to be checked</td></tr>
+  </table></div>
+  <p>X3, X4 and X5 have been tried on one or two videos each. The
+  <a href="https://github.com/mirkolavalle/gyrex#cameras">full table</a> says what was checked on each camera.</p>
+</section>
+
+<section class="questions">
+  <h2>Questions</h2>
+  <h3>Is there Insta360 Studio for Linux?</h3>
+  <p>No: Insta360 makes it for Windows and macOS. Gyrex is not a copy of it, but it covers the same basic
+  steps, from importing to exporting, in a native Linux app.</p>
+  <h3>How do I open an .insv file on Linux?</h3>
+  <p><a href="installation.html">Install Gyrex</a>, then drag the file onto its window. With the
+  <code>.deb</code> packages a double click is enough. If a recording is split into two files, <code>_00_</code>
+  and <code>_10_</code>, keep both in the same folder.</p>
+  <h3>Does it need a powerful graphics card?</h3>
+  <p>The integrated graphics of a laptop are enough: it is developed on Intel Iris Xe. NVIDIA cards work too,
+  AMD has not been tried yet.</p>
+  <h3>Can I edit with it?</h3>
+  <p>You can cut a range, move the framing and adjust the colors. To join several clips or add music, export
+  flat videos and open them in an editor such as Kdenlive.</p>
+  <h3>How is it made?</h3>
+  <p>In Rust, with FFmpeg and Vulkan, in spare time and with the help of AI. The author decides what it does
+  and tries it on real videos. It is an early version: <a href="https://github.com/mirkolavalle/gyrex/issues">reports
+  are welcome</a>.</p>
+</section>
+</main>

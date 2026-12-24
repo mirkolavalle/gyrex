@@ -30,7 +30,7 @@ its first images are read. Press <kbd>Space</kbd> to start it at once.
 
 ## The window
 
-![The Gyrex window: the video list on the left, the view with the color and settings panels, and the timeline below](../assets/screenshot.jpg)
+![The Gyrex window: the video list on the left, the view with the color and settings panels, and the timeline below](images/gyrex.jpg)
 
 - **On the left**, the videos of the folder, with date, duration and size. Click one to open it, or use
   <kbd>N</kbd> and <kbd>P</kbd> for the next and the previous. The list follows the folder: files that you

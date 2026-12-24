@@ -1,0 +1,61 @@
+# The website, https://mirkolavalle.github.io/gyrex/: GitHub builds it from this folder.
+# index.html is the first page, every .md file is a page of the manual.
+title: Gyrex
+description: >-
+  Watch, stabilize, reframe and export 360° videos (.insv) from Insta360 cameras on Linux. Free and
+  open source.
+url: https://mirkolavalle.github.io
+baseurl: /gyrex
+lang: en
+plugins:
+  - jekyll-sitemap
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-titles-from-headings
+# without this line the index of the manual would be left out
+include: [README.md]
+optional_front_matter:
+  remove_originals: true
+titles_from_headings:
+  enabled: true
+defaults:
+  - scope: { path: "" }
+    values: { layout: manual }
+  - scope: { path: README.md }
+    values:
+      permalink: /manual/
+      title: Manual
+      description: >-
+        Manual of Gyrex, the Linux app for the 360° videos of Insta360 cameras: installing, importing, watching, keyframes, exporting, shortcuts and common problems.
+  - scope: { path: installation.md }
+    values:
+      description: >-
+        How to install Gyrex on Ubuntu, Linux Mint, Debian, Fedora and Arch Linux to open Insta360 .insv files: packages, AppImage, graphics drivers, building from source.
+  - scope: { path: importing.md }
+    values:
+      description: >-
+        How to copy videos from an Insta360 camera or its microSD card to a Linux computer, with previews and a check of the copied files.
+  - scope: { path: watching.md }
+    values:
+      description: >-
+        How to watch Insta360 .insv files in 360° on Linux: looking around, zoom, little planet, stabilization with a level horizon, colors.
+  - scope: { path: keyframes.md }
+    values:
+      description: >-
+        How to reframe a 360° video on Linux with keyframes: a framing that moves, and the curves between one keyframe and the next.
+  - scope: { path: exporting.md }
+    values:
+      description: >-
+        How to export an Insta360 video on Linux: in 360° for YouTube and headsets, or flat in 16:9, 9:16, 4:5 and 1:1, with the settings to use.
+  - scope: { path: shortcuts.md }
+    values:
+      description: >-
+        All the keyboard shortcuts and mouse gestures of Gyrex.
+  - scope: { path: settings.md }
+    values:
+      description: >-
+        The settings of Gyrex: language, theme, graphics card, startup, and where it keeps its files.
+  - scope: { path: troubleshooting.md }
+    values:
+      description: >-
+        What to do when an Insta360 video does not open, plays in jerks, has a tilted horizon or no sound in Gyrex on Linux.

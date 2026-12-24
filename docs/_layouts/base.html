@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{%- assign full_title = page.full_title -%}
+{%- unless full_title -%}{%- capture full_title -%}{{ page.title }} – Gyrex, Insta360 videos on Linux{%- endcapture -%}{%- endunless -%}
+{%- assign about = page.description | default: site.description %}
+<title>{{ full_title }}</title>
+<meta name="description" content="{{ about | strip | escape_once }}">
+<link rel="canonical" href="{{ page.url | absolute_url }}">
+<link rel="icon" type="image/svg+xml" href="{{ '/images/gyrex.svg' | relative_url }}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Gyrex">
+<meta property="og:title" content="{{ full_title }}">
+<meta property="og:description" content="{{ about | strip | escape_once }}">
+<meta property="og:url" content="{{ page.url | absolute_url }}">
+<meta property="og:image" content="{{ '/images/gyrex.jpg' | absolute_url }}">
+<meta property="og:image:width" content="1920">
+<meta property="og:image:height" content="1060">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="{{ '/style.css' | relative_url }}">
+</head>
+<body>
+<header class="bar">
+  <a class="name" href="{{ '/' | relative_url }}"><img src="{{ '/images/gyrex.svg' | relative_url }}" width="28" height="28" alt="">Gyrex</a>
+  <nav>
+    <a href="{{ '/manual/' | relative_url }}">Manual</a>
+    <a href="https://github.com/mirkolavalle/gyrex">Source code</a>
+    <a href="https://github.com/mirkolavalle/gyrex/releases/latest">Download</a>
+  </nav>
+</header>
+{{ content }}
+<footer>
+  <p>Gyrex is an independent project, not affiliated with or endorsed by Insta360. Insta360 and its product
+  names are trademarks of their owner.</p>
+  <p>Free software, <a href="https://github.com/mirkolavalle/gyrex/blob/main/LICENSE">GPL-3.0-or-later</a> ·
+  <a href="https://github.com/mirkolavalle/gyrex/issues">Report a problem</a></p>
+</footer>
+</body>
+</html>

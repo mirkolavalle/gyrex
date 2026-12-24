@@ -11,4 +11,4 @@ How to install and use Gyrex, one topic per page.
 7. [Settings](settings.md): language, graphics card, where Gyrex keeps its files
 8. [Common problems](troubleshooting.md)
 
-The [project page](../README.md) lists the features and the cameras that have been tried.
+The [project page](https://github.com/mirkolavalle/gyrex) lists the features and the cameras that have been tried.

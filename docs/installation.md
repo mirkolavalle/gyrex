@@ -12,7 +12,7 @@
 
 ## What you need
 
-| | |
+| Part | What Gyrex needs |
 |---|---|
 | **Processor** | 64-bit Intel or AMD (x86_64) |
 | **System** | A Linux distribution as recent as Ubuntu 24.04, that is with glibc 2.39 or newer. `ldd --version` shows yours on the first line |
