@@ -1,0 +1,102 @@
+# Builds the packages in clean containers.
+#
+# A tag such as v0.1.8 also prepares the Release, as a draft: it is published by hand.
+# Started by hand ("Run workflow") it only builds and checks: the files are in the page of the run.
+name: Packages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - { name: ubuntu, image: "ubuntu:24.04" }
+          - { name: debian, image: "debian:13" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The version is the same everywhere
+        run: packaging/ci/check-version.sh "$GITHUB_REF"
+      - name: Libraries and tools
+        run: packaging/ci/install-tools.sh ${{ matrix.name == 'ubuntu' && 'appimage' || '' }}
+      - name: Tests
+        run: cargo test --release --locked
+      - name: Package .deb
+        run: packaging/build-deb.sh
+      - name: AppImage
+        if: matrix.name == 'ubuntu'
+        run: packaging/build-appimage.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            target/package/debian/*.deb
+            target/package/appimage/*.AppImage
+            target/package/appimage/*.zsync
+          if-no-files-found: error
+
+  check:
+    name: Check (${{ matrix.name }})
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - { name: ubuntu, image: "ubuntu:24.04" }
+          - { name: debian, image: "debian:13" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: files
+      - name: Install and start
+        run: packaging/ci/check-packages.sh files
+
+  release:
+    name: Draft of the Release
+    if: github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir publish
+          find artifacts -type f -exec mv -t publish {} +
+          cd publish
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Gyrex ${GITHUB_REF_NAME#v}" --notes-file ../packaging/release-notes.md -- *

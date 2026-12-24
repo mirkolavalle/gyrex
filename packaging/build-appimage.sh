@@ -5,7 +5,8 @@
 #
 # It takes FFmpeg and the other libraries from the system it is built on, and runs on systems of
 # the same age or newer. Needs linuxdeploy and appimagetool: in PATH, or their paths in
-# LINUXDEPLOY and APPIMAGETOOL.
+# LINUXDEPLOY and APPIMAGETOOL. With the path of a runtime (the part that starts an AppImage) in
+# APPIMAGE_RUNTIME, appimagetool uses that one instead of downloading the latest.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -86,7 +87,7 @@ fi
 
 cd "$out"
 image=gyrex-$version-x86_64.AppImage
-ARCH=x86_64 "$appimagetool" --no-appstream \
+ARCH=x86_64 "$appimagetool" --no-appstream ${APPIMAGE_RUNTIME:+--runtime-file "$APPIMAGE_RUNTIME"} \
     --updateinformation "gh-releases-zsync|mirkolavalle|gyrex|latest|gyrex-*x86_64.AppImage.zsync" \
     "$dir" "$image"
 sha256sum "$image" > SHA256SUMS
