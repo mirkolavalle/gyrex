@@ -98,6 +98,10 @@ impl Gyrex {
         if ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::G)) {
             self.stabilize = self.stabilize.next();
         }
+        // R: rolling shutter correction
+        if ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::R)) {
+            self.rolling_shutter = !self.rolling_shutter;
+        }
 
         // M: mute
         if ctx.memory(|m| m.focused().is_none()) && ctx.input(|i| i.key_pressed(egui::Key::M)) {

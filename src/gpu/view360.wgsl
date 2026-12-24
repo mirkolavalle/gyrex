@@ -34,6 +34,10 @@ struct Uniforms {
     seam_shift: array<vec4f, 32>,
     // colour adjustments (src/color.rs), -1..1: saturation, contrast, shadows; 0 = as in the file
     color: vec4f,
+    // rolling shutter: how the camera is turned (rotation vector, radians) when each part of the
+    // image is read, from the top row to the bottom one, relative to `correction`
+    // (src/insta360/stabilization.rs); the w of the first is 0 when off
+    readout: array<vec4f, 9>,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -88,6 +92,25 @@ fn lens_uv(d: vec3f, front: bool) -> vec2f {
         q.y * radial + t.x * (r2 + 2.0 * q.y * q.y) + 2.0 * t.y * q.x * q.y,
     );
     return p.xy + p.zw * qd;
+}
+
+// `lens_uv` following the rolling shutter: the rows of the image are read one after the other
+// while the camera moves, so where a direction is seen depends on when its row is read.
+fn lens_uv_moving(d: vec3f, front: bool) -> vec2f {
+    var uv = lens_uv(d, front);
+    if u.readout[0].w < 0.5 {
+        return uv;
+    }
+    // the row where it ends up is not the one it started from: the second round settles it
+    for (var round = 0; round < 2; round++) {
+        let x = clamp(uv.y, 0.0, 1.0) * 8.0;
+        let i = min(u32(x), 7u);
+        let r = mix(u.readout[i].xyz, u.readout[i + 1u].xyz, x - f32(i));
+        // small rotation, to the second order
+        let c = cross(r, d);
+        uv = lens_uv(d + c + 0.5 * cross(r, c), front);
+    }
+    return uv;
 }
 
 // Reads Y, U, V and converts to RGB (values as in the file, i.e. with sRGB gamma).
@@ -194,13 +217,14 @@ fn view_ray(pos: vec2f) -> vec3f {
 // the area of the image that falls in this pixel (wide views shrink it a lot: without the
 // average the details flicker).
 fn sample_lens(d: vec3f, dx: vec3f, dy: vec3f, front: bool) -> vec3f {
-    let uv = lens_uv(d, front);
+    let uv = lens_uv_moving(d, front);
     if u.projection <= 0.0 {
         return sample_yuv(uv, 0.0);
     }
     let size = vec2f(textureDimensions(tex_y));
-    let ux = lens_uv(dx, front) - uv;
-    let uy = lens_uv(dy, front) - uv;
+    let still = lens_uv(d, front);
+    let ux = lens_uv(dx, front) - still;
+    let uy = lens_uv(dy, front) - still;
     // four reads, each covering half of the pixel's side
     let lod = max(log2(max(length(ux * size), length(uy * size))) - 1.0, 0.0);
     return 0.25 * (sample_yuv(uv + 0.25 * (ux + uy), lod) + sample_yuv(uv + 0.25 * (ux - uy), lod)

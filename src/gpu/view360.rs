@@ -10,6 +10,7 @@ use crate::color::ColorAdjust;
 use crate::export::{Aspect, flat_tpp_f};
 use crate::insta360::lenses::Lenses;
 use crate::insta360::seam::{SECTORS, Shift};
+use crate::insta360::stabilization::{Correction, READOUT_STEPS};
 use crate::media::video::{Frame, Picture};
 use crate::tr;
 
@@ -171,8 +172,9 @@ struct Planes {
 }
 
 /// 12 plain values + 3×3 matrix (3 columns of 4, for WGSL alignment)
-/// + two vec4 for the lenses + another 3×3 matrix + the seam shifts + the colour adjustments.
-const N_UNIFORMS: usize = 60 + 2 * SECTORS + 4;
+/// + two vec4 for the lenses + another 3×3 matrix + the seam shifts + the colour adjustments
+/// + the rolling shutter.
+const N_UNIFORMS: usize = 60 + 2 * SECTORS + 4 + 4 * READOUT_STEPS;
 const UNIFORMS_SIZE: u64 = (N_UNIFORMS * 4) as u64;
 
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -421,7 +423,7 @@ fn write_plane(queue: &wgpu::Queue, t: &wgpu::Texture, data: &[u8], w: usize, h:
 }
 
 /// Shows the 360 view in all the available space and handles mouse and keyboard.
-/// `correction` is the stabilization rotation (column-major), `seam` the shifts of the
+/// `correction` is the stabilization of the frame, `seam` the shifts of the
 /// dynamic stitching (radians, see src/insta360/seam.rs).
 /// With an `aspect` the view is drawn only in the largest rectangle of that shape (dark bands
 /// around it) and zoomed as the export of that shape (`flat_tpp`); `None` = all the space.
@@ -431,7 +433,7 @@ pub fn show(
     slot: Slot,
     view: &mut View,
     aspect: Option<Aspect>,
-    correction: [[f32; 3]; 3],
+    correction: Correction,
     seam_shifts: [Shift; SECTORS],
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
@@ -543,7 +545,7 @@ pub(crate) struct Uniforms {
     pub bt709: bool,
     pub srgb: bool,
     pub tint_seam: bool,
-    pub correction: [[f32; 3]; 3],
+    pub correction: Correction,
     pub lenses: Lenses,
     pub seam_shifts: [Shift; SECTORS],
     pub color: ColorAdjust,
@@ -566,7 +568,7 @@ pub(crate) fn pack_uniforms(u: &Uniforms) -> Vec<u8> {
     values[9] = flag(u.bt709);
     values[10] = flag(u.srgb);
     values[11] = flag(u.tint_seam);
-    for (c, column) in u.correction.iter().enumerate() {
+    for (c, column) in u.correction.rotation.iter().enumerate() {
         values[12 + c * 4..15 + c * 4].copy_from_slice(column);
     }
     for (i, l) in [&u.lenses.front, &u.lenses.back].into_iter().enumerate() {
@@ -585,7 +587,12 @@ pub(crate) fn pack_uniforms(u: &Uniforms) -> Vec<u8> {
         values[60 + k] = s.across;
         values[60 + SECTORS + k] = s.along;
     }
-    values[60 + 2 * SECTORS..].copy_from_slice(&u.color.uniforms());
+    let at = 60 + 2 * SECTORS;
+    values[at..at + 4].copy_from_slice(&u.color.uniforms());
+    for (k, turned) in u.correction.readout.iter().flatten().enumerate() {
+        values[at + 4 + k * 4..at + 7 + k * 4].copy_from_slice(turned);
+        values[at + 7 + k * 4] = 1.0;
+    }
     values.iter().flat_map(|x| x.to_ne_bytes()).collect()
 }
 
@@ -598,7 +605,7 @@ pub fn show_frame_of(
     slot: Slot,
     source: Slot,
     head: [f32; 8],
-    correction: [[f32; 3]; 3],
+    correction: Correction,
     seam_shifts: [Shift; SECTORS],
 ) {
     let draw = Draw { slot, source, uniforms: head, correction, seam: false, seam_shifts };
@@ -611,7 +618,7 @@ struct Draw {
     /// Whose frame is drawn (`slot` itself, or another view's).
     source: Slot,
     uniforms: [f32; 8],
-    correction: [[f32; 3]; 3],
+    correction: Correction,
     seam: bool,
     seam_shifts: [Shift; SECTORS],
 }

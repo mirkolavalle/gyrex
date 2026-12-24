@@ -189,6 +189,9 @@ pub struct Source<'a> {
     pub view_aspect: Option<Aspect>,
     pub stabilization: Mode,
     pub has_gyro: bool,
+    pub rolling_shutter: bool,
+    /// The file tells what is needed to correct the rolling shutter.
+    pub has_readout: bool,
     /// The video's keyframes (a copy: the window decides whether the export follows them).
     pub keyframes: Keyframes,
 }
@@ -210,6 +213,8 @@ pub struct Job {
     pub quality: Quality,
     pub engine: Engine,
     pub stabilization: Mode,
+    /// With the stabilization, also correct the rolling shutter.
+    pub rolling_shutter: bool,
     pub dynamic_seam: bool,
     pub color: crate::color::ColorAdjust,
     pub output: PathBuf,
@@ -237,7 +242,7 @@ mod tests {
     use crate::insta360::lenses::Lenses;
     use crate::gpu::render::{Params, Projection, Renderer, YuvImage};
     use crate::insta360::seam::{SECTORS, SeamTracker, Shift};
-    use crate::insta360::stabilization::{self, Stabilizer};
+    use crate::insta360::stabilization::{Correction, Stabilizer};
     use crate::insta360::trailer::Trailer;
     use crate::media::video::KeyframeReader;
 
@@ -257,7 +262,7 @@ mod tests {
             };
             let lenses = Lenses::from_trailer(trailer.as_ref(), frame.width as f32, frame.height as f32);
             let renderer = renderer.get_or_insert_with(|| Renderer::new(device, queue, job.size, lenses));
-            let correction = stabilizer.as_ref().map_or(stabilization::IDENTITY, |s| s.correction(frame.time, job.stabilization));
+            let correction = stabilizer.as_ref().map_or(Correction::NONE, |s| s.correction(frame.time, job.stabilization, job.rolling_shutter));
             let seam_shifts = if job.dynamic_seam {
                 let mut tracker = SeamTracker::new(lenses, frame.width, frame.height);
                 tracker.update(&frame.y);
@@ -364,7 +369,7 @@ mod tests {
                 yaw: 0.0,
                 pitch,
                 roll: 0.0,
-                correction: stabilization::IDENTITY,
+                correction: Correction::NONE,
                 seam_shifts: [Shift::default(); SECTORS],
                 color: Default::default(),
             };
@@ -413,7 +418,7 @@ mod tests {
                     yaw: 0.0,
                     pitch,
                     roll: 0.0,
-                    correction: stabilization::IDENTITY,
+                    correction: Correction::NONE,
                     seam_shifts: [Shift::default(); SECTORS],
                     color: Default::default(),
                 };
@@ -483,6 +488,7 @@ mod tests {
                 quality: Quality::High,
                 engine: Engine::Cpu,
                 stabilization: Mode::Horizon,
+                rolling_shutter: true,
                 dynamic_seam: true,
                 color,
                 output: out.join(format!("{stem}_{name}.mp4")),
@@ -508,6 +514,7 @@ mod tests {
             quality: Quality::High,
             engine: Engine::Cpu,
             stabilization: Mode::Off,
+            rolling_shutter: false,
             dynamic_seam: false,
             color: Default::default(),
             output: PathBuf::new(),

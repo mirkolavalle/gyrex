@@ -9,7 +9,7 @@ use super::widgets::checkbox;
 use crate::export::Aspect;
 use crate::gpu::projection::shown_angle;
 use crate::gpu::view360::View;
-use crate::insta360::stabilization::Mode;
+use crate::insta360::stabilization::{Mode, Stabilizer};
 use crate::playback::Playback;
 use crate::tr;
 
@@ -62,6 +62,12 @@ impl Gyrex {
                     ui.separator();
                     if v.stabilizer.is_some() {
                         stabilization_choice(ui, &mut self.stabilize);
+                        let possible = v.stabilizer.as_ref().is_some_and(Stabilizer::has_readout) && self.stabilize != Mode::Off;
+                        ui.add_enabled_ui(possible, |ui| {
+                            let r = checkbox(ui, &mut self.rolling_shutter, format!("{}  {}", icons::ROWS, tr!("menu-view-rolling-shutter")));
+                            r.surrender_focus();
+                            r.on_hover_text(tr!("player-rolling-shutter-hint")).on_disabled_hover_text(tr!("player-rolling-shutter-unavailable"));
+                        });
                     } else {
                         ui.weak(tr!("player-no-gyro"));
                     }

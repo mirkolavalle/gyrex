@@ -5,7 +5,8 @@ use eframe::egui;
 use super::menu::Command;
 use super::{Asked, Gyrex, overlays, welcome};
 use crate::gpu::view360;
-use crate::insta360::{seam, stabilization};
+use crate::insta360::seam;
+use crate::insta360::stabilization::Correction;
 use crate::reframe::Framing;
 use crate::tr;
 
@@ -33,7 +34,7 @@ impl Gyrex {
     fn player_view(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         self.follow_keyframes();
         let before = Framing::from_view(&self.view);
-        let correction = self.video.as_ref().map_or(stabilization::IDENTITY, |v| v.correction(self.stabilize));
+        let correction = self.video.as_ref().map_or(Correction::NONE, |v| v.correction(self.stabilize, self.rolling_shutter));
         let seam_shifts = self.video.as_ref().map_or([seam::Shift::default(); seam::SECTORS], |v| v.seam_shifts);
         // mouse, wheel and view keys act inside `view360::show`
         let response = view360::show(ui, view360::Slot::Main, &mut self.view, self.view_aspect, correction, seam_shifts);

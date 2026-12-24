@@ -13,7 +13,7 @@ use eframe::egui_wgpu;
 use crate::media::audio::Audio;
 use crate::insta360::lenses::Lenses;
 use crate::insta360::seam::{SECTORS, SeamTracker, Shift};
-use crate::insta360::stabilization::{self, Mode, Stabilizer};
+use crate::insta360::stabilization::{Correction, Mode, Stabilizer};
 use crate::app::timeline::{Filmstrip, Zoom};
 use crate::color::ColorAdjust;
 use crate::insta360::trailer::Trailer;
@@ -390,11 +390,11 @@ impl Playback {
         }
     }
 
-    /// Stabilization rotation for the frame shown.
-    pub fn correction(&self, mode: Mode) -> [[f32; 3]; 3] {
+    /// Stabilization of the frame shown.
+    pub fn correction(&self, mode: Mode, rolling_shutter: bool) -> Correction {
         self.stabilizer
             .as_ref()
-            .map_or(stabilization::IDENTITY, |s| s.correction(self.position, mode))
+            .map_or(Correction::NONE, |s| s.correction(self.position, mode, rolling_shutter))
     }
 
     /// Time of the keyframe at the position shown (within about a frame), if any.

@@ -7,6 +7,7 @@ use eframe::egui_wgpu::wgpu;
 use super::mips::Mips;
 use crate::insta360::lenses::Lenses;
 use crate::insta360::seam::{SECTORS, Shift};
+use crate::insta360::stabilization::Correction;
 use crate::media::video::Frame;
 use crate::gpu::view360;
 use crate::tr;
@@ -35,7 +36,7 @@ pub struct Params {
     pub pitch: f32,
     pub roll: f32,
     /// Stabilization rotation (column-major), identity when off.
-    pub correction: [[f32; 3]; 3],
+    pub correction: Correction,
     /// Dynamic stitching (zero when off).
     pub seam_shifts: [Shift; SECTORS],
     /// Colour adjustments of the video.

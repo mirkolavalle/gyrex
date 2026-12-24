@@ -57,11 +57,33 @@ pub struct Stabilizer {
     initial_heading: f64,
     /// IMU milliseconds corresponding to video time 0.
     ms_video0: f64,
+    /// How long the sensor takes to read a frame (ms), if known.
+    readout_ms: Option<f64>,
+}
+
+/// Instants at which the camera motion during the readout of a frame is sampled.
+pub const READOUT_STEPS: usize = 9;
+
+/// How to turn the view to stabilize one frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Correction {
+    /// Rotation (3×3 column-major matrix) that takes a view direction into the camera frame,
+    /// at the middle of the readout.
+    pub rotation: [[f32; 3]; 3],
+    /// Rolling shutter: how the camera frame at the middle of the readout is turned when each
+    /// part of the image is read, from the first row to the last (rotation vectors, radians).
+    /// `None` = the whole image treated as taken in one instant.
+    pub readout: Option<[[f32; 3]; READOUT_STEPS]>,
+}
+
+impl Correction {
+    /// The video as it is in the file.
+    pub const NONE: Self = Self { rotation: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], readout: None };
 }
 
 /// Complementary filter (Mahony type) over `samples` from orientation `q`, with time step `dt`
-/// (negative to run backwards in time). `each` receives the orientation at every sample, before
-/// the sample is applied; the orientation after the last one is returned.
+/// (negative to run backwards in time). `each` receives the orientation at the time of every
+/// sample, that is halfway through its step; the orientation after the last one is returned.
 fn run_filter<'a>(
     samples: impl Iterator<Item = &'a ImuSample>,
     mut q: DQuat,
@@ -70,7 +92,6 @@ fn run_filter<'a>(
 ) -> DQuat {
     let mut bias = DVec3::ZERO;
     for c in samples {
-        each(q);
         let mut w = sensor_to_view(c.gyro) - bias;
         let a = -sensor_to_view(c.acc); // pointing up
         let na = a.length();
@@ -83,7 +104,10 @@ fn run_filter<'a>(
             // the bias acts on the orientation through w·dt: backwards its correction flips too
             bias -= e * (KI * dt);
         }
-        q = (q * DQuat::from_scaled_axis(w * dt)).normalize();
+        let half_step = DQuat::from_scaled_axis(w * (dt / 2.0));
+        q *= half_step;
+        each(q);
+        q = (q * half_step).normalize();
     }
     q
 }
@@ -98,7 +122,12 @@ impl Stabilizer {
         }
         let ms_video0 = t.first_frame_ms()?;
         let known = imu[0].ms..=imu[imu.len() - 1].ms;
-        known.contains(&ms_video0).then(|| Self::from_samples(&imu, ms_video0))
+        known.contains(&ms_video0).then(|| Self { readout_ms: t.readout_ms(), ..Self::from_samples(&imu, ms_video0) })
+    }
+
+    /// Whether the rolling shutter can be corrected.
+    pub fn has_readout(&self) -> bool {
+        self.readout_ms.is_some()
     }
 
     fn from_samples(imu: &[ImuSample], ms_video0: f64) -> Self {
@@ -138,32 +167,53 @@ impl Stabilizer {
         let i0 = (((ms_video0 - ms0) / step_ms).max(0.0) as usize).min(raw.len() - 1);
         let initial_heading = raw[i0];
 
-        Self { ms0, step_ms, orientations, heading, initial_heading, ms_video0 }
+        Self { ms0, step_ms, orientations, heading, initial_heading, ms_video0, readout_ms: None }
     }
 
-    /// Rotation (3×3 column-major matrix) that takes a view direction
-    /// into the camera frame, at video time `t` (seconds).
-    pub fn correction(&self, t: f64, mode: Mode) -> [[f32; 3]; 3] {
-        if mode == Mode::Off {
-            return IDENTITY;
-        }
-        let x = ((self.ms_video0 + t * 1000.0 - self.ms0) / self.step_ms)
-            .clamp(0.0, (self.orientations.len() - 1) as f64);
+    /// The two samples around the IMU time `ms`: index of the first, and how far towards the
+    /// second (0..1).
+    fn samples_at(&self, ms: f64) -> (usize, f64) {
+        let x = ((ms - self.ms0) / self.step_ms).clamp(0.0, (self.orientations.len() - 1) as f64);
         let i = (x.floor() as usize).min(self.orientations.len() - 2);
-        let f = x - i as f64;
+        (i, x - i as f64)
+    }
+
+    /// Camera → world orientation at the IMU time `ms`.
+    fn orientation(&self, ms: f64) -> DQuat {
+        let (i, f) = self.samples_at(ms);
         // normalized lerp (with sign fix): fine between samples 2 ms apart
-        let q = self.orientations[i].lerp(self.orientations[i + 1], f);
+        self.orientations[i].lerp(self.orientations[i + 1], f)
+    }
+
+    /// How to stabilize the frame at video time `t` (seconds). `rolling_shutter`: also follow
+    /// the motion of the camera while the sensor is read, if the file tells how long it takes.
+    pub fn correction(&self, t: f64, mode: Mode, rolling_shutter: bool) -> Correction {
+        if mode == Mode::Off {
+            return Correction::NONE;
+        }
+        let ms = self.ms_video0 + t * 1000.0;
+        let (i, f) = self.samples_at(ms);
+        let q = self.orientation(ms);
         let psi = match mode {
             Mode::Horizon => self.heading[i] * (1.0 - f) + self.heading[i + 1] * f,
             _ => self.initial_heading,
         };
         // "virtual" level view with heading psi, then into the camera frame
         let virtual_view = DQuat::from_rotation_y(psi);
-        DMat3::from_quat(q.conjugate() * virtual_view).as_mat3().to_cols_array_2d()
+        let rotation = DMat3::from_quat(q.conjugate() * virtual_view).as_mat3().to_cols_array_2d();
+        let readout = self.readout_ms.filter(|_| rolling_shutter).map(|duration| {
+            std::array::from_fn(|k| {
+                // from half the readout before the middle to half after
+                let from_middle = k as f64 / (READOUT_STEPS - 1) as f64 - 0.5;
+                let turned = self.orientation(ms + from_middle * duration).conjugate() * q;
+                // the shorter way round: the two quaternions may have opposite signs
+                let turned = if turned.w < 0.0 { -turned } else { turned };
+                turned.to_scaled_axis().as_vec3().to_array()
+            })
+        });
+        Correction { rotation, readout }
     }
 }
-
-pub const IDENTITY: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 /// Sensor axes → view axes (x right, y up, z = front lens).
 /// Measured by comparing the video motion with the gyroscope.
@@ -222,12 +272,34 @@ mod test {
         let imu: Vec<ImuSample> = (0..200)
             .map(|i| ImuSample { ms: 2.0 * i as f64, acc: [0.0, 0.0, 1.0], gyro: [0.0; 3] })
             .collect();
-        let c = Stabilizer::from_samples(&imu, 0.0).correction(0.0, Mode::Locked);
+        let c = Stabilizer::from_samples(&imu, 0.0).correction(0.0, Mode::Locked, false).rotation;
         for k in 0..3 {
             for r in 0..3 {
-                assert!((c[k][r] - IDENTITY[k][r]).abs() < 1e-6, "{c:?}");
+                assert!((c[k][r] - Correction::NONE.rotation[k][r]).abs() < 1e-6, "{c:?}");
             }
         }
+    }
+
+    /// Camera turning steadily to the right: the first row was read before the middle one, with
+    /// the camera still turned to the left of there, so what is ahead was further to the right.
+    #[test]
+    fn rolling_shutter_rows() {
+        let speed = 2.0; // rad/s around the view's y, which is -z of the sensor
+        let imu: Vec<ImuSample> = (0..1000)
+            .map(|i| ImuSample { ms: 2.0 * i as f64, acc: [0.0, 0.0, 1.0], gyro: [0.0, 0.0, -speed] })
+            .collect();
+        let still = Stabilizer::from_samples(&imu, 0.0);
+        assert_eq!(still.correction(1.0, Mode::Horizon, true).readout, None);
+        let s = Stabilizer { readout_ms: Some(20.0), ..still };
+        assert_eq!(s.correction(1.0, Mode::Horizon, false).readout, None);
+        assert_eq!(s.correction(1.0, Mode::Off, true), Correction::NONE);
+        let rows = s.correction(1.0, Mode::Horizon, true).readout.unwrap();
+        for (k, r) in rows.iter().enumerate() {
+            let from_middle = (k as f32 / 8.0 - 0.5) * 0.020;
+            assert!((r[1] + 2.0 * from_middle).abs() < 1e-5 && r[0].abs() < 1e-5 && r[2].abs() < 1e-5, "row {k}: {r:?}");
+        }
+        let ahead_in_first_row = DQuat::from_scaled_axis(DVec3::from(rows[0].map(f64::from))) * DVec3::Z;
+        assert!(ahead_in_first_row.x > 0.0);
     }
 
     /// Camera still but tilted: the estimated horizon must stay level (up = +y).
@@ -239,7 +311,7 @@ mod test {
             .collect();
         let s = Stabilizer::from_samples(&imu, 1000.0);
         for t in [0.0, 5.0, 9.9] {
-            let c = s.correction(t, Mode::Horizon);
+            let c = s.correction(t, Mode::Horizon, false).rotation;
             // the view's up, brought into the camera frame, must match the measured up
             let view_up_in_camera = DVec3::new(c[1][0] as f64, c[1][1] as f64, c[1][2] as f64);
             assert!(close(view_up_in_camera, -sensor_to_view(sensor_up)), "t={t}: {view_up_in_camera:?}");
@@ -260,7 +332,7 @@ mod test {
             })
             .collect();
         let s = Stabilizer::from_samples(&imu, 0.0);
-        let c = s.correction(0.0, Mode::Horizon);
+        let c = s.correction(0.0, Mode::Horizon, false).rotation;
         let view_up_in_camera = DVec3::new(c[1][0] as f64, c[1][1] as f64, c[1][2] as f64);
         assert!(close(view_up_in_camera, -sensor_to_view(sensor_up.to_array())), "{view_up_in_camera:?}");
     }
@@ -273,7 +345,7 @@ mod test {
             .map(|i| ImuSample { ms: 2.0 * i as f64, acc: [0.0, 0.0, 1.0], gyro: [0.0, 0.0, 0.5] })
             .collect();
         let s = Stabilizer::from_samples(&imu, 0.0);
-        let c = s.correction(3.0, Mode::Locked);
+        let c = s.correction(3.0, Mode::Locked, false).rotation;
         // +0.5 rad/s on sensor z = -0.5 rad/s around the view's up: after 3 s the camera
         // has turned by -1.5 rad, so the fixed view, seen from the camera, has turned by +1.5
         let forward = DVec3::new(c[2][0] as f64, c[2][1] as f64, c[2][2] as f64);

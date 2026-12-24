@@ -26,6 +26,7 @@ pub struct Settings {
     /// Last source chosen by hand for importing (camera or microSD folder).
     pub import_source: Option<PathBuf>,
     pub stabilization: Mode,
+    pub rolling_shutter: bool,
     pub dynamic_seam: bool,
     /// Shape of the view in the player (`None` = free: the whole window).
     pub view_aspect: Option<crate::export::Aspect>,
@@ -51,6 +52,7 @@ impl Default for Settings {
             import_destination: None,
             import_source: None,
             stabilization: Mode::Horizon,
+            rolling_shutter: true,
             dynamic_seam: true,
             view_aspect: None,
             volume: 1.0,
@@ -150,6 +152,7 @@ mod test {
             remember_view: false,
             volume: 0.2,
             stabilization: Mode::Off,
+            rolling_shutter: false,
             ..Settings::default()
         };
         s.reset_preferences();

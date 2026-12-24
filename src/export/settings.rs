@@ -221,6 +221,13 @@ impl ExportWindow {
             .on_disabled_hover_text(tr!("export-stabilization-unavailable"));
         });
         ui.end_row();
+        ui.label("");
+        ui.add_enabled_ui(self.has_readout && self.stabilization != Mode::Off, |ui| {
+            checkbox(ui, &mut self.rolling_shutter, tr!("export-rolling-shutter"))
+                .on_hover_text(tr!("player-rolling-shutter-hint"))
+                .on_disabled_hover_text(tr!("player-rolling-shutter-unavailable"));
+        });
+        ui.end_row();
     }
 
     fn seam_row(&mut self, ui: &mut egui::Ui) {

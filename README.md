@@ -8,7 +8,7 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.1.2), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.1.3), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
@@ -21,6 +21,9 @@ modified.
   when looking up.
 - **Stabilization** from the camera's gyroscope, with a level horizon or a locked direction, using the
   timing stored in each file.
+- **Rolling shutter correction**: the sensor reads the image row by row while the camera moves, so
+  vibrations bend it. Each row is straightened with the gyroscope, which leaves less wobble in bumpy
+  footage.
 - **Stitching** based on the factory lens calibration stored in the file, plus a dynamic seam that
   adapts frame by frame to nearby objects.
 - **Reframing** with keyframes: direction, zoom and roll, with a choice of easing curves.
@@ -40,7 +43,7 @@ The export uses the same shader as the player, so what you see is what you get.
 |---|---|
 | ONE X2 | Main development camera, used regularly (4K files) |
 | X5 | Works on a sample file |
-| X3 | Opens a sample file; stabilization not yet checked on moving footage |
+| X3 | Opens a sample file; stabilization and rolling shutter correction not yet checked on moving footage |
 | X4 and others | Not tested |
 
 5.7K recordings split into two files (`_00_` and `_10_`) are treated as a single video.
@@ -57,7 +60,7 @@ not been tried yet.
 Download the `.deb` and install it from the folder where you saved it:
 
 ```sh
-sudo apt install ./gyrex_0.1.2-1_amd64.deb
+sudo apt install ./gyrex_0.1.3-1_amd64.deb
 ```
 
 Gyrex then appears in the applications menu and opens `.insv` files with a double click. To remove it:
@@ -72,8 +75,8 @@ One file of about 100 MB with FFmpeg inside, nothing to install. It needs a dist
 Ubuntu 24.04 (glibc 2.39 or newer):
 
 ```sh
-chmod +x gyrex-0.1.2-x86_64.AppImage
-./gyrex-0.1.2-x86_64.AppImage
+chmod +x gyrex-0.1.3-x86_64.AppImage
+./gyrex-0.1.3-x86_64.AppImage
 ```
 
 It opens and plays a video on clean Debian 13, Fedora 45 and Arch Linux systems, tried in containers
@@ -106,7 +109,7 @@ files with a double click:
 ```sh
 cargo install cargo-deb
 packaging/build-deb.sh
-sudo apt install ./target/package/debian/gyrex_0.1.2-1_amd64.deb
+sudo apt install ./target/package/debian/gyrex_0.1.3-1_amd64.deb
 ```
 
 `packaging/build-appimage.sh` builds the AppImage; it needs
@@ -126,6 +129,7 @@ sudo apt install ./target/package/debian/gyrex_0.1.2-1_amd64.deb
 | <kbd>P</kbd> <kbd>N</kbd> | Previous / next video |
 | <kbd>M</kbd> | Mute |
 | <kbd>G</kbd> | Stabilization: off, horizon, locked |
+| <kbd>R</kbd> | Rolling shutter correction on or off |
 | <kbd>K</kbd> / <kbd>J</kbd> | Dynamic seam on or off / show the seam |
 | <kbd>F</kbd> | Add or update a keyframe |
 | <kbd>,</kbd> <kbd>.</kbd> | Previous / next keyframe |

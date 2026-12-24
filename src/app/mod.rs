@@ -69,6 +69,8 @@ pub struct Gyrex {
     library: Option<Library>,
     /// Stabilization from the gyroscope (stays the same when changing video).
     stabilize: Mode,
+    /// With the stabilization, also correct the rolling shutter.
+    rolling_shutter: bool,
     /// Floating settings panel over the video (closed with its ×, reopened from View).
     show_settings: bool,
     /// Settings as last read or written (see `sync_settings`).
@@ -123,6 +125,7 @@ impl Gyrex {
             muted: false,
             library: None,
             stabilize: Mode::Horizon,
+            rolling_shutter: true,
             show_settings: true,
             restore_pending: settings.reopen_last && open_at_start.is_none(),
             open_pending: open_at_start,
@@ -149,6 +152,7 @@ impl Gyrex {
     /// Takes the viewing preferences (stabilization, stitching, volume, mute, panel) from `s`.
     fn apply_preferences(&mut self, s: &Settings) {
         self.stabilize = s.stabilization;
+        self.rolling_shutter = s.rolling_shutter;
         if self.view.dynamic_seam != s.dynamic_seam {
             self.view.dynamic_seam = s.dynamic_seam;
             self.view.seam_toggled = Some(Instant::now());
@@ -208,6 +212,7 @@ impl Gyrex {
             last_folder: self.library.as_ref().map(|l| l.folder.clone()),
             last_video: self.video.as_ref().map(|v| v.path.clone()),
             stabilization: self.stabilize,
+            rolling_shutter: self.rolling_shutter,
             dynamic_seam: self.view.dynamic_seam,
             view_aspect: self.view_aspect,
             volume: self.volume,

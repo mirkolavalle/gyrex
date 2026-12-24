@@ -42,6 +42,8 @@ pub struct ExportWindow {
     pub engine: Engine,
     pub(super) stabilization: Mode,
     pub(super) has_gyro: bool,
+    pub(super) rolling_shutter: bool,
+    pub(super) has_readout: bool,
     pub(super) dynamic_seam: bool,
     /// Colour adjustments of the video, kept up to date by the app (they can change while
     /// the window is open).
@@ -78,6 +80,8 @@ impl Default for ExportWindow {
             engine: Engine::Cpu,
             stabilization: Mode::Horizon,
             has_gyro: true,
+            rolling_shutter: true,
+            has_readout: true,
             dynamic_seam: true,
             color: Default::default(),
             output: PathBuf::new(),
@@ -119,6 +123,8 @@ impl ExportWindow {
         self.keyframes = source.keyframes;
         self.stabilization = source.stabilization;
         self.has_gyro = source.has_gyro;
+        self.rolling_shutter = source.rolling_shutter;
+        self.has_readout = source.has_readout;
         self.dynamic_seam = source.view.dynamic_seam;
         self.output_chosen = false;
         if self.exporter.is_none() {
@@ -152,6 +158,7 @@ impl ExportWindow {
             quality: self.quality,
             engine: if self.engine == Engine::Gpu && gpu_encoding().is_some() { Engine::Gpu } else { Engine::Cpu },
             stabilization: if self.has_gyro { self.stabilization } else { Mode::Off },
+            rolling_shutter: self.rolling_shutter,
             dynamic_seam: self.dynamic_seam,
             color: self.color,
             output: self.output.clone(),

@@ -120,7 +120,7 @@ impl ExportWindow {
         let head = [center.x, center.y, tpp, eye, yaw, pitch, roll, view360::blend()];
         let mode = if self.has_gyro { self.stabilization } else { Mode::Off };
         let seam = if self.dynamic_seam { player.seam_shifts } else { [Shift::default(); SECTORS] };
-        view360::show_frame_of(ui, rect, Slot::Export, Slot::Main, head, player.correction(mode), seam);
+        view360::show_frame_of(ui, rect, Slot::Export, Slot::Main, head, player.correction(mode, self.rolling_shutter), seam);
     }
 }
 

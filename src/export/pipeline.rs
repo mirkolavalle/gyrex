@@ -17,7 +17,7 @@ use crate::export::{Engine, Format, Job};
 use crate::gpu::render::{Params, Projection, Renderer, YuvImage};
 use crate::insta360::lenses::Lenses;
 use crate::insta360::seam::{Measurement, SECTORS, SeamProbe, SeamTracker, Shift};
-use crate::insta360::stabilization::{self, Stabilizer};
+use crate::insta360::stabilization::{Correction, Stabilizer};
 use crate::insta360::trailer::Trailer;
 use crate::media::video::{Frame, SteadyReader};
 
@@ -183,7 +183,8 @@ impl Stages<'_> {
     /// How to draw `frame`: stabilization, seam and framing.
     fn params(&self, frame: &Frame, measurement: Option<Measurement>, seam: &mut Option<SeamTracker>) -> Params {
         let job = self.job;
-        let correction = self.stabilizer.as_ref().map_or(stabilization::IDENTITY, |s| s.correction(frame.time, job.stabilization));
+        let correction =
+            self.stabilizer.as_ref().map_or(Correction::NONE, |s| s.correction(frame.time, job.stabilization, job.rolling_shutter));
         let seam_shifts = match measurement {
             Some(m) => {
                 let tracker = seam.get_or_insert_with(|| SeamTracker::new(self.lenses(frame), frame.width, frame.height));

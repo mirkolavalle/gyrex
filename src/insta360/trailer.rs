@@ -96,6 +96,12 @@ fn smooth_acc(samples: &mut [ImuSample], width: usize) {
     }
 }
 
+/// Compact format: what is left between the times of the IMU samples and those of the frames (ms).
+/// Measured on an X5, the same in both lenses and for the whole video: the motion of the images
+/// against the gyroscope, following the readout of the sensor. It is short, but vibrations are fast:
+/// without it the correction of the rolling shutter would gain nothing.
+const COMPACT_SHIFT_MS: f64 = -0.9;
+
 /// One entry of the compact format, brought to the units and axes of the ONE X2.
 /// Measured on the X5 (video motion against the gyroscope): view x = −channel 2,
 /// view y = channel 0, view z = −channel 1, for both sensors; the X2's sensor axes are
@@ -303,12 +309,19 @@ impl Trailer {
     /// When the first frame of the video was taken, on the clock of the IMU samples (ms).
     /// Info record: field 24, in the unit of the IMU times, plus the correction of field 28 (ms).
     pub fn first_frame_ms(&self) -> Option<f64> {
-        let unit = match self.imu_format()? {
-            ImuFormat::Full => 1.0,
-            ImuFormat::Compact => 1000.0,
+        let (unit, shift) = match self.imu_format()? {
+            ImuFormat::Full => (1.0, 0.0),
+            ImuFormat::Compact => (1000.0, COMPACT_SHIFT_MS),
         };
         let (time, correction) = parse_first_frame(self.record(ID_INFO)?)?;
-        Some(time / unit + correction)
+        Some(time / unit + correction + shift)
+    }
+
+    /// How long the camera takes to read one frame from the sensor, from the first row to the
+    /// last (ms): info record, field 25. The rows are read from top to bottom in both lenses:
+    /// the images of a ONE X2 and of an X5 showed it, with durations that match the field.
+    pub fn readout_ms(&self) -> Option<f64> {
+        parse_readout(self.record(ID_INFO)?)
     }
 
     /// Format of the IMU record, if there is one that makes sense.
@@ -437,6 +450,14 @@ fn parse_first_frame(info: &[u8]) -> Option<(f64, f64)> {
     time.filter(|_| f64::is_finite(correction)).map(|t| (t, correction))
 }
 
+/// Field 25 of the info record: duration of the sensor readout (ms), a float.
+fn parse_readout(info: &[u8]) -> Option<f64> {
+    let Value::Number(bits) = fields(info)?.into_iter().find(|(f, _)| *f == 25)?.1 else { return None };
+    // a double that makes sense here always uses the upper half of its bits
+    let ms = u32::try_from(bits).map_or_else(|_| f64::from_bits(bits), |b| f64::from(f32::from_bits(b)));
+    (ms > 0.0 && ms < 100.0).then_some(ms)
+}
+
 /// Field 65 of the info record: a message with 1 = full scale of the accelerometer (g),
 /// 2 = full scale of the gyroscope (degrees per second).
 fn parse_imu_range(info: &[u8]) -> Option<ImuRange> {
@@ -561,6 +582,19 @@ mod test {
         assert_eq!(parse_imu_range(&[0x8a, 0x04, 2, 0x08, 0x20]), None);
     }
 
+    /// Duration of the sensor readout, written as a float or as a double.
+    #[test]
+    fn readout_from_info() {
+        let mut float = vec![0xcd, 0x01]; // field 25
+        float.extend_from_slice(&23.5f32.to_le_bytes());
+        assert_eq!(parse_readout(&float), Some(23.5));
+        let mut double = vec![0xc9, 0x01];
+        double.extend_from_slice(&23.5f64.to_le_bytes());
+        assert_eq!(parse_readout(&double), Some(23.5));
+        assert_eq!(parse_readout(&[0xc8, 0x01, 0x00]), None);
+        assert_eq!(parse_readout(&[0xc0, 0x01, 0x05]), None);
+    }
+
     /// The first frame is on the clock of the samples, whatever the unit of the format.
     #[test]
     fn first_frame_on_the_imu_clock() {
@@ -588,9 +622,9 @@ mod test {
                 (1_785_000 + 1000 * i).to_le_bytes().into_iter().chain(values.into_iter().flat_map(u16::to_le_bytes)).collect::<Vec<u8>>()
             })
             .collect();
-        for (imu, time) in [(full, 1900), (compact, 1_900_000)] {
+        for (imu, time, shift) in [(full, 1900, 0.0), (compact, 1_900_000, COMPACT_SHIFT_MS)] {
             let t = Trailer { version: 3, records: vec![(ID_IMU, imu.clone()), (ID_INFO, info(time))] };
-            assert_eq!(t.first_frame_ms(), Some(1901.5));
+            assert_eq!(t.first_frame_ms(), Some(1901.5 + shift));
             assert!(Stabilizer::from_trailer(&t).is_some());
             // outside the samples, or not written: no stabilization
             for other in [info(time * 5), Vec::new()] {

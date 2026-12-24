@@ -7,6 +7,7 @@ use eframe::egui;
 use super::menu::Command;
 use super::{Asked, Gyrex, timeline};
 use crate::export;
+use crate::insta360::stabilization::Stabilizer;
 use crate::reframe::Framing;
 
 impl Gyrex {
@@ -71,6 +72,8 @@ impl Gyrex {
             keyframes: v.keyframes.clone(),
             stabilization: self.stabilize,
             has_gyro: v.stabilizer.is_some(),
+            rolling_shutter: self.rolling_shutter,
+            has_readout: v.stabilizer.as_ref().is_some_and(Stabilizer::has_readout),
         };
         self.export.open_for(source, only_range);
     }

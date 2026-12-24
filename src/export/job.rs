@@ -371,6 +371,7 @@ mod tests {
             quality: Quality::High,
             engine: if gpu_encoding().is_some() { Engine::Gpu } else { Engine::Cpu },
             stabilization: Mode::Horizon,
+            rolling_shutter: true,
             dynamic_seam: true,
             color: Default::default(),
             output: out.join("speed_360.mp4"),
@@ -424,6 +425,7 @@ mod tests {
                 quality: Quality::High,
                 engine,
                 stabilization: Mode::Horizon,
+                rolling_shutter: true,
                 dynamic_seam: true,
                 color: Default::default(),
                 output: out.join(name),
@@ -454,6 +456,52 @@ mod tests {
             assert!(!stopped.exists() && !stopped.with_file_name("stopped.mp4.part").exists());
             let (_, again) = run("again.mp4", Engine::Gpu, &[]);
             check(&again, Aspect::Landscape.pixels(false));
+        }
+    }
+
+    /// The same span without and with the rolling shutter correction, flat, to compare them:
+    /// `GYREX_VIDEO=… GYREX_OUT=/dir GYREX_SPAN=12.5 cargo test --release rolling_shutter_pair -- --ignored --nocapture`
+    /// (10 s from there; `GYREX_FOV`, `GYREX_PITCH`: framing).
+    #[test]
+    #[ignore]
+    fn rolling_shutter_pair() {
+        let number = |name: &str, default: f64| std::env::var(name).map_or(default, |s| s.parse().unwrap());
+        let video = PathBuf::from(std::env::var("GYREX_VIDEO").expect("GYREX_VIDEO"));
+        let out = PathBuf::from(std::env::var("GYREX_OUT").expect("GYREX_OUT"));
+        std::fs::create_dir_all(&out).unwrap();
+        crate::media::video::init().unwrap();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
+        let (device, queue) = block_on(adapter.request_device(&Default::default())).expect("GPU");
+        let stem = video.file_stem().unwrap().to_string_lossy().into_owned();
+        let start = number("GYREX_SPAN", 10.0);
+        for (name, rolling_shutter) in [("without", false), ("with", true)] {
+            let job = Job {
+                video: video.clone(),
+                span: (start, start + 10.0),
+                format: Format::Flat,
+                size: Aspect::Landscape.pixels(false),
+                framing: Framing { yaw: 0.0, pitch: number("GYREX_PITCH", 0.0) as f32, roll: 0.0, fov: number("GYREX_FOV", 90.0) as f32 },
+                keyframes: None,
+                codec: Codec::H264,
+                quality: Quality::High,
+                engine: if gpu_encoding().is_some() { Engine::Gpu } else { Engine::Cpu },
+                stabilization: Mode::Horizon,
+                rolling_shutter,
+                dynamic_seam: true,
+                color: Default::default(),
+                output: out.join(format!("{stem}_{name}.mp4")),
+            };
+            let exporter = Exporter::start(job, device.clone(), queue.clone(), || {}).unwrap();
+            let outcome = loop {
+                if let Some(o) = exporter.progress().outcome {
+                    break o;
+                }
+                thread::sleep(Duration::from_millis(20));
+            };
+            let p = exporter.progress();
+            eprintln!("{name}: {outcome:?}, {} frames, {:.1} fps", p.frames_done, p.fps());
+            assert!(matches!(outcome, Outcome::Completed { .. }), "{outcome:?}");
         }
     }
 
@@ -491,6 +539,7 @@ mod tests {
                     quality: Quality::High,
                     engine,
                     stabilization: Mode::Horizon,
+                    rolling_shutter: true,
                     dynamic_seam: true,
                     color: Default::default(),
                     output: out.join(format!("{stem}_{name}.mp4")),
@@ -529,6 +578,7 @@ mod tests {
                 quality: Quality::High,
                 engine: Engine::Cpu,
                 stabilization: Mode::Horizon,
+                rolling_shutter: true,
                 dynamic_seam: true,
                 color: Default::default(),
                 output: out.join(format!("{stem}_reframe.mp4")),

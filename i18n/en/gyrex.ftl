@@ -29,6 +29,7 @@ menu-file-quit = Quit
 menu-view = View
 menu-view-stabilization = Stabilization (G)
 # Also in the settings panel over the video
+menu-view-rolling-shutter = Rolling shutter correction (R)
 menu-view-dynamic-seam = Dynamic seam (K)
 menu-view-show-seam = Show the seam (J)
 menu-view-format = Aspect ratio
@@ -118,6 +119,8 @@ player-panel-close = close (reopen it from the View menu)
 player-stabilize = Stabilize (G)
 player-no-gyro = no gyroscope data: stabilization not available
 player-format = Aspect ratio
+player-rolling-shutter-hint = removes the wobble of vibrations: the sensor reads the image row by row while the camera moves
+player-rolling-shutter-unavailable = needs the stabilization on, and a video that tells how long the sensor takes to read the image
 player-dynamic-seam-hint = aligns the two lenses on the seam frame by frame
 # Notice over the video
 player-seam-on = Dynamic seam ON
@@ -237,6 +240,7 @@ export-speed-gpu-unavailable = encoding on the graphics card is not available on
 export-stabilization = Stabilization:
 export-stabilization-unavailable = this video has no gyroscope data
 export-seam = Seam:
+export-rolling-shutter = Rolling shutter correction
 export-dynamic-seam = Dynamic seam
 export-file = File:
 # Title of the file dialog

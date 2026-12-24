@@ -6,7 +6,7 @@ use egui_phosphor::regular as icons;
 use super::{Asked, Gyrex};
 use crate::app::widgets::checkbox;
 use crate::gpu::view360;
-use crate::insta360::stabilization::Mode;
+use crate::insta360::stabilization::{Mode, Stabilizer};
 use crate::tr;
 
 /// Commands of the File menu (also from shortcuts and the start screen).
@@ -111,6 +111,10 @@ impl Gyrex {
                     ui.radio_value(&mut self.stabilize, m, m.label());
                 }
             });
+        });
+        let has_readout = self.video.as_ref().is_none_or(|v| v.stabilizer.as_ref().is_some_and(Stabilizer::has_readout));
+        ui.add_enabled_ui(has_readout && self.stabilize != Mode::Off, |ui| {
+            checkbox(ui, &mut self.rolling_shutter, format!("{}  {}", icons::ROWS, tr!("menu-view-rolling-shutter")));
         });
         if checkbox(ui, &mut self.view.dynamic_seam, format!("{}  {}", icons::INTERSECT, tr!("menu-view-dynamic-seam"))).changed() {
             self.view.seam_toggled = Some(std::time::Instant::now());
