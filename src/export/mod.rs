@@ -357,7 +357,7 @@ mod tests {
         let video = PathBuf::from(std::env::var("GYREX_VIDEO").expect("GYREX_VIDEO"));
         let instance = wgpu::Instance::default();
         let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&Default::default())).expect("GPU");
+        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
         let trailer = Trailer::read(&video).unwrap_or(None);
         let frame = KeyframeReader::open(&video).unwrap().keyframe(5.0).unwrap().unwrap();
         let lenses = Lenses::from_trailer(trailer.as_ref(), frame.width as f32, frame.height as f32);
@@ -391,7 +391,7 @@ mod tests {
         crate::media::video::init().unwrap();
         let instance = wgpu::Instance::default();
         let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&Default::default())).expect("GPU");
+        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
         let trailer = Trailer::read(&video).unwrap_or(None);
         let size = [1680, 944];
         for (fov, pitch) in [(100.0, 0.0), (330.0, -90.0)] {
@@ -443,7 +443,7 @@ mod tests {
         crate::media::video::init().unwrap();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&Default::default())).expect("GPU");
+        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
         let stem = video.file_stem().unwrap().to_string_lossy().into_owned();
         // optional span "a,b" in seconds (default 10–30)
         let span = std::env::var("GYREX_SPAN").ok().and_then(|s| {

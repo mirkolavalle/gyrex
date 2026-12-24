@@ -291,7 +291,7 @@ import-destination-change = Change…
 import-destination-title = Folder for the imported videos
 # Also in the settings
 import-destination-none = not chosen yet
-import-no-videos = no VID_*.insv videos in this folder
+import-no-videos = no .insv videos in this folder
 import-select = Select:
 import-select-all = All
 import-select-new = New

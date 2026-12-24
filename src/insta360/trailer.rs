@@ -96,11 +96,11 @@ fn smooth_acc(samples: &mut [ImuSample], width: usize) {
     }
 }
 
-/// Compact format: what is left between the times of the IMU samples and those of the frames (ms).
-/// Measured on an X5, the same in both lenses and for the whole video: the motion of the images
-/// against the gyroscope, following the readout of the sensor. It is short, but vibrations are fast:
-/// without it the correction of the rolling shutter would gain nothing.
-const COMPACT_SHIFT_MS: f64 = -0.9;
+/// X5: what is left between the times of the IMU samples and those of the frames (ms). Measured on
+/// the motion of the images against the gyroscope, the same in both lenses and for the whole video.
+/// It is short, but vibrations are fast: without it the correction of the rolling shutter would
+/// gain nothing. Measured in the same way, an X3 and an X4 have none.
+const X5_SHIFT_MS: f64 = -0.9;
 
 /// One entry of the compact format, brought to the units and axes of the ONE X2.
 /// Measured on the X5 (video motion against the gyroscope): view x = −channel 2,
@@ -309,17 +309,18 @@ impl Trailer {
     /// When the first frame of the video was taken, on the clock of the IMU samples (ms).
     /// Info record: field 24, in the unit of the IMU times, plus the correction of field 28 (ms).
     pub fn first_frame_ms(&self) -> Option<f64> {
-        let (unit, shift) = match self.imu_format()? {
-            ImuFormat::Full => (1.0, 0.0),
-            ImuFormat::Compact => (1000.0, COMPACT_SHIFT_MS),
+        let unit = match self.imu_format()? {
+            ImuFormat::Full => 1.0,
+            ImuFormat::Compact => 1000.0,
         };
+        let shift = if self.camera().is_some_and(|c| c.model.ends_with(" X5")) { X5_SHIFT_MS } else { 0.0 };
         let (time, correction) = parse_first_frame(self.record(ID_INFO)?)?;
         Some(time / unit + correction + shift)
     }
 
     /// How long the camera takes to read one frame from the sensor, from the first row to the
     /// last (ms): info record, field 25. The rows are read from top to bottom in both lenses:
-    /// the images of a ONE X2 and of an X5 showed it, with durations that match the field.
+    /// the images of a ONE X2, an X3, an X4 and an X5 showed it, with durations that match the field.
     pub fn readout_ms(&self) -> Option<f64> {
         parse_readout(self.record(ID_INFO)?)
     }
@@ -622,9 +623,17 @@ mod test {
                 (1_785_000 + 1000 * i).to_le_bytes().into_iter().chain(values.into_iter().flat_map(u16::to_le_bytes)).collect::<Vec<u8>>()
             })
             .collect();
-        for (imu, time, shift) in [(full, 1900, 0.0), (compact, 1_900_000, COMPACT_SHIFT_MS)] {
+        for (imu, time) in [(full, 1900), (compact, 1_900_000)] {
             let t = Trailer { version: 3, records: vec![(ID_IMU, imu.clone()), (ID_INFO, info(time))] };
-            assert_eq!(t.first_frame_ms(), Some(1901.5 + shift));
+            assert_eq!(t.first_frame_ms(), Some(1901.5));
+            // only the X5 has a shift of its own
+            for (model, shift) in [("Insta360 X4", 0.0), ("Insta360 X5", X5_SHIFT_MS)] {
+                let mut named = vec![0x12, model.len() as u8]; // field 2
+                named.extend_from_slice(model.as_bytes());
+                named.extend(info(time));
+                let t = Trailer { version: 3, records: vec![(ID_IMU, imu.clone()), (ID_INFO, named)] };
+                assert_eq!(t.first_frame_ms(), Some(1901.5 + shift));
+            }
             assert!(Stabilizer::from_trailer(&t).is_some());
             // outside the samples, or not written: no stabilization
             for other in [info(time * 5), Vec::new()] {

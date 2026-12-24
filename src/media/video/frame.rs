@@ -3,6 +3,9 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use ffmpeg_next::format::Pixel;
+
+use super::convert::to_8_bits;
 use crate::media::hwdecode::CardImage;
 
 /// An 8-bit YUV 4:2:0 frame: three planes with contiguous rows (no padding).
@@ -76,8 +79,13 @@ impl Picture {
         let mut y = Vec::with_capacity(width * height);
         for row in 0..height {
             for c in &copies {
-                let start = row * c.stride(0);
-                y.extend_from_slice(&c.data(0)[start..start + c.width() as usize]);
+                let (start, width) = (row * c.stride(0), c.width() as usize);
+                if c.format() == Pixel::P010LE {
+                    let values = c.data(0)[start..start + 2 * width].chunks_exact(2);
+                    y.extend(values.map(|v| to_8_bits(u16::from_le_bytes([v[0], v[1]]), true)));
+                } else {
+                    y.extend_from_slice(&c.data(0)[start..start + width]);
+                }
             }
         }
         Ok(Cow::Owned(y))

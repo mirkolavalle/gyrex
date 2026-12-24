@@ -241,11 +241,12 @@ impl Drop for Promise {
 }
 
 /// Whether the card has room for one more decoder for the work in the background, which can also
-/// be done on the CPU. If the memory of the card is unknown, it is tried.
-pub fn has_room(width: u32, height: u32) -> bool {
+/// be done on the CPU. If the memory of the card is unknown, it is tried. 10-bit images take twice
+/// as much.
+pub fn has_room(width: u32, height: u32, ten_bits: bool) -> bool {
     let Some(chosen) = shared_device().map(|d| &d.chosen) else { return false };
     let Some(memory) = memory::of(chosen.api, chosen.card.as_deref()) else { return true };
-    let fits = memory.has_room(decoder_memory(width, height) + PROMISED.load(Ordering::Relaxed));
+    let fits = memory.has_room(decoder_memory(width, height) * (1 + u64::from(ten_bits)) + PROMISED.load(Ordering::Relaxed));
     static SAID: AtomicBool = AtomicBool::new(false);
     if !fits && !SAID.swap(true, Ordering::Relaxed) {
         eprintln!("little memory left for the graphics card ({} MB): background work on the CPU", memory.free >> 20);
@@ -307,7 +308,7 @@ pub fn attach(context: &mut ffmpeg::codec::context::Context, held: usize) -> Res
     Ok(())
 }
 
-/// Copies a hardware frame into `dst` (system memory, normally NV12). Properties are copied too.
+/// Copies a hardware frame into `dst` (system memory, normally NV12, or P010 if it is 10-bit). Properties are copied too.
 pub fn download(src: &ffmpeg::frame::Video, dst: &mut ffmpeg::frame::Video) -> Result<(), String> {
     // SAFETY: both frames are valid; `dst` gets its buffers from the transfer.
     let r = unsafe { ffmpeg::ffi::av_hwframe_transfer_data(dst.as_mut_ptr(), src.as_ptr(), 0) };
@@ -391,16 +392,16 @@ impl CardImage {
         self.surface.height() as usize
     }
 
-    /// Luma and interleaved chroma (NV12). Error for other formats, such as 10 bit.
-    pub fn planes(&self) -> Result<[CardPlane; 2], String> {
-        const LUMA: u32 = u32::from_le_bytes(*b"R8  ");
-        const CHROMA: u32 = u32::from_le_bytes(*b"GR88");
+    /// Luma and interleaved chroma, and whether they are 10-bit (P010: 16 bits per value, the
+    /// low 6 empty) instead of 8-bit (NV12). Error for other formats.
+    pub fn planes(&self) -> Result<([CardPlane; 2], bool), String> {
+        const NV12: [u32; 2] = [u32::from_le_bytes(*b"R8  "), u32::from_le_bytes(*b"GR88")];
+        const P010: [u32; 2] = [u32::from_le_bytes(*b"R16 "), u32::from_le_bytes(*b"GR32")];
         // SAFETY: a mapped DRM_PRIME frame has its descriptor in `data[0]`, valid while it lives.
         let d = unsafe { &*(*self.shared.as_ptr()).data[0].cast::<DrmDescriptor>() };
-        let expected = d.n_layers == 2
-            && d.layers[..2].iter().all(|l| l.n_planes == 1)
-            && [d.layers[0].format, d.layers[1].format] == [LUMA, CHROMA];
-        if !expected {
+        let formats = [d.layers[0].format, d.layers[1].format];
+        let one_plane_each = d.n_layers == 2 && d.layers[..2].iter().all(|l| l.n_planes == 1);
+        if !one_plane_each || ![NV12, P010].contains(&formats) {
             return Err("decoded images in a format not handled on the GPU".into());
         }
         let plane = |i: usize| {
@@ -417,7 +418,7 @@ impl CardImage {
                 height: self.surface.height() >> i,
             })
         };
-        Ok([plane(0)?, plane(1)?])
+        Ok(([plane(0)?, plane(1)?], formats == P010))
     }
 
     /// Copy in the computer's memory (slow: only for what is measured on the CPU).

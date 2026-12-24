@@ -355,14 +355,15 @@ mod tests {
         let video = PathBuf::from(std::env::var("GYREX_VIDEO").expect("GYREX_VIDEO"));
         let out = PathBuf::from(std::env::var("GYREX_OUT").expect("GYREX_OUT"));
         let seconds: f64 = std::env::var("GYREX_SECONDS").map_or(40.0, |s| s.parse().unwrap());
+        let from: f64 = std::env::var("GYREX_FROM").map_or(10.0, |s| s.parse().unwrap());
         std::fs::create_dir_all(&out).unwrap();
         crate::media::video::init().unwrap();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&Default::default())).expect("GPU");
+        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
         let job = Job {
             video,
-            span: (10.0, 10.0 + seconds),
+            span: (from, from + seconds),
             format: Format::Spherical,
             size: SPHERICAL_SIZE,
             framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
@@ -411,7 +412,7 @@ mod tests {
         crate::media::video::init().unwrap();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&Default::default())).expect("GPU");
+        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
         let run = |name: &str, engine: Engine, broken: &[(usize, f64, u32)]| {
             faults::set(broken);
             let job = Job {
@@ -472,7 +473,7 @@ mod tests {
         crate::media::video::init().unwrap();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&Default::default())).expect("GPU");
+        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
         let stem = video.file_stem().unwrap().to_string_lossy().into_owned();
         let start = number("GYREX_SPAN", 10.0);
         for (name, rolling_shutter) in [("without", false), ("with", true)] {
@@ -516,7 +517,7 @@ mod tests {
         crate::media::video::init().unwrap();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&Default::default())).expect("GPU");
+        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
         let stem = video.file_stem().unwrap().to_string_lossy().into_owned();
         let mut engines = vec![("", Engine::Cpu)];
         if gpu_encoding().is_some() {

@@ -419,6 +419,54 @@ mod real_file_test {
         }
     }
 
+    /// How well the two lenses match on a real video: raw shifts of 16 moments, and the small
+    /// rotation between the lenses that would explain them (0 = the calibration is right).
+    /// `GYREX_VIDEO=… cargo test --release seam_quality -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn seam_quality() {
+        let path = PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
+        video::init().unwrap();
+        let trailer = Trailer::read(&path).unwrap();
+        let mut keys = video::KeyframeReader::open(&path).unwrap();
+        let duration = VideoReader::open(&path, 0.0, || {}).unwrap().duration.unwrap();
+        let mut points: Vec<(f32, Shift)> = Vec::new();
+        for i in 0..16 {
+            let Ok(Some(f)) = keys.keyframe(duration * (f64::from(i) + 0.5) / 16.0) else { continue };
+            let lenses = Lenses::from_trailer(trailer.as_ref(), f.width as f32, f.height as f32);
+            let probe = SeamProbe::new(lenses, f.width, f.height);
+            for (k, s) in probe.measure(&f.y, 8).0.unwrap().iter().enumerate() {
+                points.extend(s.map(|s| ((k as f32 + 0.5) / SECTORS as f32 * 2.0 * PI, s)));
+            }
+        }
+        // least squares with weights that ignore near objects, repeated
+        let mut w = Vec3::ZERO;
+        let residual = |w: Vec3, psi: f32, s: &Shift| (s.across + w.x * psi.sin() - w.y * psi.cos(), s.along - w.z);
+        for _ in 0..60 {
+            let (mut m, mut v) = (glam::Mat3::ZERO, Vec3::ZERO);
+            for (psi, s) in &points {
+                let (a, l) = residual(w, *psi, s);
+                let weight = 1.0 / (1.0 + (a.hypot(l) / 0.003).powi(4));
+                for (row, value) in [(Vec3::new(-psi.sin(), psi.cos(), 0.0), s.across), (Vec3::Z, s.along)] {
+                    m += weight * glam::Mat3::from_cols(row * row.x, row * row.y, row * row.z);
+                    v += weight * value * row;
+                }
+            }
+            w = m.inverse() * v;
+        }
+        let near = |w: Vec3| {
+            let n = points.iter().filter(|(psi, s)| {
+                let (a, l) = residual(w, *psi, s);
+                a.hypot(l).to_degrees() < 0.35
+            });
+            100 * n.count() / points.len().max(1)
+        };
+        println!(
+            "{} points, within 0.35°: {}% (after the rotation: {}%), rotation left {:.2?}°",
+            points.len(), near(Vec3::ZERO), near(w), (w * 57.29578).to_array()
+        );
+    }
+
     /// Frame-by-frame `update` and parallel `measure` + in-order `apply` must give exactly
     /// the same shifts.
     /// `GYREX_VIDEO=… cargo test --release seam_parallel_identical -- --ignored --nocapture`

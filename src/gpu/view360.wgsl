@@ -2,6 +2,15 @@
 // Conventions (identical to ffmpeg v360): x right, y up, z forward (axis of the front lens);
 // the view rotates by roll, then pitch (> 0 looks up), then yaw (> 0 looks right).
 
+// One lens (src/insta360/lenses.rs).
+struct Lens {
+    place: vec4f,       // in texture coordinates: center (u, v), focal length (x, y)
+    radial: vec4f,      // k1, k2, k3, k4
+    tangential: vec4f,  // p1, p2, then how much each grows with r²
+    prism: vec4f,       // shift along x with r² and r⁴, then along y with r² and r⁴
+    xi: f32,            // Mei's ξ; 0 = equidistant model
+}
+
 struct Uniforms {
     center: vec2f,    // view center in framebuffer pixels (y pointing down)
     tpp: f32,         // tangent per pixel (equirectangular: radians per pixel)
@@ -18,14 +27,8 @@ struct Uniforms {
     seam: f32,        // 1 = tint the seam area between the lenses red (for checking)
     // rotation from the view to the camera frame (stabilization; identity when off)
     correction: mat3x3f,
-    // per lens (src/insta360/lenses.rs), in texture coordinates: center (u, v) and focal
-    // length (x, y); then ξ (0 = equidistant model) and k1, k2, k3; then p1, p2
-    lens_front: vec4f,
-    mei_front: vec4f,
-    tangential_front: vec4f,
-    lens_back: vec4f,
-    mei_back: vec4f,
-    tangential_back: vec4f,
+    lens_front: Lens,
+    lens_back: Lens,
     // rotation of the back lens relative to the front one
     back_rotation: mat3x3f,
     // dynamic stitching: shift of the back image relative to the front one (radians) in
@@ -63,34 +66,32 @@ fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 // model, distance from the center proportional to the angle from the lens axis.
 fn lens_uv(d: vec3f, front: bool) -> vec2f {
     var dd = d;
-    var p = u.lens_front;
-    var m = u.mei_front;
-    var t = u.tangential_front;
+    var l = u.lens_front;
     if !front {
         // the back lens looks towards -z (x and z mirrored), with a small rotation of its own
         dd = u.back_rotation * vec3f(-d.x, d.y, -d.z);
-        p = u.lens_back;
-        m = u.mei_back;
-        t = u.tangential_back;
+        l = u.lens_back;
     }
-    let xi = m.x;
-    if xi <= 0.0 {
+    let p = l.place;
+    if l.xi <= 0.0 {
         let theta = acos(clamp(dd.z, -1.0, 1.0));
         let phi = atan2(dd.y, dd.x);
         return vec2f(p.x + p.z * theta * cos(phi), p.y - p.w * theta * sin(phi));
     }
     // beyond cos θ = −1/ξ the projection folds back: not visible (the blend weight is 0 there)
-    if 1.0 + xi * dd.z <= 0.0 {
+    if 1.0 + l.xi * dd.z <= 0.0 {
         return vec2f(-1.0, -1.0);
     }
     // lens frame of OpenCV: y down
-    let q = vec2f(dd.x, -dd.y) / (dd.z + xi);
+    let q = vec2f(dd.x, -dd.y) / (dd.z + l.xi);
     let r2 = dot(q, q);
-    let radial = 1.0 + r2 * (m.y + r2 * (m.z + r2 * m.w));
+    let k = l.radial;
+    let radial = 1.0 + r2 * (k.x + r2 * (k.y + r2 * (k.z + r2 * k.w)));
+    let t = l.tangential.xy + r2 * l.tangential.zw;
     let qd = vec2f(
         q.x * radial + 2.0 * t.x * q.x * q.y + t.y * (r2 + 2.0 * q.x * q.x),
         q.y * radial + t.x * (r2 + 2.0 * q.y * q.y) + 2.0 * t.y * q.x * q.y,
-    );
+    ) + r2 * (l.prism.xz + r2 * l.prism.yw);
     return p.xy + p.zw * qd;
 }
 

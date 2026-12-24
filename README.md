@@ -8,7 +8,7 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.1.3), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.1.4), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
@@ -39,15 +39,32 @@ The export uses the same shader as the player, so what you see is what you get.
 
 ## Cameras
 
-| Camera | Status |
-|---|---|
-| ONE X2 | Main development camera, used regularly (4K files) |
-| X5 | Works on a sample file |
-| X3 | Opens a sample file; stabilization and rolling shutter correction not yet checked on moving footage |
-| X4 and others | Not tested |
+What has been tried on each camera, on real files:
 
-5.7K recordings split into two files (`_00_` and `_10_`) are treated as a single video.
-If you have a camera that is not listed as working, reports are welcome.
+| Camera | Recording mode | Playback | Stitching | Level horizon | Rolling shutter | Export |
+|---|---|:-:|:-:|:-:|:-:|:-:|
+| **ONE X2** | 4K | ✅ | ✅ | ✅ | ✅ | ✅ |
+| | 5.7K (two files) | ✅ | ✅ | ✅ | ➖ | ✅ |
+| **X3** | 5.7K (two files) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **X4** | 8K, 30 fps | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **X5** | 8K, 25 fps | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **X6** | 8K, 50 fps, 10-bit | 🟡 | ➖ | 🟡 | ➖ | 🟡 |
+
+✅ tried and working · 🟡 works with limits, see below · ➖ applied, but not checked yet
+
+| Camera | Tried on | Notes |
+|---|---|---|
+| **ONE X2** | 76 videos in 4K from a motorcycle, one short 5.7K clip | The author's camera, the only one used every day and the only one whose import over USB has been tried. |
+| **X3** | 2 clips, one recorded while moving | |
+| **X4** | 1 clip, recorded while moving | |
+| **X5** | 1 clip, recorded on a motorcycle | |
+| **X6** | 4 clips, up to 60 fps, from a modified camera with both lenses facing the same way | The shape of the lenses is right, but the seam and the correction of vibrations need a regular video to be checked. Skips a few frames, shows 10-bit in 8 bits, exports slowly, no Dolby Vision colors. |
+
+Other modes of these cameras should work too: the lens calibration, the timing of the gyroscope and
+the speed of the sensor are read from each file. Not tried at all: X4 Air, ONE X, ONE R, ONE RS.
+
+Recordings split into two files (`_00_` and `_10_`) are treated as a single video: keep both in the
+same folder. If you have a camera or a mode that is not in the table, reports are welcome.
 
 ## Install
 
@@ -60,7 +77,7 @@ not been tried yet.
 Download the `.deb` and install it from the folder where you saved it:
 
 ```sh
-sudo apt install ./gyrex_0.1.3-1_amd64.deb
+sudo apt install ./gyrex_0.1.4-1_amd64.deb
 ```
 
 Gyrex then appears in the applications menu and opens `.insv` files with a double click. To remove it:
@@ -75,8 +92,8 @@ One file of about 100 MB with FFmpeg inside, nothing to install. It needs a dist
 Ubuntu 24.04 (glibc 2.39 or newer):
 
 ```sh
-chmod +x gyrex-0.1.3-x86_64.AppImage
-./gyrex-0.1.3-x86_64.AppImage
+chmod +x gyrex-0.1.4-x86_64.AppImage
+./gyrex-0.1.4-x86_64.AppImage
 ```
 
 It opens and plays a video on clean Debian 13, Fedora 45 and Arch Linux systems, tried in containers
@@ -109,7 +126,7 @@ files with a double click:
 ```sh
 cargo install cargo-deb
 packaging/build-deb.sh
-sudo apt install ./target/package/debian/gyrex_0.1.3-1_amd64.deb
+sudo apt install ./target/package/debian/gyrex_0.1.4-1_amd64.deb
 ```
 
 `packaging/build-appimage.sh` builds the AppImage; it needs
@@ -140,8 +157,6 @@ sudo apt install ./target/package/debian/gyrex_0.1.3-1_amd64.deb
 
 ## Known limits
 
-- Not tested directly, for lack of sample files: videos from the X4, and X3 videos recorded while
-  moving. They are expected to work, but stitching and stabilization may be off.
 - Objects very close to the camera can still show a small ripple along the seam: the two lenses see
   them from different positions.
 - 360° export is always 3840×1920, even from 5.7K files.

@@ -101,21 +101,22 @@ impl Source {
         let mut context = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
             .map_err(|e| tr!("error-codec-parameters", error = e.to_string()))?;
         // SAFETY: the parameters are valid for the lifetime of `stream`; plain field reads.
-        let (hint, size) = unsafe {
+        let (hint, size, ten_bits) = unsafe {
             let p = &*stream.parameters().as_ptr();
             let hint = ColorHint {
                 full_range: p.color_range == ffmpeg::ffi::AVColorRange::AVCOL_RANGE_JPEG
                     || p.format == ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_YUVJ420P as i32,
                 bt709: p.color_space == ffmpeg::ffi::AVColorSpace::AVCOL_SPC_BT709,
             };
-            (hint, (p.width as u32, p.height as u32))
+            let ten_bits = p.format == ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_YUV420P10LE as i32;
+            (hint, (p.width as u32, p.height as u32), ten_bits)
         };
         let mut hardware = false;
         let held = match (hw, stream.parameters().id()) {
             (Hardware::Direct, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::H264) => Some(hwdecode::FRAMES_HELD),
             // those waiting, the one being copied and the one being passed on
             (Hardware::ToMemory, ffmpeg::codec::Id::HEVC) => Some(hwdecode::FRAMES_AHEAD + 2),
-            (Hardware::Background, ffmpeg::codec::Id::HEVC) if hwdecode::has_room(size.0, size.1) => Some(hwdecode::FRAMES_AHEAD + 2),
+            (Hardware::Background, ffmpeg::codec::Id::HEVC) if hwdecode::has_room(size.0, size.1, ten_bits) => Some(hwdecode::FRAMES_AHEAD + 2),
             _ => None,
         };
         if let Some(held) = held {

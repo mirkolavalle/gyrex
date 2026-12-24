@@ -2,8 +2,7 @@
 //!
 //! When the file has it, everything comes from the factory calibration in the info record
 //! (`0x101`). The shape of each lens: the "unified omnidirectional" model of C. Mei (the one of
-//! OpenCV's `omnidir`), with ξ, focal lengths, center and distortion k1 k2 k3 p1 p2, referred to
-//! the whole sensor. The rotation between the lenses: the three angles of each one
+//! OpenCV's `omnidir`), with ξ, focal lengths, center and distortion, referred to the whole sensor. The rotation between the lenses: the three angles of each one
 //! (`factory_back_rotation`). Without the factory calibration: equidistant model with scale and
 //! rotation measured on a ONE X2 and the centers of the short calibration.
 
@@ -43,8 +42,34 @@ pub struct Lens {
     pub focal: [f32; 2],
     /// Mei's ξ; 0 = equidistant model (distance from the center proportional to the angle).
     pub xi: f32,
-    /// k1, k2, k3, p1, p2 (Mei only).
-    pub distortion: [f32; 5],
+    /// Mei only.
+    pub distortion: Distortion,
+}
+
+/// How a lens departs from the ideal projection, on the normalized plane (x right, y down, r² =
+/// x² + y²). The older cameras write only k1 k2 k3 and p1 p2: the rest is 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Distortion {
+    /// k1, k2, k3, k4.
+    pub radial: [f32; 4],
+    /// p1, p2 as in OpenCV, then how much each of them grows with r².
+    pub tangential: [f32; 4],
+    /// Thin prism: shift along x with r² and with r⁴, then along y with r² and with r⁴.
+    pub prism: [f32; 4],
+}
+
+impl Distortion {
+    /// Moves a point of the normalized plane.
+    fn apply(&self, x: f32, y: f32) -> (f32, f32) {
+        let ([k1, k2, k3, k4], [p1, p2, g1, g2], [sx1, sx2, sy1, sy2]) = (self.radial, self.tangential, self.prism);
+        let r2 = x * x + y * y;
+        let radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * (k3 + r2 * k4)));
+        let (p1, p2) = (p1 + r2 * g1, p2 + r2 * g2);
+        (
+            x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x) + r2 * (sx1 + r2 * sx2),
+            y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y + r2 * (sy1 + r2 * sy2),
+        )
+    }
 }
 
 /// Geometry of both lenses, for the shader and the CPU (seam, thumbnails).
@@ -98,12 +123,7 @@ impl Lenses {
             return Vec2::splat(-1.0);
         }
         let denominator = dd.z + l.xi;
-        let (x, y) = (dd.x / denominator, -dd.y / denominator);
-        let [k1, k2, k3, p1, p2] = l.distortion;
-        let r2 = x * x + y * y;
-        let radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3));
-        let xd = x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x);
-        let yd = y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y;
+        let (xd, yd) = l.distortion.apply(dd.x / denominator, -dd.y / denominator);
         Vec2::new(l.center[0] + l.focal[0] * xd, l.center[1] + l.focal[1] * yd)
     }
 
@@ -113,7 +133,7 @@ impl Lenses {
             center: [c[0] / width, c[1] / height],
             focal: [f * k / width, f * k / height],
             xi: 0.0,
-            distortion: [0.0; 5],
+            distortion: Distortion::default(),
         };
         Self {
             front: lens(front, F_FRONT),
@@ -140,26 +160,43 @@ fn calibration_centers(info: &[u8], width: f32, height: f32) -> Option<([f32; 2]
     None
 }
 
-/// Number of values per lens in the factory calibration: ξ, fx, fy, cx, cy, 3 angles,
-/// 3 translations, k1 k2 k3 p1 p2, sensor width and height, one more value.
-const PER_LENS: usize = 19;
+/// Values per lens in the two forms of the factory calibration. Both start with ξ, fx, fy, cx, cy,
+/// 3 angles, 3 translations and end with sensor width and height and one more value. In between:
+/// k1 k2 k3 p1 p2 in the short one (ONE X2, X3, X4, X5), the values of `long_distortion` in the
+/// long one (X5, and the only one of the X6).
+const SHORT: usize = 19;
+const LONG: usize = 27;
+
+/// The distortion in the long form, from its 13 values. Which value is which was checked on an X5,
+/// that writes both forms: of all the possible orders of the last 8 this is the one that agrees
+/// best with the short form; and on far objects seen by both lenses of an X6.
+fn long_distortion(v: &[f32]) -> Distortion {
+    Distortion {
+        radial: [v[0], v[1], v[2], v[3]],
+        // v[4] is always 0
+        tangential: [v[6], v[5], v[8], v[7]],
+        prism: [v[9], v[11], v[10], v[12]],
+    }
+}
 
 /// Factory calibration (Mei model) from the info record, mapped from the sensor to a
 /// `width`×`height` video with the part of the sensor the file says (`crop`).
 fn factory(info: &[u8], crop: Option<SensorCrop>, width: f32, height: f32) -> Option<Lenses> {
-    for v in numbers(info) {
-        // "2", two lenses, one more value: exactly (the X5 also has a longer form with more
-        // distortion coefficients, not handled)
-        if v.len() != 2 + 2 * PER_LENS || v[0] != 2.0 {
+    let texts: Vec<Vec<f32>> = numbers(info).collect();
+    // the long form first, where there are both
+    for (n, v) in [LONG, SHORT].iter().flat_map(|n| texts.iter().map(move |v| (*n, v))) {
+        // "2", two lenses, one more value: exactly
+        if v.len() != 2 + 2 * n || v[0] != 2.0 {
             continue;
         }
-        let lenses = [&v[1..1 + PER_LENS], &v[1 + PER_LENS..1 + 2 * PER_LENS]];
+        let lenses = [&v[1..1 + n], &v[1 + n..1 + 2 * n]];
+        let sensor = |l: &[f32]| [l[n - 3], l[n - 2]];
         // ξ is small (the other long form starts with a radius in pixels); same sensor for both
-        let valid = |l: &[f32]| l[0] > 0.0 && l[0] < 10.0 && l[1] > 0.0 && l[2] > 0.0 && l[16] > 0.0 && l[17] > 0.0;
-        if !lenses.iter().all(|l| valid(l)) || lenses[0][16..18] != lenses[1][16..18] {
+        let valid = |l: &[f32]| l[0] > 0.0 && l[0] < 10.0 && l[1] > 0.0 && l[2] > 0.0 && sensor(l).iter().all(|s| *s > 0.0);
+        if !lenses.iter().all(|l| valid(l)) || sensor(lenses[0]) != sensor(lenses[1]) {
             continue;
         }
-        let (sensor_w, sensor_h) = (lenses[0][16], lenses[0][17]);
+        let [sensor_w, sensor_h] = sensor(lenses[0]);
         // each lens has a square of the sensor; the video uses its central part, scaled to
         // half the video width
         let (side, side_y, used, used_y) = match crop {
@@ -181,7 +218,11 @@ fn factory(info: &[u8], crop: Option<SensorCrop>, width: f32, height: f32) -> Op
                 ],
                 focal: [l[1] * scale_x / width, l[2] * scale_y / height],
                 xi: l[0],
-                distortion: [l[11], l[12], l[13], l[14], l[15]],
+                distortion: if n == LONG {
+                    long_distortion(&l[11..24])
+                } else {
+                    Distortion { radial: [l[11], l[12], l[13], 0.0], tangential: [l[14], l[15], 0.0, 0.0], prism: [0.0; 4] }
+                },
             };
             if is_front { front = Some(lens) } else { back = Some(lens) }
         }
@@ -277,6 +318,27 @@ mod test {
         // straight behind the back lens: not visible
         let behind = l.uv(Vec3::Z, false);
         assert!(behind.x < 0.0 && behind.y < 0.0);
+    }
+
+    /// The long form, the only one of the X6 (made-up lenses): pixels computed by a separate script,
+    /// for a video of 7680×3840.
+    #[test]
+    fn long_form() {
+        let info = b"2_2.4_7200_7210_3860_3880_0.3_0_89.6_0_0_0_1.28_-0.8_1.15_12_0_0.0008_0.0009_-0.009_0.004_-0.001_-0.002_0.0037_-0.036_15488_7744_193_2.4_7190_7195_11620_3878_0.1_0_89.6_0_0_-0.03_1.27_-0.7_-0.66_19_0_0.0005_0.002_0.004_0.0018_0.0003_-0.002_-0.012_-0.019_15488_7744_193_394240";
+        let crop = SensorCrop { lens: [7744, 7744], used: [7680, 7680] };
+        let l = factory(info, Some(crop), 7680.0, 3840.0).expect("factory calibration");
+        assert_eq!(l.source, Source::Factory);
+        let cases = [
+            ([0.0, 0.0, 1.0], [5762.0, 1923.0]),
+            ([1.0, 0.0, 0.0], [7580.388, 1921.135]),
+            ([0.0, 1.0, 0.0], [5761.632, 105.495]),
+            ([0.6, -0.5, 0.3], [6827.362, 2810.647]),
+        ];
+        for (d, expected) in cases {
+            let uv = l.uv(Vec3::from(d).normalize(), true);
+            let found = [uv.x * 7680.0, uv.y * 3840.0];
+            assert!((found[0] - expected[0]).abs() < 0.05 && (found[1] - expected[1]).abs() < 0.05, "{found:?} / {expected:?}");
+        }
     }
 
     /// The factory angles of three cameras, whose sensors are mounted in different ways.

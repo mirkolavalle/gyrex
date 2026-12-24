@@ -64,10 +64,13 @@ impl Converter {
         if f.format() == Pixel::NV12 {
             return Ok(nv12_to_frame(f, time, full_range, bt709));
         }
+        if matches!(f.format(), Pixel::P010LE | Pixel::YUV420P10LE) {
+            return Ok(ten_bits_to_frame(f, time, full_range, bt709));
+        }
         let source = if matches!(f.format(), Pixel::YUV420P | Pixel::YUVJ420P) {
             f
         } else {
-            // other formats (e.g. 10 bit): software conversion to YUV 4:2:0
+            // other formats: software conversion to YUV 4:2:0
             let (w, h) = (f.width(), f.height());
             if self.scaler.is_none() {
                 self.scaler = Some(
@@ -114,6 +117,44 @@ fn nv12_to_frame(f: &ffmpeg::frame::Video, time: f64, full_range: bool, bt709: b
         }
     }
     Frame { width, height, y: copy_plane(f, 0, width, height), u, v, time, full_range, bt709 }
+}
+
+/// 10-bit frames, from the graphics card (P010: interleaved UV, values in the high bits of 16) or
+/// from the CPU (planar, values in the low bits), to the 8-bit planar `Frame`.
+fn ten_bits_to_frame(f: &ffmpeg::frame::Video, time: f64, full_range: bool, bt709: bool) -> Frame {
+    let (width, height) = (f.width() as usize, f.height() as usize);
+    let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
+    let interleaved = f.format() == Pixel::P010LE;
+    let plane = |plane: usize, w: usize, h: usize, first: usize, step: usize| {
+        let mut out = vec![0u8; w * h];
+        for (row, out) in out.chunks_exact_mut(w).enumerate() {
+            let src = &f.data(plane)[row * f.stride(plane)..][..w * step * 2];
+            // two plain loops, that the compiler turns into vector instructions
+            if step == 1 {
+                for (o, v) in out.iter_mut().zip(src.chunks_exact(2)) {
+                    *o = to_8_bits(u16::from_le_bytes([v[0], v[1]]), interleaved);
+                }
+            } else {
+                for (o, v) in out.iter_mut().zip(src.chunks_exact(4)) {
+                    *o = to_8_bits(u16::from_le_bytes([v[2 * first], v[2 * first + 1]]), true);
+                }
+            }
+        }
+        out
+    };
+    // the planes at the same time: with 8K they are 90 MB
+    let (y, u, v) = std::thread::scope(|s| {
+        let half = |k| s.spawn(move || if interleaved { plane(1, cw, ch, k, 2) } else { plane(1 + k, cw, ch, 0, 1) });
+        let (u, v) = (half(0), half(1));
+        (plane(0, width, height, 0, 1), u.join().expect("conversion"), v.join().expect("conversion"))
+    });
+    Frame { width, height, y, u, v, time, full_range, bt709 }
+}
+
+/// Nearest 8-bit value of a 10-bit one.
+pub(super) fn to_8_bits(v: u16, in_the_high_bits: bool) -> u8 {
+    let v = if in_the_high_bits { v >> 6 } else { v };
+    ((v + 2) >> 2).min(255) as u8
 }
 
 /// Copies a plane, removing any padding at the end of each row (stride).

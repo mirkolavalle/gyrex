@@ -19,6 +19,21 @@ pub fn supported(device: &wgpu::Device) -> bool {
     device.features().contains(FEATURE)
 }
 
+/// The usual limit of 8192 pixels is less than the widest frames (two lenses of 4912 pixels):
+/// asks for all that the card can do.
+fn allow_big_frames(device: &mut wgpu::DeviceDescriptor, adapter: &wgpu::Adapter) {
+    let side = &mut device.required_limits.max_texture_dimension_2d;
+    *side = adapter.limits().max_texture_dimension_2d.max(*side);
+}
+
+/// What to ask of the GPU without a window.
+#[cfg(test)]
+pub fn without_window(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
+    let mut device = wgpu::DeviceDescriptor::default();
+    allow_big_frames(&mut device, adapter);
+    device
+}
+
 /// How to open the GPU for the window: on the graphics card that decodes the videos, with what
 /// is needed to share its images.
 pub fn setup() -> WgpuSetupCreateNew {
@@ -27,6 +42,7 @@ pub fn setup() -> WgpuSetupCreateNew {
     setup.device_descriptor = Arc::new(move |adapter| {
         let mut device = usual(adapter);
         device.required_features |= adapter.features() & FEATURE;
+        allow_big_frames(&mut device, adapter);
         device
     });
     // the user can still choose with wgpu's variable
@@ -58,7 +74,11 @@ pub fn setup() -> WgpuSetupCreateNew {
 }
 
 pub struct Direct {
+    /// 8-bit images: the luma is copied as it is, the chroma is split.
     split: wgpu::RenderPipeline,
+    /// 10-bit images: both are drawn, reduced to 8 bits.
+    luma_10: wgpu::RenderPipeline,
+    split_10: wgpu::RenderPipeline,
 }
 
 impl Direct {
@@ -67,7 +87,7 @@ impl Direct {
             label: Some("direct"),
             source: wgpu::ShaderSource::Wgsl(include_str!("direct.wgsl").into()),
         });
-        let split = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = |entry_point, planes: usize| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("direct"),
             layout: None,
             vertex: wgpu::VertexState {
@@ -81,14 +101,14 @@ impl Direct {
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::TextureFormat::R8Unorm.into()), Some(wgpu::TextureFormat::R8Unorm.into())],
+                entry_point: Some(entry_point),
+                targets: &vec![Some(wgpu::TextureFormat::R8Unorm.into()); planes],
                 compilation_options: Default::default(),
             }),
             multiview_mask: None,
             cache: None,
         });
-        Self { split }
+        Self { split: pipeline("fs_main", 2), luma_10: pipeline("fs_luma_10", 1), split_10: pipeline("fs_main_10", 2) }
     }
 
     /// Copies the images of `picture`, side by side, into the planes `[y, u, v]`.
@@ -100,48 +120,29 @@ impl Direct {
         picture: &Arc<CardPicture>,
     ) -> Result<(), String> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("direct") });
-        let targets = [u, v].map(|t| {
+        let [y_target, u_target, v_target] = [y, u, v].map(|t| {
             t.create_view(&wgpu::TextureViewDescriptor { mip_level_count: Some(1), ..Default::default() })
         });
         let mut x = 0;
         for image in &picture.images {
-            let [luma, chroma] = image.planes()?;
-            let luma = import(device, luma, wgpu::TextureFormat::R8Unorm)?;
-            let chroma = import(device, chroma, wgpu::TextureFormat::Rg8Unorm)?;
-            encoder.copy_texture_to_texture(
-                luma.as_image_copy(),
-                wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x, y: 0, z: 0 }, ..y.as_image_copy() },
-                luma.size(),
-            );
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("direct"),
-                layout: &self.split.get_bind_group_layout(0),
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&chroma.create_view(&Default::default())),
-                }],
-            });
-            let attachment = |view| {
-                Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                })
-            };
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("direct"),
-                color_attachments: &[attachment(&targets[0]), attachment(&targets[1])],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.split);
-            pass.set_bind_group(0, &bind_group, &[]);
-            pass.set_viewport((x / 2) as f32, 0.0, chroma.width() as f32, chroma.height() as f32, 0.0, 1.0);
-            pass.draw(0..3, 0..1);
-            x += luma.width();
+            let ([luma, chroma], ten_bits) = image.planes()?;
+            let width = luma.width;
+            if ten_bits {
+                let luma = import(device, luma, wgpu::TextureFormat::R16Uint)?;
+                draw(device, &mut encoder, &self.luma_10, &luma, x, &[&y_target]);
+                let chroma = import(device, chroma, wgpu::TextureFormat::Rg16Uint)?;
+                draw(device, &mut encoder, &self.split_10, &chroma, x / 2, &[&u_target, &v_target]);
+            } else {
+                let luma = import(device, luma, wgpu::TextureFormat::R8Unorm)?;
+                encoder.copy_texture_to_texture(
+                    luma.as_image_copy(),
+                    wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x, y: 0, z: 0 }, ..y.as_image_copy() },
+                    luma.size(),
+                );
+                let chroma = import(device, chroma, wgpu::TextureFormat::Rg8Unorm)?;
+                draw(device, &mut encoder, &self.split, &chroma, x / 2, &[&u_target, &v_target]);
+            }
+            x += width;
         }
         queue.submit([encoder.finish()]);
         // the decoder must not write into its images again before the copy is over
@@ -149,6 +150,48 @@ impl Direct {
         queue.on_submitted_work_done(move || drop(picture));
         Ok(())
     }
+}
+
+/// Draws `source` pixel by pixel into `targets`, from column `x`.
+fn draw(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    pipeline: &wgpu::RenderPipeline,
+    source: &wgpu::Texture,
+    x: u32,
+    targets: &[&wgpu::TextureView],
+) {
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("direct"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&source.create_view(&Default::default())),
+        }],
+    });
+    let attachments: Vec<_> = targets
+        .iter()
+        .map(|view| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })
+        })
+        .collect();
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("direct"),
+        color_attachments: &attachments,
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, &bind_group, &[]);
+    pass.set_viewport(x as f32, 0.0, source.width() as f32, source.height() as f32, 0.0, 1.0);
+    pass.draw(0..3, 0..1);
 }
 
 /// The plane of a decoded image as a texture (the same memory, no copy).

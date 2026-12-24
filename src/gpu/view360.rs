@@ -172,9 +172,9 @@ struct Planes {
 }
 
 /// 12 plain values + 3×3 matrix (3 columns of 4, for WGSL alignment)
-/// + two vec4 for the lenses + another 3×3 matrix + the seam shifts + the colour adjustments
+/// + 20 values per lens (5 vec4) + another 3×3 matrix + the seam shifts + the colour adjustments
 /// + the rolling shutter.
-const N_UNIFORMS: usize = 60 + 2 * SECTORS + 4 + 4 * READOUT_STEPS;
+const N_UNIFORMS: usize = 76 + 2 * SECTORS + 4 + 4 * READOUT_STEPS;
 const UNIFORMS_SIZE: u64 = (N_UNIFORMS * 4) as u64;
 
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -572,22 +572,21 @@ pub(crate) fn pack_uniforms(u: &Uniforms) -> Vec<u8> {
         values[12 + c * 4..15 + c * 4].copy_from_slice(column);
     }
     for (i, l) in [&u.lenses.front, &u.lenses.back].into_iter().enumerate() {
-        let at = 24 + i * 12;
-        let [k1, k2, k3, p1, p2] = l.distortion;
-        values[at..at + 12].copy_from_slice(&[
-            l.center[0], l.center[1], l.focal[0], l.focal[1],
-            l.xi, k1, k2, k3,
-            p1, p2, 0.0, 0.0,
-        ]);
+        let at = 24 + i * 20;
+        values[at..at + 4].copy_from_slice(&[l.center[0], l.center[1], l.focal[0], l.focal[1]]);
+        values[at + 4..at + 8].copy_from_slice(&l.distortion.radial);
+        values[at + 8..at + 12].copy_from_slice(&l.distortion.tangential);
+        values[at + 12..at + 16].copy_from_slice(&l.distortion.prism);
+        values[at + 16] = l.xi;
     }
     for (c, column) in u.lenses.back_rotation.to_cols_array_2d().iter().enumerate() {
-        values[48 + c * 4..51 + c * 4].copy_from_slice(column);
+        values[64 + c * 4..67 + c * 4].copy_from_slice(column);
     }
     for (k, s) in u.seam_shifts.iter().enumerate() {
-        values[60 + k] = s.across;
-        values[60 + SECTORS + k] = s.along;
+        values[76 + k] = s.across;
+        values[76 + SECTORS + k] = s.along;
     }
-    let at = 60 + 2 * SECTORS;
+    let at = 76 + 2 * SECTORS;
     values[at..at + 4].copy_from_slice(&u.color.uniforms());
     for (k, turned) in u.correction.readout.iter().flatten().enumerate() {
         values[at + 4 + k * 4..at + 7 + k * 4].copy_from_slice(turned);

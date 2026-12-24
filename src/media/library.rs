@@ -1,4 +1,4 @@
-//! List of the videos in a folder (only `VID_*.insv`; the `LRV_*` small copies are not listed),
+//! List of the videos in a folder (every `.insv`; the `LRV_*` small copies are not listed),
 //! with durations and thumbnails read in the background.
 //! In 5.7K some cameras (ONE X, ONE X2, X3) write one file per lens,
 //! `VID_…_00_….insv` and `VID_…_10_….insv`: the pair is one entry of the list.
@@ -18,10 +18,11 @@ use ffmpeg_next as ffmpeg;
 use crate::media::thumbnail;
 use crate::tr;
 
-/// A camera video (`VID_*.insv`, any case); the `LRV_*` proxies are left out.
+/// A camera video: `VID_*.insv` as the camera calls it, or any other name given to it later.
+/// The `LRV_*` proxies, that some cameras also call `.insv`, are left out.
 pub fn is_video_name(name: &str) -> bool {
     let name = name.to_lowercase();
-    name.starts_with("vid_") && name.ends_with(".insv")
+    name.ends_with(".insv") && !name.starts_with("lrv_")
 }
 
 /// Which file of a 5.7K pair the name is: `Some((0, name))` for `VID_…_00_….insv`,
@@ -563,7 +564,7 @@ mod test_folder {
         std::fs::create_dir_all(&folder).unwrap();
         let p = |name: &str| folder.join(name);
         std::fs::write(p("VID_a.insv"), b"a").unwrap();
-        std::fs::write(p("example.insv"), b"b").unwrap();
+        std::fs::write(p("LRV_b.insv"), b"b").unwrap();
         let (send, woken) = mpsc::channel();
         let ctx = egui::Context::default();
         let mut l = Library::read(&folder, Order::OldestFirst, move || {
@@ -574,11 +575,11 @@ mod test_folder {
         assert_eq!(l.entries.len(), 1);
         l.entries[0].duration = Some(7.0);
 
-        std::fs::rename(p("example.insv"), p("VID_b.insv")).unwrap();
+        std::fs::rename(p("LRV_b.insv"), p("b.insv")).unwrap();
         woken.recv_timeout(Duration::from_secs(10)).unwrap();
         l.update(&ctx);
         let names: Vec<String> = l.entries.iter().map(Entry::name).collect();
-        assert_eq!(names, ["VID_a.insv", "VID_b.insv"]);
+        assert_eq!(names, ["VID_a.insv", "b.insv"]);
         assert_eq!((l.entries[0].duration, l.entries[1].duration), (Some(7.0), None));
 
         std::fs::remove_file(p("VID_a.insv")).unwrap();

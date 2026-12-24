@@ -20,8 +20,10 @@ pub(super) struct SourceSpec {
 
 /// THE place that decides which image goes where in a composed frame: the BACK lens on the LEFT,
 /// the FRONT lens on the RIGHT, as in the side-by-side files. Returns `(left, right)`.
-/// The assignment (stream 0 = front for the X5, `_00_` = front for pairs of files) was checked by
-/// eye on stitched frames of an X5 and an X3.
+/// Stream 0 is the front lens in the files with two streams (X4, X5); in the pairs of files `_00_`
+/// is the BACK one. The wrong way round still looks stitched, but every lens gets the calibration
+/// of the other one and the gyroscope is half a turn off: checked with `seam_quality` and with the
+/// horizon of videos where the camera is tilted.
 fn left_right<T>(front: T, back: T) -> (T, T) {
     (back, front)
 }
@@ -38,9 +40,9 @@ pub(super) fn find_sources(path: &Path) -> Result<Vec<SourceSpec>, String> {
     }
     let main = library::main_file(path);
     if let Some(other) = library::partner(&main) {
-        // `_00_` = front, `_10_` = back
+        // `_00_` = back, `_10_` = front
         let spec = |p: PathBuf| SourceSpec { path: p, stream: None };
-        let (left, right) = left_right(spec(main), spec(other));
+        let (left, right) = left_right(spec(other), spec(main));
         return Ok(vec![left, right]);
     }
     Ok(vec![SourceSpec { path: path.to_path_buf(), stream: None }])
