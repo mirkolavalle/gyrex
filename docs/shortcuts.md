@@ -1,0 +1,73 @@
+# Keyboard shortcuts
+
+[Manual](README.md) · previous: [Exporting](exporting.md) · next: [Settings](settings.md)
+
+The keys without <kbd>Ctrl</kbd> act on the player in the main window. While you are typing in a field they do
+nothing: click an empty area of the window first.
+
+## Playing
+
+| Key | Action |
+|---|---|
+| <kbd>Space</kbd> | Play or pause |
+| <kbd>←</kbd> <kbd>→</kbd> | Back or forward 5 seconds |
+| <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> | Back or forward 30 seconds |
+| <kbd>P</kbd> <kbd>N</kbd> | Previous or next video of the list |
+| <kbd>M</kbd> | Mute |
+
+## Looking around
+
+| Key | Action |
+|---|---|
+| <kbd>A</kbd> <kbd>D</kbd> | Turn left or right by 5° (15° with <kbd>Shift</kbd>) |
+| <kbd>W</kbd> <kbd>S</kbd> | Look up or down by 5° (15° with <kbd>Shift</kbd>) |
+| <kbd>+</kbd> <kbd>-</kbd> | Zoom in or out |
+| <kbd>Q</kbd> <kbd>E</kbd> | Tilt the picture by 1° (5° with <kbd>Shift</kbd>) |
+| <kbd>0</kbd> | Reset the view |
+
+## Picture
+
+| Key | Action |
+|---|---|
+| <kbd>G</kbd> | Stabilization: Off, Horizon, Locked |
+| <kbd>R</kbd> | Rolling shutter correction on or off |
+| <kbd>K</kbd> | Dynamic seam on or off |
+| <kbd>J</kbd> | Show or hide the area of the seam |
+
+## Keyframes and range
+
+| Key | Action |
+|---|---|
+| <kbd>F</kbd> | Add a keyframe, or update the one you are on |
+| <kbd>,</kbd> <kbd>.</kbd> | Previous or next keyframe |
+| <kbd>I</kbd> <kbd>O</kbd> | Start or end of the range to export |
+
+## Files and windows
+
+| Key | Action |
+|---|---|
+| <kbd>Ctrl</kbd>+<kbd>O</kbd> | Open a video |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Open a folder |
+| <kbd>Ctrl</kbd>+<kbd>I</kbd> | Import from the camera |
+| <kbd>Ctrl</kbd>+<kbd>E</kbd> | Export the range |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | Export the whole video |
+| <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings |
+| <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Quit |
+
+## Mouse
+
+| On | Gesture | Action |
+|---|---|---|
+| the view | drag | Look around |
+| the view | <kbd>Shift</kbd> + drag left or right | Tilt the picture |
+| the view | wheel | Zoom (finer with <kbd>Shift</kbd>) |
+| the timeline | click | Go to that point |
+| the timeline | drag | Search for a point |
+| the timeline | <kbd>Ctrl</kbd> + wheel | Zoom into the timeline |
+| the timeline | wheel, when zoomed in | Move along the video |
+| the timeline | right click | Menu for the range and the keyframes |
+| the thin bar above the timeline | click or drag | Move the visible part |
+| the thin bar above the timeline | double click | Show the whole video |
+| a keyframe | click | Go to it |
+| a keyframe | drag | Change its time |
+| a keyframe | right click | Menu to remove it or change its curve |

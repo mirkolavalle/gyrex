@@ -156,6 +156,12 @@ impl Keyframes {
         self.items.iter().rev().map(|k| k.time).find(|&kt| kt < t - margin)
     }
 
+    /// Whether going from `from` to `to` reaches or passes a keyframe (one exactly at `from` does
+    /// not count: it was already reached).
+    pub fn reached_between(&self, from: f64, to: f64) -> bool {
+        self.items.iter().any(|k| k.time > from && k.time <= to)
+    }
+
     /// Time of the first keyframe more than `margin` seconds after `t`.
     pub fn next_time(&self, t: f64, margin: f64) -> Option<f64> {
         self.items.iter().map(|k| k.time).find(|&kt| kt > t + margin)
@@ -292,6 +298,17 @@ mod test {
 
     fn near(a: f32, b: f32) {
         assert!((a - b).abs() < 1e-3, "{a} != {b}");
+    }
+
+    #[test]
+    fn reached_while_playing() {
+        let mut k = Keyframes::new();
+        assert!(!k.reached_between(0.0, 10.0));
+        k.set(5.0, Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 90.0 });
+        assert!(k.reached_between(4.98, 5.01));
+        assert!(k.reached_between(4.98, 5.0));
+        assert!(!k.reached_between(5.0, 5.03));
+        assert!(!k.reached_between(4.9, 4.98));
     }
 
     #[test]

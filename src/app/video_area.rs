@@ -61,7 +61,7 @@ impl Gyrex {
 
     /// To be called after a change made by hand (on the video or from a menu): it goes into
     /// the keyframe when paused on one (white diamond), otherwise it frees the view from the
-    /// keyframes until the next Play, jump or F.
+    /// keyframes until the next Play, jump or F, or until playback reaches a keyframe.
     pub(super) fn view_moved(&mut self) {
         let dragging = self.dragging.is_some();
         let Some(v) = self.video.as_mut().filter(|v| !v.keyframes.is_empty()) else { return };

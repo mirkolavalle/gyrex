@@ -93,7 +93,8 @@ pub struct Playback {
     pub color: ColorAdjust,
     color_unsaved: Option<Instant>,
     /// The view was moved by hand away from the keyframes (between two of them, or while
-    /// playing): it stays where the user put it until the next Play, jump or F.
+    /// playing): it stays where the user put it until the next Play, jump or F, or until playback
+    /// reaches a keyframe.
     pub free_view: bool,
 }
 
@@ -520,6 +521,10 @@ impl Playback {
         if let Some(f) = to_show {
             if let Err(e) = view360::show_picture(rs, self.slot, &f) {
                 eprintln!("{e}");
+            }
+            // a view moved by hand while playing lasts until the next keyframe, which takes over
+            if self.free_view && self.keyframes.reached_between(self.position, f.time()) {
+                self.free_view = false;
             }
             self.position = f.time();
             // if the measurement is still busy with the previous frame, this one is skipped

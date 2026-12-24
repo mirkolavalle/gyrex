@@ -3,7 +3,8 @@
 #
 #   packaging/build-deb.sh
 #
-# The package needs the FFmpeg version of the system it is built on.
+# The package needs the FFmpeg version of the system it is built on: the one for Debian has it in
+# its name. To build that one from another system: packaging/build-deb-debian.sh
 # Needs cargo-deb: cargo install cargo-deb
 set -euo pipefail
 
@@ -21,7 +22,9 @@ export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$repo=/gyrex --remap-path-p
 
 out=$CARGO_TARGET_DIR/debian
 rm -f "$out"/gyrex_*.deb "$out/SHA256SUMS"
-cargo deb --locked
+# shellcheck source=/dev/null
+revision=$(. /etc/os-release; [ "$ID" = debian ] && echo "1+deb$VERSION_ID" || echo 1)
+cargo deb --locked --deb-revision "$revision"
 
 cd "$out"
 deb=$(ls gyrex_*.deb)

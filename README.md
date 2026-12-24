@@ -8,9 +8,12 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.1.4), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.1.5), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
+
+**[Read the manual](docs/README.md)**: installing, importing, watching, keyframes, exporting, shortcuts and common
+problems.
 
 ![Gyrex showing a very wide, curved view of a dirt road from a 360° motorcycle video, with the video list, the color and stabilization panels, and the timeline with three keyframes](assets/screenshot.jpg)
 
@@ -68,70 +71,43 @@ same folder. If you have a camera or a mode that is not in the table, reports ar
 
 ## Install
 
-Both files are in the [latest release](https://github.com/mirkolavalle/gyrex/releases/latest), for
-x86_64. It works on X11 desktops: it is developed on one (Xfce). Wayland support is built in but has
-not been tried yet.
+The files are in the [latest release](https://github.com/mirkolavalle/gyrex/releases/latest), for
+x86_64. Gyrex works on X11 desktops; Wayland support is built in but has not been tried yet.
 
-### Ubuntu 24.04, Linux Mint 22: `.deb`
-
-Download the `.deb` and install it from the folder where you saved it:
+**Ubuntu 24.04, Linux Mint 22**: download the `.deb` and, from the folder where you saved it, run
 
 ```sh
-sudo apt install ./gyrex_0.1.4-1_amd64.deb
+sudo apt install ./gyrex_0.1.5-1_amd64.deb
 ```
 
-Gyrex then appears in the applications menu and opens `.insv` files with a double click. To remove it:
-`sudo apt remove gyrex`.
+**Debian 13** has a package of its own, installed in the same way: `gyrex_0.1.5-1+deb13_amd64.deb`.
 
-The package uses the system's FFmpeg 6.1, so it does not install on Debian or on Ubuntu releases with
-another FFmpeg version: there, use the AppImage.
-
-### Other distributions: AppImage
-
-One file of about 100 MB with FFmpeg inside, nothing to install. It needs a distribution as recent as
-Ubuntu 24.04 (glibc 2.39 or newer):
+**Other distributions as recent as Ubuntu 24.04** (glibc 2.39 or newer): download the AppImage and run
 
 ```sh
-chmod +x gyrex-0.1.4-x86_64.AppImage
-./gyrex-0.1.4-x86_64.AppImage
+chmod +x gyrex-0.1.5-x86_64.AppImage
+./gyrex-0.1.5-x86_64.AppImage
 ```
 
-It opens and plays a video on clean Debian 13, Fedora 45 and Arch Linux systems, tried in containers
-without a real graphics card. The drivers of the card (Vulkan, and VA-API or NVIDIA's) are those of
-the system.
+The [installation page of the manual](docs/installation.md) explains the rest: the libraries each one
+needs, the graphics drivers for Intel, AMD and NVIDIA, how to check that they work, and what to do if
+something goes wrong.
 
 ## Building
 
-Gyrex is developed on Ubuntu 24.04 (x86_64) with FFmpeg 6.1 and Rust 1.100. It needs a GPU with
-Vulkan drivers; so far it has been run on Intel graphics and on one NVIDIA card (T550, with NVIDIA's
-proprietary driver), not yet on AMD. With more than one card, choose which to use in the settings.
-
-Install Rust with [rustup](https://rustup.rs), then the libraries:
+Gyrex needs Rust, FFmpeg and ALSA. It builds on Ubuntu 24.04, Debian 13, Fedora 45 and Arch Linux; on
+Ubuntu, with Rust from [rustup](https://rustup.rs):
 
 ```sh
-sudo apt install pkg-config clang libavcodec-dev libavformat-dev libavutil-dev \
+sudo apt install git curl gcc pkg-config clang libavcodec-dev libavformat-dev libavutil-dev \
     libswscale-dev libswresample-dev libavfilter-dev libavdevice-dev libasound2-dev
+git clone https://github.com/mirkolavalle/gyrex.git
+cd gyrex
+cargo run --release
 ```
 
-From the project folder:
-
-```sh
-cargo run --release                  # start the app
-cargo run --release -- VIDEO.insv    # open a video, or a folder
-```
-
-To build and install a Debian/Ubuntu package, which also adds the menu entry and opens `.insv`
-files with a double click:
-
-```sh
-cargo install cargo-deb
-packaging/build-deb.sh
-sudo apt install ./target/package/debian/gyrex_0.1.4-1_amd64.deb
-```
-
-`packaging/build-appimage.sh` builds the AppImage; it needs
-[linuxdeploy](https://github.com/linuxdeploy/linuxdeploy) and
-[appimagetool](https://github.com/AppImage/appimagetool).
+The commands for the other distributions, and how to build a `.deb` or an AppImage, are in
+[Building from source](docs/installation.md#building-from-source).
 
 ## Controls
 
