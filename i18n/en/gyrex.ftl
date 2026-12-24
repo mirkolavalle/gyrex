@@ -346,6 +346,13 @@ import-show-folder = Show in the list
 settings-title = Settings
 # Name of this language, written in the language itself: it appears in the list of languages
 language-name = English
+settings-theme = Theme
+theme-classic = Classic
+theme-midnight = Midnight
+theme-graphite = Graphite
+theme-black = Black
+theme-dusk = Dusk
+theme-light = Light
 settings-language = Language
 settings-language-system = Same as the system
 settings-card = Graphics card

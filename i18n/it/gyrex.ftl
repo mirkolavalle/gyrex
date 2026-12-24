@@ -313,6 +313,13 @@ import-show-folder = Mostra nell'elenco
 
 settings-title = Impostazioni
 language-name = Italiano
+settings-theme = Tema
+theme-classic = Classico
+theme-midnight = Notte
+theme-graphite = Grafite
+theme-black = Nero
+theme-dusk = Tramonto
+theme-light = Chiaro
 settings-language = Lingua
 settings-language-system = Come il sistema
 settings-card = Scheda video

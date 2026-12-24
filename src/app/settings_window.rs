@@ -10,6 +10,7 @@ use crate::app::widgets::checkbox;
 use crate::i18n::Language;
 use crate::media::hwdecode::{self, Card};
 use crate::settings::Settings;
+use crate::theme::{self, Theme};
 use crate::tr;
 
 /// How often the memory of the cards is read again while the window is open.
@@ -81,6 +82,14 @@ impl Gyrex {
                         for l in Language::all() {
                             let label = l.label();
                             ui.selectable_value(&mut edited.language, l, label);
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.strong(tr!("settings-theme"));
+                    egui::ComboBox::from_id_salt("theme").selected_text(edited.theme.label()).show_ui(ui, |ui| {
+                        for t in Theme::ALL {
+                            ui.selectable_value(&mut edited.theme, t, t.label());
                         }
                     });
                 });
@@ -157,6 +166,9 @@ impl Gyrex {
         }
         if edited.language != self.settings.language {
             crate::i18n::select(&edited.language);
+        }
+        if edited.theme != self.settings.theme {
+            theme::apply(ctx, edited.theme);
         }
         self.note_settings(edited);
     }

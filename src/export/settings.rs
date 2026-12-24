@@ -247,7 +247,7 @@ impl ExportWindow {
         let path = self.output.display().to_string();
         ui.add(egui::Label::new(egui::RichText::new(&path).monospace()).truncate()).on_hover_text(&path);
         if self.output.exists() {
-            ui.colored_label(egui::Color32::YELLOW, format!("{}  {}", icons::WARNING, tr!("export-file-exists")));
+            ui.colored_label(crate::theme::colors().warning, format!("{}  {}", icons::WARNING, tr!("export-file-exists")));
         }
     }
 

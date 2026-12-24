@@ -316,7 +316,7 @@ impl ImportWindow {
         let size = egui::vec2(PREVIEW_WIDTH, PREVIEW_HEIGHT);
         let Some(p) = &mut self.preview else {
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-            ui.painter().rect_filled(rect, 6.0, egui::Color32::from_gray(28));
+            ui.painter().rect_filled(rect, 6.0, crate::theme::colors().deep);
             let (icon, text) = match &self.preview_error {
                 Some(e) => (icons::WARNING, tr!("import-preview-unavailable", error = e.as_str())),
                 None => (icons::EYE, tr!("import-preview-placeholder")),
@@ -494,7 +494,7 @@ impl ImportWindow {
     /// Videos of the source, newest first, with a checkbox each; summary and Import button.
     fn video_list(&mut self, ui: &mut egui::Ui, destination: Option<&Path>) {
         if let Some((_, Err(e))) = &self.list {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.colored_label(crate::theme::colors().error, e);
             return;
         }
         let total = self.entries().len();
@@ -502,7 +502,7 @@ impl ImportWindow {
             return;
         }
         if total == 0 {
-            ui.colored_label(egui::Color32::YELLOW, tr!("import-no-videos"));
+            ui.colored_label(crate::theme::colors().warning, tr!("import-no-videos"));
             return;
         }
 
@@ -626,7 +626,7 @@ impl ImportWindow {
             });
             if self.confirm_close {
                 ui.horizontal(|ui| {
-                    ui.colored_label(egui::Color32::YELLOW, tr!("import-stop-question"));
+                    ui.colored_label(crate::theme::colors().warning, tr!("import-stop-question"));
                     if ui.button(tr!("common-yes-stop")).clicked() {
                         c.cancel();
                         self.confirm_close = false;
@@ -658,7 +658,7 @@ impl ImportWindow {
             });
         });
         if let Some(e) = &self.copy_error {
-            ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.colored_label(crate::theme::colors().error, e);
         }
         if let Some((outcome, took)) = &self.last_copy {
             ui.horizontal(|ui| {
@@ -680,13 +680,13 @@ impl ImportWindow {
                         if *repaired > 0 {
                             text += &format!(" · {}", tr!("import-done-repaired", files = repaired.to_owned()));
                         }
-                        ui.colored_label(egui::Color32::LIGHT_GREEN, text);
+                        ui.colored_label(crate::theme::colors().ok, text);
                     }
                     Outcome::Cancelled { copied } => {
-                        ui.colored_label(egui::Color32::YELLOW, tr!("import-cancelled", copied = copied.to_owned()));
+                        ui.colored_label(crate::theme::colors().warning, tr!("import-cancelled", copied = copied.to_owned()));
                     }
                     Outcome::Failed(e) => {
-                        ui.colored_label(egui::Color32::LIGHT_RED, tr!("import-failed", error = e.as_str()));
+                        ui.colored_label(crate::theme::colors().error, tr!("import-failed", error = e.as_str()));
                     }
                 }
                 if !matches!(outcome, Outcome::Failed(_) | Outcome::Cancelled { copied: 0 })

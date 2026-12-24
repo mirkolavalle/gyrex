@@ -17,10 +17,6 @@ const DIAMOND_HOVER: f32 = 7.5;
 /// keyframe lands on the first frame at or after its time, up to one frame later.
 pub const HERE: f64 = 0.04;
 
-/// Colour of the reframing keyframes: mint/teal, distinct from the amber range and from the
-/// blue of selections.
-pub const KEYFRAME_COLOR: egui::Color32 = egui::Color32::from_rgb(90, 225, 200);
-
 const CURVES: [Curve; 10] = [
     Curve::Smooth,
     Curve::Linear,
@@ -154,7 +150,7 @@ impl Lane {
     /// the video.
     pub fn draw(&self, ui: &egui::Ui, lane: egui::Rect, scale: &Scale, keyframes: &Keyframes, shown: f64) {
         let painter = ui.painter_at(lane);
-        painter.rect_filled(lane, 3.0, egui::Color32::from_gray(26));
+        painter.rect_filled(lane, 3.0, crate::theme::colors().lane);
         for pair in keyframes.as_slice().windows(2) {
             let (xa, xb) = (scale.x_of(pair[0].time), scale.x_of(pair[1].time));
             if xb >= lane.left() && xa <= lane.right() {
@@ -177,13 +173,14 @@ impl Lane {
 
 /// Thin line between two keyframes: dashed = hard cut, brighter and thicker = continuous.
 fn draw_segment(painter: &egui::Painter, points: [egui::Pos2; 2], curve: Curve) {
-    let thin = egui::Stroke::new(1.5, KEYFRAME_COLOR.gamma_multiply(0.55));
+    let color = crate::theme::colors().keyframe;
+    let thin = egui::Stroke::new(1.5, color.gamma_multiply(0.55));
     match curve {
         Curve::Cut => {
             painter.extend(egui::Shape::dashed_line(&points, thin, 4.0, 3.0));
         }
         Curve::Continuous | Curve::ContinuousElastic => {
-            painter.line_segment(points, egui::Stroke::new(2.5, KEYFRAME_COLOR.gamma_multiply(0.9)));
+            painter.line_segment(points, egui::Stroke::new(2.5, color.gamma_multiply(0.9)));
         }
         _ => {
             painter.line_segment(points, thin);
@@ -194,7 +191,7 @@ fn draw_segment(painter: &egui::Painter, points: [egui::Pos2; 2], curve: Curve) 
 /// A white fill = the position is on that keyframe.
 fn draw_diamond(painter: &egui::Painter, center: egui::Pos2, active: bool, on_it: bool) {
     let h = if active { DIAMOND_HOVER } else { DIAMOND };
-    let fill = if on_it { egui::Color32::WHITE } else { KEYFRAME_COLOR };
+    let fill = if on_it { egui::Color32::WHITE } else { crate::theme::colors().keyframe };
     let corners = [egui::vec2(-h, 0.0), egui::vec2(0.0, -h), egui::vec2(h, 0.0), egui::vec2(0.0, h)];
     painter.add(egui::Shape::convex_polygon(
         corners.map(|c| center + c).to_vec(),

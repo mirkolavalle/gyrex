@@ -4,7 +4,6 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::Gyrex;
-use super::timeline::KEYFRAME_COLOR;
 use super::widgets::checkbox;
 use crate::export::Aspect;
 use crate::gpu::projection::shown_angle;
@@ -36,9 +35,10 @@ impl Gyrex {
     /// Small floating panel at the top right: stabilization, shape of the view, stitching.
     fn settings_panel(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         let Some(v) = &self.video else { return };
+        let colors = crate::theme::colors();
         let panel_frame = egui::Frame::new()
-            .fill(egui::Color32::from_rgba_unmultiplied(20, 22, 27, 220))
-            .stroke(egui::Stroke::new(1.0, egui::Color32::from_white_alpha(26)))
+            .fill(colors.window.gamma_multiply(0.94))
+            .stroke(egui::Stroke::new(1.0, colors.line))
             .corner_radius(10.0)
             .inner_margin(egui::Margin::symmetric(12, 10));
         egui::Area::new(egui::Id::unique("view settings"))
@@ -128,7 +128,7 @@ fn information_strip(ui: &egui::Ui, rect: egui::Rect, v: &Playback, view: &View,
     let format = |color| egui::TextFormat { font_id: egui::FontId::proportional(13.0), color, ..Default::default() };
     job.append(&info, 0.0, format(egui::Color32::from_gray(210)));
     if keyframes {
-        job.append(icons::DIAMOND, 0.0, format(KEYFRAME_COLOR));
+        job.append(icons::DIAMOND, 0.0, format(crate::theme::colors().keyframe));
         job.append(&after, 0.0, format(egui::Color32::from_gray(210)));
     }
     let galley = painter.layout_job(job);

@@ -8,11 +8,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::Language;
 use crate::insta360::stabilization::Mode;
+use crate::theme::Theme;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub language: Language,
+    /// Colours of the interface.
+    pub theme: Theme,
     /// Folder shown in the library at the last exit.
     pub last_folder: Option<PathBuf>,
     /// Video open at the last exit (reopened from the beginning).
@@ -45,6 +48,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             language: Language::default(),
+            theme: Theme::default(),
             last_folder: None,
             last_video: None,
             reopen_last: true,
@@ -75,10 +79,11 @@ impl Settings {
     }
 
     /// Puts the viewing preferences and the startup options back to their defaults;
-    /// language, graphics card and paths (import destination, last folder and video) stay as they are.
+    /// language, theme, graphics card and paths (import destination, last folder and video) stay as they are.
     pub fn reset_preferences(&mut self) {
         *self = Self {
             language: std::mem::take(&mut self.language),
+            theme: self.theme,
             last_folder: self.last_folder.take(),
             last_video: self.last_video.take(),
             import_destination: self.import_destination.take(),

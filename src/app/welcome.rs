@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2, epaint};
 
-use crate::tr;
+use crate::{theme, tr};
 
 /// What the user chose on the start screen.
 pub enum Choice {
@@ -12,40 +12,34 @@ pub enum Choice {
     OpenFolder,
 }
 
-const BACKGROUND: Color32 = Color32::from_rgb(0x0e, 0x0f, 0x12);
-const GLOW: Color32 = Color32::from_rgb(0x1a, 0x1d, 0x24);
-const TEXT: Color32 = Color32::from_rgb(0xe9, 0xea, 0xee);
-const MUTED: Color32 = Color32::from_rgb(0x9a, 0x9e, 0xa8);
-const ACCENT: Color32 = Color32::from_rgb(0x4f, 0x9c, 0xff);
-const LINE: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
-
 /// Draws the start screen in the available space. `hovering`: files are being dragged
 /// over the window (the box lights up).
 pub fn show(ui: &mut egui::Ui, hovering: bool) -> Option<Choice> {
+    let colors = theme::colors();
     let rect = ui.max_rect();
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, BACKGROUND);
+    painter.rect_filled(rect, 0.0, colors.start);
     painter.add(radial_glow(rect));
 
     // the box in the middle
     let size = Vec2::new(540.0_f32.min(rect.width() - 40.0), 250.0);
     let frame = Rect::from_center_size(rect.center(), size);
     if hovering {
-        painter.rect_filled(frame, 18.0, ACCENT.gamma_multiply(0.16));
+        painter.rect_filled(frame, 18.0, colors.start_accent.gamma_multiply(0.16));
     }
-    let border = if hovering { ACCENT } else { LINE };
+    let border = if hovering { colors.start_accent } else { colors.start_line };
     painter.extend(egui::Shape::dashed_line(&rounded_rect_path(frame, 18.0), Stroke::new(1.5, border), 7.0, 5.0));
 
     let mut choice = None;
     let inner = frame.shrink2(Vec2::new(40.0, 36.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         ui.vertical_centered(|ui| {
-            ui.label(egui::RichText::new("Gyrex").size(24.0).strong().color(TEXT));
+            ui.label(egui::RichText::new("Gyrex").size(24.0).strong().color(colors.start_text));
             ui.add_space(10.0);
             ui.label(
                 egui::RichText::new(tr!("welcome-intro"))
                 .size(14.0)
-                .color(MUTED),
+                .color(colors.start_weak),
             );
             ui.add_space(26.0);
             // two buttons side by side, centered
@@ -58,15 +52,15 @@ pub fn show(ui: &mut egui::Ui, hovering: bool) -> Option<Choice> {
                 |ui| {
                     ui.spacing_mut().item_spacing.x = spacing;
                     let open = egui::Button::new(egui::RichText::new(format!("{}  {}", egui_phosphor::regular::FILE_VIDEO, tr!("menu-file-open-video"))).strong().size(15.0).color(Color32::WHITE))
-                        .fill(ACCENT)
+                        .fill(colors.start_accent)
                         .corner_radius(8.0)
                         .min_size(button_size);
                     if ui.add(open).on_hover_text(tr!("welcome-open-file-shortcut")).clicked() {
                         choice = Some(Choice::OpenFile);
                     }
-                    let folder = egui::Button::new(egui::RichText::new(format!("{}  {}", egui_phosphor::regular::FOLDER_OPEN, tr!("menu-file-open-folder"))).size(15.0).color(TEXT))
+                    let folder = egui::Button::new(egui::RichText::new(format!("{}  {}", egui_phosphor::regular::FOLDER_OPEN, tr!("menu-file-open-folder"))).size(15.0).color(colors.start_text))
                         .fill(Color32::TRANSPARENT)
-                        .stroke(Stroke::new(1.0, LINE))
+                        .stroke(Stroke::new(1.0, colors.start_line))
                         .corner_radius(8.0)
                         .min_size(button_size);
                     if ui.add(folder).on_hover_text(tr!("welcome-open-folder-shortcut")).clicked() {
@@ -82,34 +76,36 @@ pub fn show(ui: &mut egui::Ui, hovering: bool) -> Option<Choice> {
 /// Shown when a folder is open but no video yet: only a hint, on the same background.
 /// Dragging files over the window still lights the screen up.
 pub fn hint(ui: &mut egui::Ui, hovering: bool) {
+    let colors = theme::colors();
     let rect = ui.max_rect();
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, BACKGROUND);
+    painter.rect_filled(rect, 0.0, colors.start);
     painter.add(radial_glow(rect));
     if hovering {
-        painter.rect_filled(rect.shrink(12.0), 18.0, ACCENT.gamma_multiply(0.16));
+        painter.rect_filled(rect.shrink(12.0), 18.0, colors.start_accent.gamma_multiply(0.16));
     }
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         tr!("welcome-pick-video"),
         egui::FontId::proportional(16.0),
-        MUTED,
+        colors.start_weak,
     );
 }
 
 /// Soft light in the middle that fades into the background (as the web player's
 /// radial gradient), drawn as a fan of triangles.
 fn radial_glow(rect: Rect) -> egui::Shape {
+    let colors = theme::colors();
     let mut mesh = epaint::Mesh::default();
     let center = rect.center();
     let radius = rect.size() * 0.6;
-    mesh.colored_vertex(center, GLOW);
+    mesh.colored_vertex(center, colors.start_glow);
     const STEPS: u32 = 72;
     for i in 0..=STEPS {
         let angle = i as f32 / STEPS as f32 * std::f32::consts::TAU;
         let p = center + Vec2::new(angle.cos() * radius.x, angle.sin() * radius.y);
-        mesh.colored_vertex(p, BACKGROUND);
+        mesh.colored_vertex(p, colors.start);
         if i > 0 {
             mesh.add_triangle(0, i, i + 1);
         }

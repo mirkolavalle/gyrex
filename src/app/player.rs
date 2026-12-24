@@ -81,7 +81,7 @@ impl Gyrex {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             volume_controls(ui, &mut self.volume, &mut self.muted);
             if let Some(warning) = &v.audio_warning {
-                ui.colored_label(egui::Color32::YELLOW, format!("{}  {}", icons::WARNING, tr!("player-no-audio"))).on_hover_text(warning);
+                ui.colored_label(crate::theme::colors().warning, format!("{}  {}", icons::WARNING, tr!("player-no-audio"))).on_hover_text(warning);
             }
             ui.separator();
             timeline_zoom_buttons(ui, v, duration);
@@ -204,7 +204,7 @@ fn time_and_range(ui: &mut egui::Ui, v: &Playback, shown: f64, duration: f64, as
     if let Some((a, b)) = v.range() {
         ui.add_space(16.0);
         ui.colored_label(
-            timeline::RANGE_COLOR,
+            crate::theme::colors().range_text,
             tr!("player-range", start = format_time(a), arrow = icons::ARROW_RIGHT, end = format_time(b), length = format_time(b - a)),
         )
         .on_hover_text(tr!("player-range-hint"));

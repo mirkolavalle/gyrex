@@ -11,6 +11,7 @@ mod media;
 mod playback;
 mod reframe;
 mod settings;
+mod theme;
 
 use eframe::egui;
 use gpu::view360;
@@ -54,6 +55,7 @@ fn main() -> eframe::Result {
             let mut fonts = egui::FontDefinitions::default();
             egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
             cc.egui_ctx.set_fonts(fonts);
+            theme::apply(&cc.egui_ctx, settings.theme);
             let rs = cc.wgpu_render_state.as_ref().ok_or("wgpu not available")?;
             view360::init(rs);
             Ok(Box::new(app::Gyrex::new(settings, open_at_start)))

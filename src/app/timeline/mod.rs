@@ -18,8 +18,7 @@ use eframe::egui;
 use crate::reframe::Keyframes;
 
 pub use filmstrip::Filmstrip;
-pub use keyframes::{HERE, KEYFRAME_COLOR};
-pub use range::RANGE_COLOR;
+pub use keyframes::HERE;
 pub use zoom::Zoom;
 
 /// Heights: overview bar, gap, strip of thumbnails.

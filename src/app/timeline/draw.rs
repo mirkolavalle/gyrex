@@ -3,17 +3,18 @@
 use eframe::egui;
 
 use super::filmstrip::{Filmstrip, THUMB, key};
-use super::{RANGE_COLOR, Scale};
+use super::Scale;
 use crate::playback::format_time;
+use crate::theme;
 
 /// The overview bar: the whole video, with the visible part, the range and the position.
 pub(super) fn overview(ui: &egui::Ui, rect: egui::Rect, scale: &Scale, shown: f64, range: Option<(f64, f64)>) {
     let painter = ui.painter_at(rect);
     let x_of = |t: f64| rect.left() + (t / scale.duration) as f32 * rect.width();
-    painter.rect_filled(rect, 3.0, egui::Color32::from_gray(32));
+    painter.rect_filled(rect, 3.0, theme::colors().track);
     if let Some((a, b)) = range {
         let band = egui::Rect::from_x_y_ranges(x_of(a)..=x_of(b).max(x_of(a) + 1.0), rect.y_range());
-        painter.rect_filled(band, 0.0, RANGE_COLOR.gamma_multiply(0.6));
+        painter.rect_filled(band, 0.0, theme::colors().range.gamma_multiply(0.6));
     }
     let visible = egui::Rect::from_x_y_ranges(x_of(scale.start)..=x_of(scale.start + scale.length), rect.y_range());
     painter.rect(
@@ -29,7 +30,7 @@ pub(super) fn overview(ui: &egui::Ui, rect: egui::Rect, scale: &Scale, shown: f6
 /// One tile per thumbnail width; the missing ones are asked to the thread, from the centre.
 pub(super) fn thumbnails(ui: &egui::Ui, scale: &Scale, filmstrip: Option<&Filmstrip>) {
     let painter = ui.painter_at(scale.strip);
-    painter.rect_filled(scale.strip, 4.0, egui::Color32::from_gray(22));
+    painter.rect_filled(scale.strip, 4.0, theme::colors().strip);
     let tiles_rect = scale.strip.shrink2(egui::vec2(0.0, 3.0));
     let tile_width = tiles_rect.height() * THUMB[0] as f32 / THUMB[1] as f32;
     let tiles = (tiles_rect.width() / tile_width).ceil() as usize;
@@ -50,7 +51,7 @@ pub(super) fn thumbnails(ui: &egui::Ui, scale: &Scale, filmstrip: Option<&Filmst
                 painter.image(texture.id(), tile.shrink(0.5), uv, egui::Color32::WHITE);
             }
             None => {
-                painter.rect_filled(tile.shrink(0.5), 0.0, egui::Color32::from_gray(40));
+                painter.rect_filled(tile.shrink(0.5), 0.0, theme::colors().placeholder);
             }
         }
     }

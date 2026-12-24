@@ -8,6 +8,7 @@ nothing to confirm.
 ![The Settings window](images/settings.png)
 
 - [Language](#language)
+- [Theme](#theme)
 - [Graphics card](#graphics-card)
 - [On startup](#on-startup)
 - [Import](#import)
@@ -18,6 +19,22 @@ nothing to confirm.
 
 English and Italian. **Same as the system** follows the language of your desktop, and uses English if Gyrex does
 not have it. The interface changes immediately.
+
+## Theme
+
+The colors of the interface. The change is immediate.
+
+| Theme | Look |
+|---|---|
+| **Graphite** | soft dark gray; the one you get at first |
+| **Midnight** | dark blue |
+| **Classic** | neutral dark gray, the look of Gyrex up to version 0.1.5 |
+| **Black** | as little light as possible around the video |
+| **Dusk** | warm brown and orange |
+| **Light** | dark text on a light background |
+
+The timeline, the information strip and the zoom slider stay dark in every theme, to be readable on any picture. The theme
+does not change the colors of your videos: for those see [Colors](watching.md#colors).
 
 ## Graphics card
 
@@ -45,8 +62,8 @@ If the chosen card is no longer there, or does not work, Gyrex goes back to the 
 
 ## Restore defaults
 
-Puts back the viewing preferences, the export speed and the startup options, after asking for confirmation. Language, graphics card
-and destination folder are kept, and so are your keyframes and color adjustments.
+Puts back the viewing preferences, the export speed and the startup options, after asking for confirmation. Language, theme, graphics
+card and destination folder are kept, and so are your keyframes and color adjustments.
 
 ## Where Gyrex keeps its files
 

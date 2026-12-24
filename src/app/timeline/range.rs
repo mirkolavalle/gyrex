@@ -4,9 +4,6 @@ use eframe::egui;
 
 use super::{Interaction, Scale};
 
-/// Colour of the export range (I/O), distinct from the blue of selections.
-pub const RANGE_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 170, 40);
-
 /// One end of the range, when it is in the visible part.
 pub(super) struct Handle {
     x: f32,
@@ -66,7 +63,7 @@ pub(super) fn draw_band(ui: &egui::Ui, scale: &Scale, (a, b): (f64, f64)) {
     painter.rect_filled(egui::Rect::from_x_y_ranges(xb..=strip.right(), strip.y_range()), 0.0, shade);
     if xa < xb {
         let band = egui::Rect::from_x_y_ranges(xa..=xb, strip.top()..=strip.top() + 4.0);
-        painter.rect_filled(band, 0.0, RANGE_COLOR);
+        painter.rect_filled(band, 0.0, crate::theme::colors().range);
     }
 }
 
@@ -78,11 +75,11 @@ pub(super) fn draw_handles(ui: &egui::Ui, scale: &Scale, handles: &[Handle]) {
         let x = handle.x;
         let (width, wing) = if handle.active { (4.0, 12.0) } else { (3.0, 9.0) };
         let bar = egui::Rect::from_x_y_ranges((x - width / 2.0)..=(x + width / 2.0), strip.y_range());
-        painter.rect_filled(bar, 1.0, RANGE_COLOR);
+        painter.rect_filled(bar, 1.0, crate::theme::colors().range);
         for y in [strip.top(), strip.bottom() - width] {
             let tip = x + handle.inward() * wing;
             let flag = egui::Rect::from_x_y_ranges(x.min(tip)..=x.max(tip), y..=y + width);
-            painter.rect_filled(flag, 1.0, RANGE_COLOR);
+            painter.rect_filled(flag, 1.0, crate::theme::colors().range);
         }
     }
 }

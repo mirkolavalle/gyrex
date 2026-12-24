@@ -8,7 +8,7 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.1.5), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.1.6), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
@@ -37,6 +37,7 @@ problems.
   - H.264 or H.265, on the CPU (x264/x265) or on the GPU (VAAPI on Intel and AMD, NVENC on NVIDIA).
 - **Import** from the camera over USB or from its microSD card, with thumbnails and a 360° preview;
   videos you already have are skipped.
+- **Six color themes** for the interface, five dark and one light.
 
 The export uses the same shader as the player, so what you see is what you get.
 
@@ -77,20 +78,36 @@ x86_64. Gyrex works on X11 desktops; Wayland support is built in but has not bee
 **Ubuntu 24.04, Linux Mint 22**: download the `.deb` and, from the folder where you saved it, run
 
 ```sh
-sudo apt install ./gyrex_0.1.5-1_amd64.deb
+sudo apt install ./gyrex_0.1.6-1_amd64.deb
 ```
 
-**Debian 13** has a package of its own, installed in the same way: `gyrex_0.1.5-1+deb13_amd64.deb`.
+**Debian 13** has a package of its own, installed in the same way: `gyrex_0.1.6-1+deb13_amd64.deb`.
+
+With both, `apt` also installs the libraries that Gyrex needs.
 
 **Other distributions as recent as Ubuntu 24.04** (glibc 2.39 or newer): download the AppImage and run
 
 ```sh
-chmod +x gyrex-0.1.5-x86_64.AppImage
-./gyrex-0.1.5-x86_64.AppImage
+chmod +x gyrex-0.1.6-x86_64.AppImage
+./gyrex-0.1.6-x86_64.AppImage
 ```
 
-The [installation page of the manual](docs/installation.md) explains the rest: the libraries each one
-needs, the graphics drivers for Intel, AMD and NVIDIA, how to check that they work, and what to do if
+FFmpeg is inside. The few libraries it takes from the system are already there on most desktops; if it
+does not start, install them:
+
+```sh
+# Fedora
+sudo dnf install alsa-lib libdrm libX11 libX11-xcb libxcb libwayland-client fontconfig freetype expat
+
+# Arch Linux
+sudo pacman -S --needed alsa-lib libdrm libx11 libxcb wayland fontconfig freetype2 expat
+
+# Debian, Ubuntu
+sudo apt install libasound2t64 libdrm2 libx11-6 libxcb1 libwayland-client0 libfontconfig1 libfreetype6 libexpat1
+```
+
+The [installation page of the manual](docs/installation.md) explains the rest: what each library is
+for, the graphics drivers for Intel, AMD and NVIDIA, how to check that they work, and what to do if
 something goes wrong.
 
 ## Building

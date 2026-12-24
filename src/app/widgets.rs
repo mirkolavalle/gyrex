@@ -24,6 +24,16 @@ pub fn checkbox<'a>(ui: &mut egui::Ui, checked: &'a mut bool, text: impl egui::I
     ui.scope(|ui| {
         if *checked {
             let blue = ui.visuals().selection.bg_fill;
+            let tick = ui.visuals().selection.stroke.color;
+            if !ui.visuals().dark_mode {
+                // the tick and the text share one colour: light on the box, dark beside it
+                let text = ui.visuals().widgets.inactive.fg_stroke.color;
+                ui.visuals_mut().override_text_color = Some(text);
+                let w = &mut ui.visuals_mut().widgets;
+                for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+                    v.fg_stroke.color = tick;
+                }
+            }
             let w = &mut ui.visuals_mut().widgets;
             for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
                 v.bg_fill = blue;
@@ -64,7 +74,7 @@ pub fn library_row(
         Some(t) => egui::Image::new(t).corner_radius(3.0).paint_at(ui, thumb_rect),
         // grey box while the thumbnail is not ready yet
         None => {
-            painter.rect_filled(thumb_rect, 3.0, egui::Color32::from_gray(45));
+            painter.rect_filled(thumb_rect, 3.0, crate::theme::colors().placeholder);
         }
     }
 

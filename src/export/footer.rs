@@ -62,7 +62,7 @@ impl ExportWindow {
     /// "Stop the export?": yes also closes the window.
     fn stop_question(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.colored_label(egui::Color32::YELLOW, tr!("export-stop-question"));
+            ui.colored_label(crate::theme::colors().warning, tr!("export-stop-question"));
             let stop = ui.button(tr!("common-yes-stop")).clicked();
             if ui.button(tr!("common-no")).clicked() {
                 self.confirm_close = false;
@@ -79,24 +79,24 @@ impl ExportWindow {
     /// How the last export ended, or why it did not start.
     fn export_result(&self, ui: &mut egui::Ui) {
         if let Some(e) = &self.start_error {
-            ui.colored_label(egui::Color32::LIGHT_RED, format!("{}  {e}", icons::WARNING));
+            ui.colored_label(crate::theme::colors().error, format!("{}  {e}", icons::WARNING));
         }
         match &self.last_outcome {
             Some(Outcome::Completed { bytes, elapsed }) => {
                 let name = self.output.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let done = tr!("export-done", name = name, size = format_size(*bytes), time = format_time(elapsed.as_secs_f64()));
-                let text = egui::RichText::new(format!("{}  {done}", icons::CHECK_CIRCLE)).color(egui::Color32::LIGHT_GREEN);
+                let text = egui::RichText::new(format!("{}  {done}", icons::CHECK_CIRCLE)).color(crate::theme::colors().ok);
                 ui.add(egui::Label::new(text).truncate());
                 if ui.button(format!("{}  {}", icons::PLAY, tr!("export-open"))).clicked() {
                     open_with_system(&self.output);
                 }
             }
             Some(Outcome::Cancelled) => {
-                ui.colored_label(egui::Color32::YELLOW, format!("{}  {}", icons::WARNING, tr!("export-cancelled")));
+                ui.colored_label(crate::theme::colors().warning, format!("{}  {}", icons::WARNING, tr!("export-cancelled")));
             }
             Some(Outcome::Failed(e)) => {
                 let text = format!("{}  {}", icons::WARNING, tr!("export-failed", error = e.as_str()));
-                ui.add(egui::Label::new(egui::RichText::new(text).color(egui::Color32::LIGHT_RED)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(text).color(crate::theme::colors().error)).wrap());
             }
             None => {}
         }

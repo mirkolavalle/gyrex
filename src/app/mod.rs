@@ -347,7 +347,7 @@ impl Gyrex {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
-                ui.colored_label(egui::Color32::YELLOW, tr!("app-clear-keyframes-question", count = count));
+                ui.colored_label(crate::theme::colors().warning, tr!("app-clear-keyframes-question", count = count));
                 ui.horizontal(|ui| {
                     if ui.button(tr!("app-clear-keyframes-yes")).clicked() {
                         clear = true;
@@ -423,7 +423,7 @@ impl Gyrex {
     fn error_panel(&self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error {
             egui::Panel::bottom("error").show(ui, |ui| {
-                ui.colored_label(egui::Color32::LIGHT_RED, error);
+                ui.colored_label(crate::theme::colors().error, error);
             });
         }
     }
