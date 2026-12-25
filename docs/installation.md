@@ -128,7 +128,9 @@ To open a video or a folder directly, add its path:
 
 FFmpeg, x264, x265 and most other libraries are inside. A few must be those of your system, because
 they work together with its drivers, its windows and its sound: ALSA, libdrm, X11, Wayland, fontconfig
-and FreeType. Any desktop has them. On a minimal system, this installs them:
+and FreeType. Most desktops already have them. On a minimal system one may be missing: Gyrex does not
+start, and the terminal names it, for example `error while loading shared libraries: libasound.so.2`
+(ALSA, the sound library). This installs them all:
 
 **Debian 13**
 

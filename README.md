@@ -99,8 +99,9 @@ chmod +x gyrex-0.1.8-x86_64.AppImage
 ./gyrex-0.1.8-x86_64.AppImage
 ```
 
-FFmpeg is inside. The few libraries it takes from the system are already there on most desktops; if it
-does not start, install them:
+FFmpeg is inside. The few libraries it takes from the system are already there on most desktops. If one
+is missing, Gyrex does not start and the terminal names it, for example `error while loading shared
+libraries: libasound.so.2` (ALSA, the sound library). This installs them all:
 
 ```sh
 # Fedora
