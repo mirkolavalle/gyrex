@@ -31,12 +31,16 @@ impl Gyrex {
         if let Some(t) = asked.seek_to {
             self.seek(t, ctx, frame);
         }
-        if asked.toggle_play && !exporting {
+        if asked.toggle_play && !exporting && !self.stop_waiting() {
             self.toggle_play(ctx, frame);
         }
     }
 
     fn run(&mut self, command: Command, seek_to: &mut Option<f64>, ctx: &egui::Context, frame: &eframe::Frame) {
+        // these work on the keyframes: first those of the subject being followed
+        if matches!(command, Command::Export(_) | Command::AddKeyframe | Command::RemoveKeyframeHere | Command::ClearKeyframes) {
+            self.end_follow(None);
+        }
         match command {
             Command::OpenFile => self.pick_file(ctx, frame),
             Command::OpenFolder => self.pick_folder(ctx),
@@ -54,6 +58,15 @@ impl Gyrex {
                     *seek_to = v.keyframes.next_time(v.position, timeline::HERE).or(*seek_to);
                 }
             }
+            Command::Follow => self.toggle_follow(),
+            Command::FollowFrom(t) => {
+                let shown = self.video.as_ref().map_or(t, |v| v.position);
+                self.end_follow(Some(t.min(shown)));
+                self.choose_subject();
+                *seek_to = Some(t);
+            }
+            Command::EndFollow(t) => self.end_follow(Some(t)),
+            Command::RemoveFollowed(t) => self.remove_followed(t),
             Command::ClearKeyframes => self.confirm_clear_keyframes = true,
             Command::Settings => self.settings_window = true,
             Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),

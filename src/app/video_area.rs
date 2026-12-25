@@ -3,6 +3,7 @@
 use eframe::egui;
 
 use super::menu::Command;
+use super::follow::Follow;
 use super::{Asked, Gyrex, overlays, welcome};
 use crate::gpu::view360;
 use crate::insta360::seam;
@@ -36,22 +37,29 @@ impl Gyrex {
         let before = Framing::from_view(&self.view);
         let correction = self.video.as_ref().map_or(Correction::NONE, |v| v.correction(self.stabilize, self.rolling_shutter));
         let seam_shifts = self.video.as_ref().map_or([seam::Shift::default(); seam::SECTORS], |v| v.seam_shifts);
+        let drawing = self.is_drawing(ui);
         // mouse, wheel and view keys act inside `view360::show`
-        let response = view360::show(ui, view360::Slot::Main, &mut self.view, self.view_aspect, correction, seam_shifts);
+        let response = view360::show(ui, view360::Slot::Main, &mut self.view, self.view_aspect, correction, seam_shifts, drawing);
         if Framing::from_view(&self.view) != before {
             self.view_moved();
         }
-        if response.double_clicked() {
+        self.follow_overlay(ui, &response);
+        if response.double_clicked() && !self.is_choosing() {
             asked.toggle_play = true;
         }
         self.video_overlays(ui, response.rect);
         self.camera_badge(ui, overlays::strip_rect(response.rect));
     }
 
-    /// With keyframes the view shows their framing at the time shown (also while dragging
+    /// While a subject is followed the view is on it. With keyframes the view shows their framing at the time shown (also while dragging
     /// the timeline), unless it was moved by hand.
     fn follow_keyframes(&mut self) {
-        if let Some(v) = &self.video
+        let shown = self.dragging.or(self.video.as_ref().map(|v| v.position));
+        if let Some(Follow::Following { job, .. }) = &self.follow
+            && let Some(f) = shown.and_then(|t| job.framing_at(t))
+        {
+            f.apply_to(&mut self.view);
+        } else if let Some(v) = &self.video
             && !v.free_view
             && let Some(f) = v.keyframes.framing_at(self.dragging.unwrap_or(v.position))
         {
@@ -62,8 +70,16 @@ impl Gyrex {
     /// To be called after a change made by hand (on the video or from a menu): it goes into
     /// the keyframe when paused on one (white diamond), otherwise it frees the view from the
     /// keyframes until the next Play, jump or F, or until playback reaches a keyframe.
+    /// While a subject is followed only zoom and roll change, for the whole stretch.
     pub(super) fn view_moved(&mut self) {
-        let dragging = self.dragging.is_some();
+        if let (Some(Follow::Following { job, .. }), Some(v)) = (&mut self.follow, &self.video)
+            && job.contains(v.position)
+        {
+            (job.framing.roll, job.framing.fov) = (self.view.roll, self.view.fov);
+            return;
+        }
+        // while choosing a subject the view is only turned to find it
+        let dragging = self.dragging.is_some() || self.is_choosing();
         let Some(v) = self.video.as_mut().filter(|v| !v.keyframes.is_empty()) else { return };
         match v.keyframe_here().filter(|_| !dragging && !v.is_playing()) {
             Some(t) => {

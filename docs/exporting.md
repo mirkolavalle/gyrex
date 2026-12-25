@@ -1,6 +1,6 @@
 # Exporting
 
-[Manual](README.md) · previous: [Keyframes](keyframes.md) · next: [Keyboard shortcuts](shortcuts.md)
+[Manual](README.md) · previous: [Following a subject](following.md) · next: [Keyboard shortcuts](shortcuts.md)
 
 - [360° or flat?](#360-or-flat)
 - [Choosing the part to export](#choosing-the-part-to-export)

@@ -1,24 +1,25 @@
 //! Reading of `.insv` videos with ffmpeg, one step per file:
 //! `layout` finds where the images of the two lenses are, `source` opens one stream with its
-//! decoder, `reader` (all the frames in order) and `keyframes` (single ones) deliver `frame`s,
+//! decoder, `reader` (all the frames in order) and `stills` (single ones) deliver `frame`s,
 //! which `convert` prepares.
 
 mod convert;
 #[cfg(test)]
 pub mod faults;
 mod frame;
-mod keyframes;
 mod layout;
+mod pace;
 mod reader;
 mod source;
+mod stills;
 
 use ffmpeg_next as ffmpeg;
 
 pub use frame::{CardPicture, Frame, Picture};
-pub use keyframes::KeyframeReader;
 pub use layout::proxy;
 pub use reader::{Next, SteadyReader, VideoReader};
 pub use source::Hardware;
+pub use stills::StillReader;
 
 /// Initializes ffmpeg (must be called once at startup).
 pub fn init() -> Result<(), ffmpeg::Error> {

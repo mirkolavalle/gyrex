@@ -5,5 +5,6 @@ pub(crate) mod background;
 pub(crate) mod hwdecode;
 pub(crate) mod library;
 pub(crate) mod memory;
+pub(crate) mod stuck;
 pub(crate) mod thumbnail;
 pub(crate) mod video;

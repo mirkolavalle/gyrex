@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::media::video::{Frame, KeyframeReader};
+use crate::media::video::{Frame, StillReader};
 use crate::tr;
 
 /// Who asks for a frame, the most urgent first.
@@ -105,6 +105,19 @@ impl Gate {
     }
 }
 
+/// When the program ends: waits a little for the background reader still open, because a decoder at
+/// work while the program ends can crash it. Whether none is left.
+pub fn finish() -> bool {
+    let start = Instant::now();
+    while lock(&READERS.state).busy {
+        if start.elapsed() > IDLE {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
 type Answer = Result<Option<Frame>, String>;
 
 struct Request {
@@ -184,7 +197,7 @@ impl FrameServer {
 /// The thread of a `FrameServer`.
 fn serve(shared: &Shared, path: &Path, mut small: Option<PathBuf>) {
     // the reader is dropped before its turn; it reads the small copy, as long as there is one
-    let mut open: Option<(KeyframeReader, Turn)> = None;
+    let mut open: Option<(StillReader, Turn)> = None;
     let mut used = Instant::now();
     loop {
         let mut queue = lock(&shared.queue);
@@ -216,7 +229,7 @@ fn serve(shared: &Shared, path: &Path, mut small: Option<PathBuf>) {
                 return;
             }
             let file = small.as_deref().unwrap_or(path);
-            match KeyframeReader::open(file) {
+            match StillReader::open(file) {
                 Ok(reader) => open = Some((reader, turn)),
                 Err(e) if small.is_some() => {
                     eprintln!("small copy not used: {e}");
@@ -373,7 +386,7 @@ mod test {
     fn unreadable_copy() {
         crate::media::video::init().unwrap();
         let path = PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
-        let expected = KeyframeReader::open(&path).unwrap().keyframe(5.0).unwrap().unwrap();
+        let expected = StillReader::open(&path).unwrap().keyframe(5.0).unwrap().unwrap();
         // a file that does not open and, if given, one that opens but has damaged images
         let damaged = std::env::var_os("GYREX_DAMAGED").map(PathBuf::from);
         for small in [Some("/no/copy.insv".into()), damaged].into_iter().flatten() {

@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use ffmpeg::codec::threading;
 use ffmpeg_next as ffmpeg;
@@ -14,8 +15,10 @@ use super::convert::Converter;
 use super::faults;
 use super::frame::{CardPicture, Frame, Picture, compose};
 use super::layout::{SourceSpec, find_sources};
+use super::pace::Pace;
 use super::source::{Hardware, Source};
-use crate::media::hwdecode::{self, CardImage};
+use crate::media::hwdecode::{self, CardImage, DecodeOn};
+use crate::media::stuck::{self, Watch};
 use crate::tr;
 
 /// How many decoded frames can wait in the queue (each ~11 MB in 4K).
@@ -85,12 +88,16 @@ impl Deliver for Picture {
 }
 
 /// Decodes a video in a separate thread and delivers its frames in order.
-/// When the `VideoReader` is dropped, the thread stops by itself.
+/// Dropping it waits for its threads: a decoder still at work while the program ends can crash it.
 pub struct VideoReader<T = Frame> {
     receiver: Receiver<T>,
     /// Set when decoding stopped because of an error.
     failed: Arc<AtomicBool>,
     threads: Vec<thread::JoinHandle<()>>,
+    /// For each thread that uses a graphics card: which one, and since when it has been waiting.
+    watches: Vec<(DecodeOn, Arc<Watch>)>,
+    /// For the player: the frames that it has no time to show are not copied from the GPU.
+    pub pace: Arc<Pace>,
     /// The frames stay on the GPU.
     pub direct: bool,
     /// Duration in seconds (if known).
@@ -102,6 +109,7 @@ pub struct VideoReader<T = Frame> {
 impl VideoReader {
     /// Opens the file and starts decoding from second `from` (0 = from the start), with the
     /// frames in memory. `wake` is called for every ready frame.
+    #[cfg(test)]
     pub fn open(path: &Path, from: f64, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
         Self::start(&find_sources(path)?, from, Hardware::ToMemory, wake)
     }
@@ -116,13 +124,61 @@ impl VideoReader<Picture> {
     }
 }
 
+impl<T> VideoReader<T> {
+    /// Stops decoding and waits until the decoder is closed and its memory free (a few frames'
+    /// time). From then on `next` gives `End`. If the graphics card does not answer, its threads
+    /// are left behind.
+    pub fn close(&mut self) {
+        let start = Instant::now();
+        // without a receiver the threads stop at the next frame
+        self.receiver = mpsc::sync_channel(0).1;
+        if let Some((first, _)) = self.watches.first() {
+            let first = *first;
+            while !self.threads.iter().all(|t| t.is_finished()) {
+                let stuck = self.stuck();
+                if stuck.is_some() || start.elapsed() > stuck::LIMIT {
+                    self.failed.fetch_or(stuck.is_some(), Ordering::Relaxed);
+                    stuck::leave(stuck.unwrap_or(first), std::mem::take(&mut self.threads));
+                    self.watches.clear();
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+
+    /// The card that does not answer.
+    fn stuck(&self) -> Option<DecodeOn> {
+        self.watches.iter().find(|(_, w)| w.expired()).map(|(card, _)| *card)
+    }
+}
+
+impl<T> Drop for VideoReader<T> {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 impl<T: Deliver> VideoReader<T> {
     fn start(specs: &[SourceSpec], from: f64, hw: Hardware, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
+        Self::start_at_pace(specs, from, hw, false, wake)
+    }
+
+    fn start_at_pace(
+        specs: &[SourceSpec],
+        from: f64,
+        hw: Hardware,
+        fewer: bool,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self, String> {
         let mut sources = specs
             .iter()
             .map(|s| Source::open(s, threading::Type::Frame, hw))
             .collect::<Result<Vec<_>, _>>()?;
-        let direct = hw == Hardware::Direct && sources.iter().all(|s| s.hardware);
+        let direct = hw == Hardware::Direct && sources.iter().all(|s| s.can_stay());
         if let [l, r] = &sources[..]
             && (l.decoder.height() != r.decoder.height() || l.decoder.width() % 2 != 0)
         {
@@ -138,7 +194,8 @@ impl<T: Deliver> VideoReader<T> {
         let primary = sources.last().expect("at least one source");
         let duration = primary.duration;
         let start_seconds = primary.start.map_or(0.0, |i| i as f64 * primary.time_base);
-        let tolerance = primary.frame_period * 0.5;
+        let primary_period = primary.frame_period;
+        let tolerance = primary_period * 0.5;
 
         let (sender, receiver) = mpsc::sync_channel(if direct { DIRECT_QUEUE_LEN } else { QUEUE_LEN });
         let mut threads = Vec::new();
@@ -149,42 +206,51 @@ impl<T: Deliver> VideoReader<T> {
         };
         let failed = Arc::new(AtomicBool::new(false));
         let error = Arc::clone(&failed);
-        let run = move |s: Source, sender: SyncSender<T>, wake: Box<dyn Fn() + Send>| {
-            if let Err(e) = decode(s, from, direct, sender, wake) {
+        let pace = Pace::default();
+        if fewer {
+            pace.thirty_a_second(primary_period, from);
+        }
+        let pace = Arc::new(pace);
+        let shared = Arc::clone(&pace);
+        // where the CPU decodes, it is decoding that takes long: skipping would show nothing
+        let skipping = fewer || (!direct && sources.iter().all(|s| s.card.is_some()));
+        // two threads for each source
+        let mut watches = Vec::new();
+        let mut watched = |s: &Source| {
+            let pair: [Arc<Watch>; 2] = Default::default();
+            if let Some(card) = s.card {
+                watches.extend(pair.iter().map(|w| (card, Arc::clone(w))));
+            }
+            pair
+        };
+        let run = move |s: Source, watch: [Arc<Watch>; 2], sender: SyncSender<T>, wake: Box<dyn Fn() + Send>| {
+            if let Err(e) = decode(s, from, direct, skipping.then_some(&*shared), &watch, sender, wake) {
                 eprintln!("decoding stopped: {e}");
                 error.store(true, Ordering::Relaxed);
             }
         };
         if sources.len() == 1 {
             let s = sources.pop().unwrap();
-            spawn("decode", Box::new(move || run(s, sender, Box::new(wake))))?;
+            let watch = watched(&s);
+            spawn("decode", Box::new(move || run(s, watch, sender, Box::new(wake))))?;
         } else {
             // one decoding thread per image, then a thread that pairs and composes
             let mut channels = Vec::new();
             for (name, s) in ["decode-left", "decode-right"].into_iter().zip(sources) {
                 let (tx, rx) = mpsc::sync_channel(2);
-                let run = run.clone();
-                spawn(name, Box::new(move || run(s, tx, Box::new(|| {}))))?;
+                let (run, watch) = (run.clone(), watched(&s));
+                spawn(name, Box::new(move || run(s, watch, tx, Box::new(|| {}))))?;
                 channels.push(rx);
             }
             let right = channels.pop().unwrap();
             let left = channels.pop().unwrap();
             spawn("compose", Box::new(move || compose_loop(left, right, tolerance, sender, wake)))?;
         }
-        Ok(Self { receiver, failed, threads, direct, duration, start_seconds })
+        Ok(Self { receiver, failed, threads, watches, pace, direct, duration, start_seconds })
     }
 
-    /// Stops decoding and waits until the decoder is closed and its memory free (a few frames'
-    /// time). From then on `next` gives `End`.
-    pub fn close(&mut self) {
-        // without a receiver the threads stop at the next frame
-        self.receiver = mpsc::sync_channel(0).1;
-        for t in self.threads.drain(..) {
-            let _ = t.join();
-        }
-    }
-
-    /// After `Next::End`: whether decoding stopped because of an error, not at the end.
+    /// After `Next::End`: whether decoding stopped because of an error, or of a graphics card that
+    /// does not answer, not at the end.
     pub fn failed(&mut self) -> bool {
         // the frames end an instant before the error is written
         self.close();
@@ -195,14 +261,21 @@ impl<T: Deliver> VideoReader<T> {
     pub fn next(&self) -> Next<T> {
         match self.receiver.try_recv() {
             Ok(f) => Next::Ready(f),
+            Err(TryRecvError::Empty) if self.stuck().is_some() => Next::End,
             Err(TryRecvError::Empty) => Next::Pending,
             Err(TryRecvError::Disconnected) => Next::End,
         }
     }
 
-    /// Waits for the next frame (used only for the first one, when opening).
+    /// Waits for the next frame.
     pub fn next_blocking(&self) -> Option<T> {
-        self.receiver.recv().ok()
+        loop {
+            match self.receiver.recv_timeout(Duration::from_millis(100)) {
+                Ok(f) => return Some(f),
+                Err(RecvTimeoutError::Timeout) if self.stuck().is_none() => {}
+                Err(_) => return None,
+            }
+        }
     }
 }
 
@@ -214,10 +287,14 @@ fn decode<T: Deliver>(
     source: Source,
     from: f64,
     direct: bool,
+    pace: Option<&Pace>,
+    [reading, copying]: &[Arc<Watch>; 2],
     sender: SyncSender<T>,
     wake: impl Fn() + Send,
 ) -> Result<(), String> {
-    let Source { mut input, mut decoder, index, time_base, mut start, hint, .. } = source;
+    #[cfg(test)]
+    let on_card = source.card.is_some();
+    let Source { mut input, mut decoder, index, time_base, mut start, hint, frame_period, .. } = source;
     let mut raw = ffmpeg::frame::Video::empty();
     let threshold = from - FROM_TOLERANCE;
     #[cfg(test)]
@@ -228,7 +305,14 @@ fn decode<T: Deliver>(
         let copier = scope.spawn(move || -> Result<(), String> {
             let mut conv = Converter::new(hint);
             for (raw, time) in to_copy {
-                if sender.send(T::from_decoded(raw, time, &mut conv, direct)?).is_err() {
+                let frame = copying.during(|| {
+                    #[cfg(test)]
+                    if on_card {
+                        faults::block(index, time);
+                    }
+                    T::from_decoded(raw, time, &mut conv, direct)
+                });
+                if sender.send(frame?).is_err() {
                     break;
                 }
                 wake();
@@ -238,11 +322,11 @@ fn decode<T: Deliver>(
 
         // Passes on all frames ready in the decoder; false if nobody wants them any more.
         let mut drain = |decoder: &mut ffmpeg::decoder::Video| -> bool {
-            while decoder.receive_frame(&mut raw).is_ok() {
+            while reading.during(|| decoder.receive_frame(&mut raw)).is_ok() {
                 let pts = raw.timestamp().unwrap_or(0);
                 let t0 = *start.get_or_insert(pts);
                 let time = (pts - t0) as f64 * time_base;
-                if time < threshold {
+                if time < threshold || pace.is_some_and(|p| p.skips(time, frame_period)) {
                     continue;
                 }
                 #[cfg(test)]
@@ -262,7 +346,7 @@ fn decode<T: Deliver>(
                 if stream.index() != index {
                     continue;
                 }
-                decoder.send_packet(&packet).map_err(|e| format!("decoding error: {e}"))?;
+                reading.during(|| decoder.send_packet(&packet)).map_err(|e| format!("decoding error: {e}"))?;
                 if !drain(&mut decoder) {
                     return Ok(());
                 }
@@ -321,13 +405,30 @@ pub struct SteadyReader {
     last: Option<f64>,
     /// Whether a frame has arrived since the reader was opened.
     advanced: bool,
-    on_cpu: bool,
+    hardware: Hardware,
+    /// About 30 frames a second.
+    fewer: bool,
 }
 
 impl SteadyReader {
     pub fn open(path: &Path, from: f64) -> Result<Self, String> {
-        let reader = VideoReader::open(path, from, || {})?;
-        Ok(Self { path: path.to_path_buf(), reader, from, last: None, advanced: false, on_cpu: false })
+        Self::open_with(path, from, Hardware::ToMemory, false)
+    }
+
+    /// To read while the player plays the same video: about 30 frames a second, whatever the video
+    /// has. The player has the precedence for the memory of the graphics card, and what does not
+    /// fit is decoded by the CPU.
+    pub fn open_beside_the_player(path: &Path, from: f64) -> Result<Self, String> {
+        Self::open_with(path, from, Hardware::BesidePlayer, true)
+    }
+
+    fn open_with(path: &Path, from: f64, hardware: Hardware, fewer: bool) -> Result<Self, String> {
+        let reader = Self::start(path, from, hardware, fewer)?;
+        Ok(Self { path: path.to_path_buf(), reader, from, last: None, advanced: false, hardware, fewer })
+    }
+
+    fn start(path: &Path, from: f64, hardware: Hardware, fewer: bool) -> Result<VideoReader, String> {
+        VideoReader::start_at_pace(&find_sources(path)?, from, hardware, fewer, || {})
     }
 
     /// See `VideoReader::start_seconds`.
@@ -353,15 +454,14 @@ impl SteadyReader {
             // just after the last frame: `from` lets through also those half a frame before it
             let from = self.last.map_or(self.from, |l| l + FROM_TOLERANCE);
             if !self.advanced {
-                if self.on_cpu {
+                if self.hardware == Hardware::Never {
                     return Err(tr!("error-export-read", time = crate::playback::format_time(from)));
                 }
-                self.on_cpu = true;
+                self.hardware = Hardware::Never;
             }
-            eprintln!("decoding starts again at {from:.2} s{}", if self.on_cpu { " on the CPU" } else { "" });
+            eprintln!("decoding starts again at {from:.2} s{}", if self.hardware == Hardware::Never { " on the CPU" } else { "" });
             self.advanced = false;
-            let hardware = if self.on_cpu { Hardware::Never } else { Hardware::ToMemory };
-            self.reader = VideoReader::start(&find_sources(&self.path)?, from, hardware, || {})?;
+            self.reader = Self::start(&self.path, from, self.hardware, self.fewer)?;
         }
     }
 }
@@ -370,6 +470,23 @@ impl SteadyReader {
 mod test {
     use super::*;
     use crate::media::video::{env_path, init};
+
+    /// `GYREX_VIDEO=… cargo test --release closes_with_a_stuck_card -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn closes_with_a_stuck_card() {
+        init().unwrap();
+        let path = env_path("GYREX_VIDEO");
+        let reader = SteadyReader::open(&path, 3.0).unwrap();
+        faults::set_blocks(&[(0, 3.2)]);
+        while (reader.reader.next_blocking().unwrap()).time < 3.1 {}
+        // the time for the thread to get there
+        thread::sleep(Duration::from_millis(300));
+        let start = Instant::now();
+        drop(reader);
+        println!("closed in {:.1} s", start.elapsed().as_secs_f64());
+        assert!(stuck::any() && start.elapsed() < stuck::LIMIT + Duration::from_secs(1));
+    }
 
     /// With a decoder that stops, the frames must be the same as without: none missing, none twice.
     /// `GYREX_VIDEO=… cargo test --release steady_reader -- --ignored --nocapture`
@@ -399,6 +516,11 @@ mod test {
         assert!(read(&[(0, 3.0, 1)]).unwrap() == expected, "interruption at the start");
         // twice in the same place: goes on with the CPU
         assert!(read(&[(0, 4.5, 2)]).unwrap() == expected, "on the CPU");
+        // the card stops answering, then so does the one that has taken its place
+        for at in [4.2, 4.8] {
+            faults::set_blocks(&[(0, at)]);
+            assert!(read(&[]).unwrap() == expected, "card that does not answer");
+        }
         // always: an error, not a short video
         let error = read(&[(0, 4.5, 100)]).unwrap_err();
         println!("{error}");

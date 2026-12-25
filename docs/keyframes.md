@@ -1,6 +1,6 @@
 # Keyframes
 
-[Manual](README.md) · previous: [Watching](watching.md) · next: [Exporting](exporting.md)
+[Manual](README.md) · previous: [Watching](watching.md) · next: [Following a subject](following.md)
 
 - [What they are](#what-they-are)
 - [Your first movement](#your-first-movement)
@@ -21,6 +21,9 @@ tilt (roll) and zoom. Between two keyframes Gyrex moves the view by itself.
 
 Keyframes are used when you play the video and when you export a **flat** video. A 360° export ignores them,
 because there the viewer chooses where to look.
+
+To keep a moving subject in the middle you do not have to add them one by one: Gyrex can
+[follow it](following.md) and add them for you.
 
 ## Your first movement
 
@@ -88,7 +91,7 @@ the diamond where the movement starts, then **Curve to the next keyframe**.
 Smooth the view stops for an instant at each keyframe; with Continuous it only stops at the two ends.
 
 The line between two diamonds shows the kind of curve: thin for most of them, dashed for Hard cut, thicker for the
-two Continuous.
+two Continuous. Green, orange and red lines are the paths of a [followed subject](following.md#the-colors).
 
 ## Useful tricks
 

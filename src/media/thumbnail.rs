@@ -12,7 +12,7 @@ use crate::insta360::lenses::Lenses;
 use glam::{Vec2, Vec3};
 use crate::insta360::trailer::{ID_INFO, ID_THUMBNAIL, Trailer};
 use crate::media::background::{Priority, Turn};
-use crate::media::video::{Frame, KeyframeReader};
+use crate::media::video::{Frame, StillReader};
 
 /// Size of the thumbnail (16:9).
 pub const WIDTH: usize = 160;
@@ -38,7 +38,7 @@ pub fn make(path: &Path, turn: &mut Option<Turn>) -> Result<egui::ColorImage, St
         .filter(|f| f.width() == 2 * f.height());
     let Some(frame) = side_by_side else {
         Turn::renew(turn, Priority::Library);
-        let frame = KeyframeReader::open(path)?.keyframe(0.0)?.ok_or("no frame in the video")?;
+        let frame = StillReader::open(path)?.keyframe(0.0)?.ok_or("no frame in the video")?;
         let lenses = Lenses::from_trailer(trailer.as_ref(), frame.width as f32, frame.height as f32);
         return Ok(from_frame(&frame, &lenses, [WIDTH, HEIGHT]));
     };

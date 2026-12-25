@@ -8,7 +8,8 @@ use ffmpeg_next as ffmpeg;
 use super::convert::{ColorHint, Converter};
 use super::frame::Frame;
 use super::layout::SourceSpec;
-use crate::media::hwdecode;
+use crate::media::hwdecode::{self, DecodeOn};
+use crate::media::stuck;
 use crate::tr;
 
 /// Which videos are decoded by the GPU.
@@ -20,6 +21,9 @@ pub enum Hardware {
     /// Like `ToMemory`, but only if the graphics card has memory to spare: for the work beside
     /// playback, which must not take it from the player.
     Background,
+    /// Like `Background`, for long work while the player goes on: rather on the graphics card that
+    /// it does not use, if there are two.
+    BesidePlayer,
     /// Everything, when the frames stay on the GPU.
     Direct,
 }
@@ -38,8 +42,8 @@ pub(super) struct Source {
     pub(super) frame_period: f64,
     /// Colour flags of the stream (used when a decoded frame does not carry them).
     pub(super) hint: ColorHint,
-    /// Decoding on the graphics card.
-    pub(super) hardware: bool,
+    /// The graphics card that decodes it; `None` = the CPU.
+    pub(super) card: Option<DecodeOn>,
 }
 
 impl Source {
@@ -48,15 +52,25 @@ impl Source {
     pub(super) fn open(spec: &SourceSpec, kind: threading::Type, hw: Hardware) -> Result<Self, String> {
         // one at a time, up to its first frame: only then the memory it takes can be seen by the next
         static OPENING: Mutex<()> = Mutex::new(());
-        let _one = (hw == Hardware::Background).then(|| OPENING.lock().unwrap_or_else(|e| e.into_inner()));
-        let mut source = Self::open_with(spec, kind, hw)?;
-        if source.hardware
-            && let Err(e) = source.probe()
-        {
-            eprintln!("hardware decoding failed ({e}): using the CPU");
-            return Self::open_with(spec, kind, Hardware::Never);
+        let _one = matches!(hw, Hardware::Background | Hardware::BesidePlayer).then(|| OPENING.lock().unwrap_or_else(|e| e.into_inner()));
+        loop {
+            let mut source = Self::open_with(spec, kind, hw)?;
+            let Some(card) = source.card else { return Ok(source) };
+            match stuck::within_limit(card, move || source.probe().map(|()| source)) {
+                Some(Ok(source)) => return Ok(source),
+                Some(Err(e)) => {
+                    eprintln!("hardware decoding failed ({e}): using the CPU");
+                    return Self::open_with(spec, kind, Hardware::Never);
+                }
+                // that card is not used now: the next turn takes another one, or the CPU
+                None => {}
+            }
         }
-        Ok(source)
+    }
+
+    /// Whether the frames can stay on the card: it is the one that draws.
+    pub(super) fn can_stay(&self) -> bool {
+        self.card == Some(DecodeOn::Chosen)
     }
 
     /// Decodes the first frame to check that the hardware decoder works, then goes back to the start.
@@ -111,28 +125,29 @@ impl Source {
             let ten_bits = p.format == ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_YUV420P10LE as i32;
             (hint, (p.width as u32, p.height as u32), ten_bits)
         };
-        let mut hardware = false;
-        let held = match (hw, stream.parameters().id()) {
-            (Hardware::Direct, ffmpeg::codec::Id::HEVC | ffmpeg::codec::Id::H264) => Some(hwdecode::FRAMES_HELD),
-            // those waiting, the one being copied and the one being passed on
-            (Hardware::ToMemory, ffmpeg::codec::Id::HEVC) => Some(hwdecode::FRAMES_AHEAD + 2),
-            (Hardware::Background, ffmpeg::codec::Id::HEVC) if hwdecode::has_room(size.0, size.1, ten_bits) => Some(hwdecode::FRAMES_AHEAD + 2),
+        let find = |cards, spare| DecodeOn::for_images(cards, size.0, size.1, ten_bits, spare);
+        let (chosen, other) = (DecodeOn::Chosen, DecodeOn::Other);
+        let card = match (hw, stream.parameters().id()) {
+            (Hardware::Direct | Hardware::ToMemory, ffmpeg::codec::Id::HEVC) => find([chosen, other], false),
+            (Hardware::Background, ffmpeg::codec::Id::HEVC) => find([chosen, other], true),
+            (Hardware::BesidePlayer, ffmpeg::codec::Id::HEVC) => find([other, chosen], true),
+            (Hardware::Direct, ffmpeg::codec::Id::H264) => Some(chosen).filter(|c| !stuck::is_stuck(*c)),
             _ => None,
         };
-        if let Some(held) = held {
-            match hwdecode::attach(&mut context, held) {
-                Ok(()) => hardware = true,
-                Err(e) => eprintln!("hardware decoding not available ({e}): using the CPU"),
-            }
-        }
-        if !hardware {
+        let card = card.filter(|card| {
+            // those waiting, the one being copied and the one being passed on
+            let held = if hw == Hardware::Direct && *card == chosen { hwdecode::held_on_card() } else { hwdecode::FRAMES_AHEAD + 2 };
+            let attached = hwdecode::attach(*card, &mut context, held);
+            attached.inspect_err(|e| eprintln!("hardware decoding not available ({e}): using the CPU")).is_ok()
+        });
+        if card.is_none() {
             // count 0 = as many threads as needed
             let mut config = threading::Config::kind(kind);
             config.count = 0;
             context.set_threading(config);
         }
         let decoder = context.decoder().video().map_err(|e| tr!("error-video-decoder", error = e.to_string()))?;
-        Ok(Self { input, decoder, index, time_base, start, duration, frame_period, hint, hardware })
+        Ok(Self { input, decoder, index, time_base, start, duration, frame_period, hint, card })
     }
 
     /// Jumps to the keyframe at or before second `t` (the frames up to `t` still have to be skipped).
@@ -153,6 +168,10 @@ impl Source {
     pub(super) fn keyframe(&mut self, t: f64) -> Result<Option<Frame>, String> {
         self.seek(t)?;
         self.decoder.flush();
+        #[cfg(test)]
+        if self.card.is_some() {
+            super::faults::block(self.index, t);
+        }
 
         let mut packet = ffmpeg::Packet::empty();
         loop {
@@ -235,8 +254,8 @@ mod test {
         for spec in &specs {
             let mut cpu = Source::open(spec, threading::Type::Slice, Hardware::Never).unwrap();
             let mut hw = Source::open(spec, threading::Type::Slice, Hardware::ToMemory).unwrap();
-            assert!(!cpu.hardware);
-            println!("hardware = {}", hw.hardware);
+            assert!(cpu.card.is_none());
+            println!("hardware = {:?}", hw.card);
             for t in [0.0, 5.0] {
                 let a = cpu.frame_at(t, 0.01).unwrap().unwrap();
                 let b = hw.frame_at(t, 0.01).unwrap().unwrap();

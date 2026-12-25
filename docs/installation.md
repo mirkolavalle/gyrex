@@ -27,13 +27,13 @@ Everything is on the [latest release](https://github.com/mirkolavalle/gyrex/rele
 
 | File | For |
 |---|---|
-| `gyrex_0.1.7-1_amd64.deb` | Ubuntu 24.04, Linux Mint 22 and others based on Ubuntu 24.04 |
-| `gyrex_0.1.7-1+deb13_amd64.deb` | Debian 13 and others based on it |
-| `gyrex-0.1.7-x86_64.AppImage` | any other distribution that is recent enough, such as Fedora and Arch Linux |
+| `gyrex_0.1.8-1_amd64.deb` | Ubuntu 24.04, Linux Mint 22 and others based on Ubuntu 24.04 |
+| `gyrex_0.1.8-1+deb13_amd64.deb` | Debian 13 and others based on it |
+| `gyrex-0.1.8-x86_64.AppImage` | any other distribution that is recent enough, such as Fedora and Arch Linux |
 | `SHA256SUMS` | [checking the download](#checking-the-download), optional |
-| `gyrex-0.1.7-x86_64.AppImage.zsync` | used by programs that update AppImages; you do not need to download it |
+| `gyrex-0.1.8-x86_64.AppImage.zsync` | used by programs that update AppImages; you do not need to download it |
 
-The commands on this page use version 0.1.7: with a newer one, change the number.
+The commands on this page use version 0.1.8: with a newer one, change the number.
 
 They all do the same things. The `.deb` packages are much smaller (6 MB instead of 100) because they use
 the libraries of your system, and they add Gyrex to the applications menu. The AppImage brings most
@@ -48,13 +48,13 @@ it.
 **Ubuntu 24.04, Linux Mint 22**
 
 ```sh
-sudo apt install ./gyrex_0.1.7-1_amd64.deb
+sudo apt install ./gyrex_0.1.8-1_amd64.deb
 ```
 
 **Debian 13**
 
 ```sh
-sudo apt install ./gyrex_0.1.7-1+deb13_amd64.deb
+sudo apt install ./gyrex_0.1.8-1+deb13_amd64.deb
 ```
 
 The `./` matters: without it, `apt` looks for a package with that name online. `apt` also downloads the
@@ -107,14 +107,14 @@ If you usually install with `--no-install-recommends`, add the ones you need you
 It is a single file, with nothing to install. Make it executable once, then start it:
 
 ```sh
-chmod +x gyrex-0.1.7-x86_64.AppImage
-./gyrex-0.1.7-x86_64.AppImage
+chmod +x gyrex-0.1.8-x86_64.AppImage
+./gyrex-0.1.8-x86_64.AppImage
 ```
 
 To open a video or a folder directly, add its path:
 
 ```sh
-./gyrex-0.1.7-x86_64.AppImage ~/Videos/VID_example.insv
+./gyrex-0.1.8-x86_64.AppImage ~/Videos/VID_example.insv
 ```
 
 - **Update:** download the new file and delete the old one. The file also contains the information that
@@ -166,7 +166,7 @@ tried in the same way, by playing a video.
   package, or do without:
 
   ```sh
-  ./gyrex-0.1.7-x86_64.AppImage --appimage-extract-and-run
+  ./gyrex-0.1.8-x86_64.AppImage --appimage-extract-and-run
   ```
 
   This unpacks it into a temporary folder every time, so it takes a little longer to start.
@@ -221,7 +221,7 @@ The X6 needs 10-bit H.265: look for `HEVCMain10`.
 ### Two graphics cards
 
 Many laptops have two. Gyrex decodes and draws on the same one, and prefers the one the screen is
-connected to. To pick the other, use **File → Settings… → Graphics card**; the change takes effect the
+connected to. The other helps with work beside playback. To pick the other, use **File → Settings… → Graphics card**; the change takes effect the
 next time you start Gyrex.
 
 ## Checking the download

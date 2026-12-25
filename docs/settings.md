@@ -45,6 +45,9 @@ the next. Choose one yourself if you want the more powerful card of a laptop to 
 playing, drawing and the **Fast** export, and is used **from the next start**. The line below tells which card is in
 use now.
 
+The other card can still help: it searches for the subject you [follow](following.md) while the chosen one plays, and
+decodes what the chosen one cannot.
+
 If the chosen card is no longer there, or does not work, Gyrex goes back to the automatic choice.
 
 ## On startup

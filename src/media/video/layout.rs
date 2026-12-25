@@ -91,7 +91,7 @@ pub fn proxy(path: &Path) -> Option<PathBuf> {
 mod test {
     use std::path::Path;
 
-    use crate::media::video::{Frame, KeyframeReader, VideoReader, env_path, init};
+    use crate::media::video::{Frame, StillReader, VideoReader, env_path, init};
 
     /// Saves a frame, reduced 4× and converted to RGB, as a PNG (`GYREX_OUT` = folder).
     fn save_png(f: &Frame, name: &str) {
@@ -144,7 +144,7 @@ mod test {
             assert!((f.time - from).abs() <= period, "jump out of place");
             assert_eq!((f.width, f.height), (w, h));
         }
-        let mut keys = KeyframeReader::open(&path).unwrap();
+        let mut keys = StillReader::open(&path).unwrap();
         for t in [0.0, 10.0, 17.3] {
             let f = keys.keyframe(t).unwrap().unwrap();
             println!("keyframe for {t}: at {:.3}", f.time);

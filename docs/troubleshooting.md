@@ -85,6 +85,12 @@ Gyrex never changes your original videos: whatever you see here, they are safe.
 - **The view does not stay where you put it.** The video has keyframes, and they guide the view as soon as you press
   Play. Press <kbd>F</kbd> to save your framing as a keyframe, or remove the keyframes to move freely. See
   [Keyframes](keyframes.md#your-first-movement).
+- **The view follows the wrong thing, or loses the subject.** Go back to just before that point, press <kbd>T</kbd> and
+  choose the subject again: what comes before stays. See [If it loses the subject](following.md#if-it-loses-the-subject).
+- **While following a subject the video stops by itself.** It waits for the search, which has to stay ahead, and then
+  goes on. It happens more with 5.7K and 8K videos.
+- **A followed subject is no longer in the middle.** The stabilization was probably changed afterwards: put it back as it
+  was, or follow the subject again.
 - **A key does nothing.** A field may be waiting for text: click an empty area of the window.
 
 ## Installing, importing, exporting
@@ -107,7 +113,7 @@ gyrex
 or, with the AppImage, from the folder where it is:
 
 ```sh
-./gyrex-0.1.7-x86_64.AppImage
+./gyrex-0.1.8-x86_64.AppImage
 ```
 
 Some messages are harmless. These are the useful ones:
@@ -117,7 +123,8 @@ Some messages are harmless. These are the useful ones:
 | `hardware decoding not available` | the graphics card cannot decode this video, and the processor does it |
 | `hardware decoding failed` | the card could not decode this video, and the processor took over |
 | `frames through memory` | the card decodes, but its frames take a longer way to the screen: slower, not wrong |
-| `little memory left for the graphics card` | thumbnails and previews are left to the processor, to keep playback safe |
+| `little memory left for the graphics card` | thumbnails, previews and the search for a subject are left to the other card, if there is one, or to the processor, to keep playback safe |
+| `the graphics card does not answer` | its driver is stuck: after 5 seconds the other card, or the processor, goes on in its place. If it happens often, restart the computer and update the driver |
 | `decoding starts again at …` | the decoding was interrupted and started again |
 
 ## Reporting a problem

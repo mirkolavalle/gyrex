@@ -42,6 +42,8 @@ menu-framing-add = Aggiungi/aggiorna punto chiave
 menu-framing-remove-here = Togli il punto chiave qui
 menu-framing-previous = Punto precedente
 menu-framing-next = Punto successivo
+menu-framing-follow = Segui soggetto…
+menu-framing-follow-end = Smetti di seguire
 menu-framing-clear = Togli tutti i punti chiave…
 
 ## Export menu
@@ -95,6 +97,15 @@ player-view-closer = avvicina di 1° (Maiusc + rotella o cursore: zoom fine)
 player-view-wider = allarga di 1° (Maiusc + rotella o cursore: zoom fine)
 player-keyframes = punti chiave: { $count }
 player-free-view = vista libera: F la salva come punto, Play torna ai punti
+follow-choose-hint = Disegna un riquadro il più preciso possibile attorno al soggetto: trascina da un angolo all'altro
+follow-choose-keys = Per girare la vista: trascina col tasto destro, o con Ctrl · rotella: zoom · Esc: annulla
+follow-hint = Seguo il soggetto · T per smettere
+follow-waiting = Cerco il soggetto… (fino a { $time })
+follow-remove = Togli il percorso seguito
+follow-button = Segui soggetto
+follow-button-cancel = Annulla
+follow-button-hint = la vista segue da sola chi scegli (T)
+follow-colors = Percorso seguito: verde = sicuro, arancione = da controllare, rosso = forse perso
 player-dropped = saltati { $count }
 player-panel-title = Impostazioni
 player-panel-close = chiudi (si riapre dal menu Vista)
@@ -136,6 +147,8 @@ timeline-menu-at-time = a { $time }
 timeline-mark-in-here = Segna inizio qui
 timeline-mark-out-here = Segna fine qui
 timeline-add-keyframe-here = Aggiungi punto chiave qui
+timeline-follow-from-here = Segui soggetto da qui…
+timeline-follow-end-here = Smetti di seguire qui
 timeline-export-range = Esporta questo tratto…
 timeline-overview-hint = parte visibile: clic o trascina per spostarla, doppio clic per tutto il video
 timeline-keyframe-at = punto chiave a { $time }

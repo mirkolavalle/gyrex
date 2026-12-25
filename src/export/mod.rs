@@ -244,14 +244,14 @@ mod tests {
     use crate::insta360::seam::{SECTORS, SeamTracker, Shift};
     use crate::insta360::stabilization::{Correction, Stabilizer};
     use crate::insta360::trailer::Trailer;
-    use crate::media::video::KeyframeReader;
+    use crate::media::video::StillReader;
 
     /// Draws three frames of `job` (start, middle, end; the keyframes there) as they will be
     /// exported and saves them as PNG next to the output: `NAME_prova1.png`…
     fn save_test_frames(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Vec<PathBuf>, String> {
         let trailer = Trailer::read(&job.video).unwrap_or(None);
         let stabilizer = trailer.as_ref().and_then(Stabilizer::from_trailer);
-        let mut reader = KeyframeReader::open(&job.video)?;
+        let mut reader = StillReader::open(&job.video)?;
         let (a, b) = job.span;
         let stem = job.output.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "export".into());
         let mut renderer: Option<Renderer> = None;
@@ -359,7 +359,7 @@ mod tests {
         let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
         let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
         let trailer = Trailer::read(&video).unwrap_or(None);
-        let frame = KeyframeReader::open(&video).unwrap().keyframe(5.0).unwrap().unwrap();
+        let frame = StillReader::open(&video).unwrap().keyframe(5.0).unwrap().unwrap();
         let lenses = Lenses::from_trailer(trailer.as_ref(), frame.width as f32, frame.height as f32);
         let size = [1600, 900];
         let mut renderer = Renderer::new(&device, &queue, size, lenses);
@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn job_framing_fixed_or_keyframes() {
         use crate::reframe::{Curve, Framing as F, Keyframe};
-        let kf = |t, yaw| Keyframe { time: t, framing: F { yaw, pitch: 0.0, roll: 0.0, fov: 100.0 }, curve: Curve::default() };
+        let kf = |t, yaw| Keyframe { time: t, framing: F { yaw, pitch: 0.0, roll: 0.0, fov: 100.0 }, curve: Curve::default(), followed: None };
         let mut job = Job {
             video: PathBuf::new(),
             span: (0.0, 3.0),

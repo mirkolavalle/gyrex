@@ -4,6 +4,10 @@
 //! rotations: the horizon stays level, there is no slerp. Units are those of `View`
 //! (degrees; fov = horizontal field of view in degrees). Times are seconds from the start.
 
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
 use super::curve::Curve;
 use crate::gpu::view360::View;
 
@@ -45,12 +49,32 @@ pub struct Keyframe {
     pub framing: Framing,
     /// Curve of the segment that starts here, towards the next keyframe.
     pub curve: Curve,
+    /// Made by following a subject; `None` = set by hand.
+    pub followed: Option<Followed>,
+}
+
+impl Keyframe {
+    /// The number of the followed stretch it belongs to.
+    pub fn stretch(&self) -> Option<u32> {
+        self.followed.map(|f| f.stretch)
+    }
+}
+
+/// Where a keyframe made by following a subject comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Followed {
+    /// The number of the stretch of video in which the subject was followed.
+    pub stretch: u32,
+    /// The lowest score from here to the next keyframe (see `follow::Trust`).
+    pub score: f32,
 }
 
 /// Keyframes of one video, sorted by time, at least `MIN_GAP` apart.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Keyframes {
     items: Vec<Keyframe>,
+    /// For each followed stretch, the keyframes that it replaced: they come back if it is removed.
+    replaced: BTreeMap<u32, Vec<Keyframe>>,
 }
 
 /// Wraps an angle to (−180, 180].
@@ -97,7 +121,7 @@ impl Keyframes {
                 out.push(k);
             }
         }
-        Self { items: out }
+        Self { items: out, replaced: BTreeMap::new() }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -137,7 +161,7 @@ impl Keyframes {
             self.items[j].framing = framing;
             return j;
         }
-        self.items.insert(i, Keyframe { time, framing, curve: Curve::Smooth });
+        self.items.insert(i, Keyframe { time, framing, curve: Curve::Smooth, followed: None });
         i
     }
 
@@ -162,6 +186,73 @@ impl Keyframes {
         self.items.iter().any(|k| k.time > from && k.time <= to)
     }
 
+    /// Writes a stretch made by following a subject (`points` in order of time), in place of what it
+    /// had before, of the keyframes between its ends and, if it starts inside another stretch, of the
+    /// rest of that one.
+    pub fn write_stretch(&mut self, stretch: u32, points: Vec<Keyframe>) {
+        self.remove_stretch(stretch);
+        let (Some(first), Some(last)) = (points.first(), points.last()) else { return };
+        let (from, to) = (first.time - MIN_GAP, last.time + MIN_GAP);
+        let begun = self.stretch_at(first.time);
+        let (out, kept) = self
+            .items
+            .drain(..)
+            .partition(|k| k.time > from && (k.time < to || (begun.is_some() && k.stretch() == begun)));
+        self.items = kept;
+        self.items.extend(points);
+        self.items.sort_by(|a, b| a.time.total_cmp(&b.time));
+        self.replaced.insert(stretch, out);
+    }
+
+    /// Takes a stretch away and puts back what it had replaced.
+    pub fn remove_stretch(&mut self, stretch: u32) {
+        let back = self.replaced.remove(&stretch).unwrap_or_default();
+        self.items.retain(|k| k.stretch() != Some(stretch));
+        for others in self.replaced.values_mut() {
+            others.retain(|k| k.stretch() != Some(stretch));
+        }
+        let spans: Vec<(u32, f64, f64)> =
+            self.replaced.keys().filter_map(|&s| self.span_of(s).map(|(a, b)| (s, a, b))).collect();
+        for k in back {
+            // where another stretch is now, it will come back with that one
+            match spans.iter().find(|(s, a, b)| k.stretch() != Some(*s) && (*a..=*b).contains(&k.time)) {
+                Some((s, ..)) => self.replaced.entry(*s).or_default().push(k),
+                None => self.items.push(k),
+            }
+        }
+        self.items = Self::from_vec(std::mem::take(&mut self.items)).items;
+    }
+
+    /// The followed stretch in which second `t` is.
+    pub fn stretch_at(&self, t: f64) -> Option<u32> {
+        let near = |k: &&Keyframe| k.time <= t + MIN_GAP;
+        let stretch = self.items.iter().take_while(near).last()?.stretch()?;
+        self.span_of(stretch).filter(|(_, end)| t <= end + MIN_GAP).map(|_| stretch)
+    }
+
+    fn span_of(&self, stretch: u32) -> Option<(f64, f64)> {
+        let mut times = self.items.iter().filter(|k| k.stretch() == Some(stretch)).map(|k| k.time);
+        let first = times.next()?;
+        Some((first, times.next_back().unwrap_or(first)))
+    }
+
+    /// A number for a new stretch.
+    pub fn new_stretch(&self) -> u32 {
+        let used = self.items.iter().chain(self.replaced.values().flatten()).filter_map(Keyframe::stretch);
+        used.max().map_or(0, |last| last + 1)
+    }
+
+    /// What each stretch has replaced (to save it).
+    pub fn replaced(&self) -> &BTreeMap<u32, Vec<Keyframe>> {
+        &self.replaced
+    }
+
+    /// The same keyframes, with what their stretches had replaced (read from a file).
+    pub fn with_replaced(mut self, replaced: impl IntoIterator<Item = (u32, Vec<Keyframe>)>) -> Self {
+        self.replaced = replaced.into_iter().map(|(s, items)| (s, Self::from_vec(items).items)).collect();
+        self
+    }
+
     /// Time of the first keyframe more than `margin` seconds after `t`.
     pub fn next_time(&self, t: f64, margin: f64) -> Option<f64> {
         self.items.iter().map(|k| k.time).find(|&kt| kt > t + margin)
@@ -170,6 +261,7 @@ impl Keyframes {
     /// Removes all the keyframes.
     pub fn clear(&mut self) {
         self.items.clear();
+        self.replaced.clear();
     }
 
     /// Removes a keyframe; out of range is ignored.
@@ -528,8 +620,38 @@ mod test {
     }
 
     #[test]
+    fn stretches_come_and_go() {
+        let kf = |t: f64| Keyframe { time: t, framing: f(0.0, 0.0, 0.0, 90.0), curve: Curve::Smooth, followed: None };
+        let made = |stretch, times: &[f64]| -> Vec<Keyframe> {
+            times.iter().map(|&t| Keyframe { followed: Some(Followed { stretch, score: 0.5 }), ..kf(t) }).collect()
+        };
+        let times = |k: &Keyframes| k.iter().map(|x| x.time).collect::<Vec<_>>();
+        let by_hand = Keyframes::from_vec(vec![kf(1.0), kf(3.0), kf(6.0), kf(9.0)]);
+        let mut k = by_hand.clone();
+        k.write_stretch(0, made(0, &[2.0, 4.0, 7.0, 8.0]));
+        assert_eq!(times(&k), [1.0, 2.0, 4.0, 7.0, 8.0, 9.0]);
+        assert_eq!([1.5, 2.0, 5.0, 8.0, 8.5].map(|t| k.stretch_at(t)), [None, Some(0), Some(0), Some(0), None]);
+        assert_eq!(k.new_stretch(), 1);
+        let first_alone = k.clone();
+        // followed again from the middle: the rest of the first one goes, also after the new end
+        k.write_stretch(1, made(1, &[5.0, 6.5]));
+        assert_eq!(times(&k), [1.0, 2.0, 4.0, 5.0, 6.5, 9.0]);
+        let both = k.clone();
+        k.remove_stretch(1);
+        assert_eq!(k, first_alone);
+        k.remove_stretch(0);
+        assert_eq!(k, by_hand);
+        // in the other order: what is under the second one comes back only with it
+        let mut k = both;
+        k.remove_stretch(0);
+        assert_eq!(times(&k), [1.0, 3.0, 5.0, 6.5, 9.0]);
+        k.remove_stretch(1);
+        assert_eq!(k, by_hand);
+    }
+
+    #[test]
     fn from_vec_sorts_and_filters() {
-        let kf = |t: f64| Keyframe { time: t, framing: f(0.0, 0.0, 0.0, 90.0), curve: Curve::Smooth };
+        let kf = |t: f64| Keyframe { time: t, framing: f(0.0, 0.0, 0.0, 90.0), curve: Curve::Smooth, followed: None };
         let k = Keyframes::from_vec(vec![kf(3.0), kf(1.0), kf(1.001), kf(f64::NAN), kf(-1.0)]);
         assert_eq!(k.iter().map(|x| x.time).collect::<Vec<_>>(), [1.0, 3.0]);
     }

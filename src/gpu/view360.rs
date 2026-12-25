@@ -97,6 +97,15 @@ impl View {
 
 }
 
+/// Tangent per physical pixel of a view in the area `rect`, with or without a shape.
+pub(crate) fn tangent_per_pixel(view: &View, rect: egui::Rect, aspect: Option<Aspect>, ppp: f32) -> f32 {
+    let shape = shape_rect(rect, aspect);
+    match aspect {
+        Some(_) => flat_tpp_f(view.fov, shape.width() * ppp, shape.height() * ppp),
+        None => view.tpp(rect.width() * ppp, rect.height() * ppp),
+    }
+}
+
 /// Rectangle of the largest `aspect` shape that fits in `rect`, centred (`rect` itself if free).
 pub(crate) fn shape_rect(rect: egui::Rect, aspect: Option<Aspect>) -> egui::Rect {
     let Some(a) = aspect else { return rect };
@@ -427,7 +436,8 @@ fn write_plane(queue: &wgpu::Queue, t: &wgpu::Texture, data: &[u8], w: usize, h:
 /// dynamic stitching (radians, see src/insta360/seam.rs).
 /// With an `aspect` the view is drawn only in the largest rectangle of that shape (dark bands
 /// around it) and zoomed as the export of that shape (`flat_tpp`); `None` = all the space.
-/// Returns the response of the whole area (for double click); its rect is the whole area.
+/// `drawing`: the left button is busy drawing on the video, and the view turns with the right one.
+/// Returns the response of the whole area (for clicks and drawing); its rect is the whole area.
 pub fn show(
     ui: &mut egui::Ui,
     slot: Slot,
@@ -435,19 +445,17 @@ pub fn show(
     aspect: Option<Aspect>,
     correction: Correction,
     seam_shifts: [Shift; SECTORS],
+    drawing: bool,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
     let ppp = ui.ctx().pixels_per_point();
     let shape = shape_rect(rect, aspect);
     // tangent per physical pixel in the drawn rectangle (follows the zoom)
-    let tpp_of = |v: &View| match aspect {
-        Some(_) => flat_tpp_f(v.fov, shape.width() * ppp, shape.height() * ppp),
-        None => v.tpp(rect.width() * ppp, rect.height() * ppp),
-    };
+    let tpp_of = |v: &View| tangent_per_pixel(v, rect, aspect, ppp);
     let tpp = tpp_of(view);
 
     // dragging: look around; with Shift adjusts the roll
-    if response.dragged() {
+    if response.dragged() && !(drawing && response.dragged_by(egui::PointerButton::Primary)) {
         let delta = response.drag_delta() * ppp;
         if ui.input(|i| i.modifiers.shift) {
             view.set_roll(view.roll + delta.x / ppp * 0.2);
@@ -462,7 +470,8 @@ pub fn show(
 
     // mouse wheel: zoom (also over the slider)
     if response.hovered() || zoom_slider.as_ref().is_some_and(|s| s.hovered()) {
-        view.set(view.yaw, view.pitch, view.fov * wheel_zoom(ui));
+        // (with Ctrl egui makes a zoom of the wheel)
+        view.set(view.yaw, view.pitch, view.fov * wheel_zoom(ui) / ui.input(|i| i.zoom_delta()));
     }
 
     // keyboard (as in the web player): only the main player

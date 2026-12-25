@@ -8,6 +8,7 @@ use std::sync::RwLock;
 use eframe::egui::{self, Color32, CornerRadius, Shadow, Stroke, Visuals};
 use serde::{Deserialize, Serialize};
 
+use crate::reframe::follow::Trust;
 use crate::tr;
 
 /// The ready-made themes.
@@ -76,6 +77,16 @@ const fn rgb(hex: u32) -> Color32 {
 
 const MINT: Color32 = rgb(0x5ae1c8);
 const AMBER: Color32 = rgb(0xf0aa28);
+
+/// Following a subject, the same in every theme: the box over the video and its stretch on the
+/// timeline (green further from the `MINT` of the other keyframes).
+pub fn trust(trust: Trust) -> Color32 {
+    match trust {
+        Trust::Sure => rgb(0x7be04a),
+        Trust::Unsure => rgb(0xffa03c),
+        Trust::Poor => rgb(0xff5a4f),
+    }
+}
 
 const CLASSIC: Colors = Colors {
     dark: true,
@@ -382,6 +393,10 @@ mod tests {
                 ("range", c.range_text, c.panel, 4.5),
                 ("start", c.start_weak, c.start, 4.5),
                 ("keyframes", c.keyframe, c.lane, 4.5),
+                // shapes, not texts
+                ("followed, sure", trust(Trust::Sure), c.lane, 3.0),
+                ("followed, unsure", trust(Trust::Unsure), c.lane, 3.0),
+                ("followed, poor", trust(Trust::Poor), c.lane, 3.0),
                 ("range on the timeline", c.range, c.strip, 4.5),
             ] {
                 let r = contrast(text, background);

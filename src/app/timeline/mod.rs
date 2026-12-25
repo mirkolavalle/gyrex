@@ -46,6 +46,8 @@ pub struct Interaction {
     pub keyframe_seek: Option<f64>,
     /// The keyframes were changed (moved, removed, curve) and must be saved.
     pub keyframes_changed: bool,
+    /// "Remove the followed path" was chosen, at this second.
+    pub remove_followed: Option<f64>,
 }
 
 /// Which second is where on the strip (and on the lane, which is as wide).
@@ -71,7 +73,8 @@ impl Scale {
 /// Draws the timeline for a video of `duration` seconds: position marker at `shown`, export
 /// range `range` (start, end) with draggable ends. While `follow` (playing), the visible part
 /// keeps the position in view. The keyframes are drawn in the lane under the strip, and edited
-/// there (drag = move in time, click = jump, right click = menu).
+/// there (drag = move in time, click = jump, right click = menu). `followed`: the last
+/// part of a subject being followed, not written yet as keyframes (from, to, score).
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
@@ -82,13 +85,14 @@ pub fn show(
     range: Option<(f64, f64)>,
     follow: bool,
     keyframes: &mut Keyframes,
+    followed: Option<(f64, f64, f32)>,
 ) -> Interaction {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEIGHT), egui::Sense::hover());
     let [overview_rect, strip_rect, lane_rect] = areas(rect);
     let overview = ui.interact(overview_rect, ui.scope_id().with("overview"), egui::Sense::click_and_drag());
     let response = ui.interact(strip_rect, ui.scope_id().with("strip"), egui::Sense::click_and_drag());
     let mut result =
-        Interaction { response, pointer_time: None, drag_in: None, drag_out: None, keyframe_seek: None, keyframes_changed: false };
+        Interaction { response, pointer_time: None, drag_in: None, drag_out: None, keyframe_seek: None, keyframes_changed: false, remove_followed: None };
     if duration <= 0.0 {
         return result;
     }
@@ -117,7 +121,7 @@ pub fn show(
         draw::position(ui, &scale, shown);
         // after the position marker, to stay visible when they are at the same place
         range::draw_handles(ui, &scale, &handles);
-        lane.draw(ui, lane_rect, &scale, keyframes, shown);
+        lane.draw(ui, lane_rect, &scale, keyframes, shown, followed);
         zoom.draw_hint(ui, strip_rect);
     }
     result

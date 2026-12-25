@@ -340,7 +340,7 @@ impl ImportWindow {
         let correction = p.playback.correction(stabilization, false);
         let response = ui
             .allocate_ui(size, |ui| {
-                view360::show(ui, Slot::Preview, &mut p.view, None, correction, [Shift::default(); SECTORS])
+                view360::show(ui, Slot::Preview, &mut p.view, None, correction, [Shift::default(); SECTORS], false)
             })
             .inner;
         let mut toggle = response.double_clicked();

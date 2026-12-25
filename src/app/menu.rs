@@ -24,6 +24,13 @@ pub(super) enum Command {
     PreviousKeyframe,
     NextKeyframe,
     ClearKeyframes,
+    /// Follow subject (key T): choose it here; while it is followed, end here.
+    Follow,
+    /// The same at a second of the timeline.
+    FollowFrom(f64),
+    EndFollow(f64),
+    /// Removes the followed path at that second.
+    RemoveFollowed(f64),
 }
 
 pub(super) const OPEN_FILE: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
@@ -58,7 +65,7 @@ pub(super) fn read_shortcuts(ctx: &egui::Context) -> Option<Command> {
         }
     });
     // plain keys of the reframing (no modifiers, no widget with the focus):
-    // F = add/update a keyframe, comma / period = previous / next keyframe
+    // F = add/update a keyframe, comma / period = previous / next keyframe, T = follow a subject
     // (Shift+arrows are taken: ±30 s)
     if command.is_none() && ctx.memory(|m| m.focused().is_none()) {
         ctx.input(|i| {
@@ -69,6 +76,8 @@ pub(super) fn read_shortcuts(ctx: &egui::Context) -> Option<Command> {
                     command = Some(Command::PreviousKeyframe);
                 } else if i.key_pressed(egui::Key::Period) {
                     command = Some(Command::NextKeyframe);
+                } else if i.key_pressed(egui::Key::T) {
+                    command = Some(Command::Follow);
                 }
             }
         });
@@ -164,6 +173,7 @@ impl Gyrex {
     /// Framing menu: the keyframes.
     fn framing_menu(&self, ui: &mut egui::Ui, asked: &mut Asked) {
         let has_video = self.video.is_some();
+        let followed = self.video.as_ref().filter(|v| v.keyframes.stretch_at(v.position).is_some()).map(|v| v.position);
         let (count, here) = match &self.video {
             Some(v) => (v.keyframes.len(), v.keyframes.nearest_within(v.position, super::timeline::HERE).is_some()),
             None => (0, false),
@@ -181,6 +191,14 @@ impl Gyrex {
             }
             if ui.add_enabled(count > 0, item(icons::SKIP_FORWARD, tr!("menu-framing-next")).shortcut_text(".")).clicked() {
                 asked.command = Some(Command::NextKeyframe);
+            }
+            ui.separator();
+            let follow = if self.is_following() { tr!("menu-framing-follow-end") } else { tr!("menu-framing-follow") };
+            if ui.add(item(icons::CROSSHAIR, follow).shortcut_text("T")).clicked() {
+                asked.command = Some(Command::Follow);
+            }
+            if ui.add_enabled(followed.is_some(), item(icons::X, tr!("follow-remove"))).clicked() {
+                asked.command = followed.map(Command::RemoveFollowed);
             }
             ui.separator();
             if ui.add_enabled(count > 0, item(icons::TRASH, tr!("menu-framing-clear"))).clicked() {

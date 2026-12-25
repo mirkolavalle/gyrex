@@ -428,7 +428,7 @@ mod real_file_test {
         let path = PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
         video::init().unwrap();
         let trailer = Trailer::read(&path).unwrap();
-        let mut keys = video::KeyframeReader::open(&path).unwrap();
+        let mut keys = video::StillReader::open(&path).unwrap();
         let duration = VideoReader::open(&path, 0.0, || {}).unwrap().duration.unwrap();
         let mut points: Vec<(f32, Shift)> = Vec::new();
         for i in 0..16 {

@@ -1,7 +1,7 @@
 //! Hardware (VAAPI) decoding support: one shared device, and the `get_format` callback that
 //! makes a decoder use it.
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -11,6 +11,7 @@ use ffmpeg::ffi::{AVBufferRef, AVCodecContext, AVHWDeviceContext, AVHWDeviceType
 use ffmpeg::format::Pixel;
 use ffmpeg_next as ffmpeg;
 use crate::media::memory::{self, Memory};
+use crate::media::stuck;
 use crate::tr;
 
 /// Decoded frames that can wait to be taken while the decoder goes on.
@@ -201,6 +202,64 @@ fn shared_device() -> Option<&'static SharedDevice> {
         .as_ref()
 }
 
+/// Another graphics card of this computer, if there is one: it decodes, passing through memory,
+/// what the chosen one cannot.
+fn other_device() -> Option<&'static SharedDevice> {
+    static DEVICE: OnceLock<Option<SharedDevice>> = OnceLock::new();
+    DEVICE
+        .get_or_init(|| {
+            let first = shared_device()?.chosen.card.as_deref()?;
+            candidates(None).into_iter().filter(|c| c.card.as_deref().is_some_and(|c| c != first)).find_map(|chosen| {
+                let device = open_device(chosen.api, chosen.node.as_deref())?;
+                Some(SharedDevice { device, chosen })
+            })
+        })
+        .as_ref()
+}
+
+/// Which graphics card decodes a stream.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum DecodeOn {
+    Chosen,
+    Other,
+}
+
+impl DecodeOn {
+    fn device(self) -> Option<&'static SharedDevice> {
+        match self {
+            Self::Chosen => shared_device(),
+            Self::Other => other_device(),
+        }
+    }
+
+    /// The first of `cards` that decodes well the images of this HEVC stream; with `spare`, only
+    /// if it has memory to spare. `None` = leave it to the CPU.
+    pub fn for_images(cards: [Self; 2], width: u32, height: u32, ten_bits: bool, spare: bool) -> Option<Self> {
+        // the other is opened only if it is needed
+        cards.into_iter().find(|c| !stuck::is_stuck(*c) && c.is_reliable(width, height, ten_bits) && (!spare || c.has_room(width, height, ten_bits)))
+    }
+
+    /// Whether it has room for one more decoder for the work in the background, which can also be
+    /// done elsewhere. If its memory is unknown, it is tried. 10-bit images take twice as much.
+    fn has_room(self, width: u32, height: u32, ten_bits: bool) -> bool {
+        let Some(chosen) = self.device().map(|d| &d.chosen) else { return false };
+        let Some(memory) = memory::of(chosen.api, chosen.card.as_deref()) else { return true };
+        let promised = if self == Self::Chosen { PROMISED.load(Ordering::Relaxed) } else { 0 };
+        let fits = memory.has_room(decoder_memory(width, height) * (1 + u64::from(ten_bits)) + promised);
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !fits && !SAID.swap(true, Ordering::Relaxed) {
+            eprintln!("little memory left for the graphics card ({} MB): background work elsewhere", memory.free >> 20);
+        }
+        fits
+    }
+
+    /// Whether it decodes these HEVC images as they are. An NVIDIA T550 (driver 620) fills with
+    /// stripes the 10-bit ones of 4864 and 4912 pixels, without any error; 3840 are right.
+    fn is_reliable(self, width: u32, height: u32, ten_bits: bool) -> bool {
+        self.device().is_some_and(|d| !(ten_bits && width.max(height) > NVIDIA_10_BITS && d.chosen.api == Api::Nvidia))
+    }
+}
+
 /// PCI address of the graphics card that decodes. Drawing on the same one, the frames never
 /// leave it: many laptops have two.
 pub fn card() -> Option<&'static str> {
@@ -240,24 +299,19 @@ impl Drop for Promise {
     }
 }
 
-/// Whether the card has room for one more decoder for the work in the background, which can also
-/// be done on the CPU. If the memory of the card is unknown, it is tried. 10-bit images take twice
-/// as much.
-pub fn has_room(width: u32, height: u32, ten_bits: bool) -> bool {
-    let Some(chosen) = shared_device().map(|d| &d.chosen) else { return false };
-    let Some(memory) = memory::of(chosen.api, chosen.card.as_deref()) else { return true };
-    let fits = memory.has_room(decoder_memory(width, height) * (1 + u64::from(ten_bits)) + PROMISED.load(Ordering::Relaxed));
-    static SAID: AtomicBool = AtomicBool::new(false);
-    if !fits && !SAID.swap(true, Ordering::Relaxed) {
-        eprintln!("little memory left for the graphics card ({} MB): background work on the CPU", memory.free >> 20);
-    }
-    fits
+/// Largest side of the 10-bit images that are sent to an NVIDIA card.
+const NVIDIA_10_BITS: u32 = 4096;
+
+/// Whether the decoded images can be drawn without leaving the card: as DMA-BUFs with VAAPI,
+/// copied by CUDA into textures with NVIDIA.
+pub fn shares_images() -> bool {
+    api().is_some()
 }
 
-/// Whether the decoded images can be drawn where they are (DMA-BUF). NVDEC does not export
-/// them that way: for now its frames go through the computer's memory.
-pub fn shares_images() -> bool {
-    api() == Some(Api::Vaapi)
+/// Images to add to those of a decoder whose frames stay on the card. NVIDIA's gives a copy of
+/// each, so it needs none.
+pub fn held_on_card() -> usize {
+    if api() == Some(Api::Nvidia) { 0 } else { FRAMES_HELD }
 }
 
 /// Whether a decoded frame is in the memory of the graphics card.
@@ -290,8 +344,8 @@ unsafe extern "C" fn get_format(ctx: *mut AVCodecContext, formats: *const AVPixe
 
 /// Makes `context` (not yet opened) decode on the graphics card, with `held` images more than the decoder
 /// itself needs. Error text if the device is unusable.
-pub fn attach(context: &mut ffmpeg::codec::context::Context, held: usize) -> Result<(), String> {
-    let device = shared_device().ok_or("no graphics card can decode")?.device;
+pub fn attach(card: DecodeOn, context: &mut ffmpeg::codec::context::Context, held: usize) -> Result<(), String> {
+    let device = card.device().ok_or("no graphics card can decode")?.device;
     // SAFETY: `device` is a valid buffer that lives for the whole process; `av_buffer_ref` gives
     // the codec context its own reference, which it releases when it is freed. The context is
     // valid and not opened yet, so setting these fields is allowed.
@@ -318,9 +372,89 @@ pub fn download(src: &ffmpeg::frame::Video, dst: &mut ffmpeg::frame::Video) -> R
     Ok(())
 }
 
+/// Turns 10-bit images into 8-bit ones (NV12) on the card, before they are copied to memory: on
+/// an Intel card that copy then takes half the time. Only VAAPI: with NVIDIA it is slower.
+pub struct To8Bits {
+    /// Owns the two filters.
+    _graph: ffmpeg::filter::Graph,
+    input: *mut ffmpeg::ffi::AVFilterContext,
+    output: *mut ffmpeg::ffi::AVFilterContext,
+}
+
+impl To8Bits {
+    /// Whether `f` is a 10-bit image that this can convert.
+    pub fn suits(f: &ffmpeg::frame::Video) -> bool {
+        // SAFETY: the pointers are checked; a hardware frame's `hw_frames_ctx` holds an
+        // `AVHWFramesContext`.
+        unsafe {
+            let frames = (*f.as_ptr()).hw_frames_ctx;
+            f.format() == Pixel::VAAPI
+                && !frames.is_null()
+                && (*(*frames).data.cast::<ffmpeg::ffi::AVHWFramesContext>()).sw_format == AVPixelFormat::AV_PIX_FMT_P010LE
+        }
+    }
+
+    /// For images like `f`. Error text if the card cannot do it.
+    pub fn new(f: &ffmpeg::frame::Video) -> Result<Self, String> {
+        use ffmpeg::ffi::*;
+        let mut graph = ffmpeg::filter::Graph::new();
+        let check = |r: i32| if r < 0 { Err(ffmpeg::Error::from(r).to_string()) } else { Ok(()) };
+        // SAFETY: plain calls of ffmpeg on a valid graph, which owns the filters; the parameters
+        // are copied by `av_buffersrc_parameters_set`, that takes its own reference to the images'
+        // context, and then freed.
+        unsafe {
+            let g = graph.as_mut_ptr();
+            let input = avfilter_graph_alloc_filter(g, avfilter_get_by_name(c"buffer".as_ptr()), c"in".as_ptr());
+            let parameters = av_buffersrc_parameters_alloc();
+            if input.is_null() || parameters.is_null() {
+                av_free(parameters.cast());
+                return Err("out of memory".into());
+            }
+            (*parameters).format = AVPixelFormat::AV_PIX_FMT_VAAPI as i32;
+            (*parameters).width = f.width() as i32;
+            (*parameters).height = f.height() as i32;
+            (*parameters).time_base = AVRational { num: 1, den: 1000 };
+            (*parameters).hw_frames_ctx = (*f.as_ptr()).hw_frames_ctx;
+            let set = av_buffersrc_parameters_set(input, parameters);
+            av_free(parameters.cast());
+            check(set)?;
+            check(avfilter_init_str(input, std::ptr::null()))?;
+            let filter = |kind: &CStr, name: &CStr, arguments: *const std::ffi::c_char| {
+                let mut made = std::ptr::null_mut();
+                let kind = avfilter_get_by_name(kind.as_ptr());
+                if kind.is_null() {
+                    return Err("filter missing in ffmpeg".to_string());
+                }
+                check(avfilter_graph_create_filter(&mut made, kind, name.as_ptr(), arguments, std::ptr::null_mut(), g))?;
+                Ok(made)
+            };
+            let scale = filter(c"scale_vaapi", c"to8", c"format=nv12".as_ptr())?;
+            let output = filter(c"buffersink", c"out", std::ptr::null())?;
+            check(avfilter_link(input, 0, scale, 0))?;
+            check(avfilter_link(scale, 0, output, 0))?;
+            check(avfilter_graph_config(g, std::ptr::null_mut()))?;
+            Ok(Self { _graph: graph, input, output })
+        }
+    }
+
+    /// The same image in 8 bits, still on the card.
+    pub fn convert(&mut self, f: &ffmpeg::frame::Video) -> Result<ffmpeg::frame::Video, String> {
+        let mut out = ffmpeg::frame::Video::empty();
+        // SAFETY: the filters live as long as the graph; with KEEP_REF `f` is not touched.
+        let r = unsafe {
+            let flags = ffmpeg::ffi::AV_BUFFERSRC_FLAG_KEEP_REF as i32;
+            match ffmpeg::ffi::av_buffersrc_add_frame_flags(self.input, f.as_ptr().cast_mut(), flags) {
+                r if r < 0 => r,
+                _ => ffmpeg::ffi::av_buffersink_get_frame(self.output, out.as_mut_ptr()),
+            }
+        };
+        if r < 0 { Err(ffmpeg::Error::from(r).to_string()) } else { Ok(out) }
+    }
+}
+
 /// Frames that the player may hold while the decoder goes on, when they stay on the GPU:
 /// waiting in the queues, shown, and measured for the seam.
-pub const FRAMES_HELD: usize = 13;
+const FRAMES_HELD: usize = 13;
 
 /// Description of a shared image (`AVDRMFrameDescriptor`, hwcontext_drm.h; not in the bindings).
 #[repr(C)]
@@ -365,13 +499,26 @@ pub struct CardPlane {
 /// A decoded image that stays in the GPU's memory. The decoder does not reuse it while this lives.
 pub struct CardImage {
     surface: ffmpeg::frame::Video,
-    /// The same image, shared as DMA-BUF.
-    shared: ffmpeg::frame::Video,
+    /// The same image, shared as DMA-BUF (VAAPI only).
+    shared: Option<ffmpeg::frame::Video>,
+}
+
+/// A decoded image in CUDA's memory, valid while its `CardImage` lives.
+pub struct CudaImage {
+    pub context: *mut std::ffi::c_void,
+    /// Address and bytes per row of luma and interleaved chroma.
+    pub planes: [(u64, usize); 2],
+    pub width: u32,
+    pub height: u32,
+    pub ten_bits: bool,
 }
 
 impl CardImage {
     /// Waits until the image is decoded.
     pub fn new(surface: ffmpeg::frame::Video) -> Result<Self, String> {
+        if surface.format() == Pixel::CUDA {
+            return Ok(Self { surface, shared: None });
+        }
         let mut shared = ffmpeg::frame::Video::empty();
         // SAFETY: both frames are valid; the format says what kind of mapping is wanted.
         let r = unsafe {
@@ -381,7 +528,7 @@ impl CardImage {
         if r < 0 {
             return Err(format!("sharing a decoded image: {}", ffmpeg::Error::from(r)));
         }
-        Ok(Self { surface, shared })
+        Ok(Self { surface, shared: Some(shared) })
     }
 
     pub fn width(&self) -> usize {
@@ -398,7 +545,8 @@ impl CardImage {
         const NV12: [u32; 2] = [u32::from_le_bytes(*b"R8  "), u32::from_le_bytes(*b"GR88")];
         const P010: [u32; 2] = [u32::from_le_bytes(*b"R16 "), u32::from_le_bytes(*b"GR32")];
         // SAFETY: a mapped DRM_PRIME frame has its descriptor in `data[0]`, valid while it lives.
-        let d = unsafe { &*(*self.shared.as_ptr()).data[0].cast::<DrmDescriptor>() };
+        let shared = self.shared.as_ref().ok_or("not shared as DMA-BUF")?;
+        let d = unsafe { &*(*shared.as_ptr()).data[0].cast::<DrmDescriptor>() };
         let formats = [d.layers[0].format, d.layers[1].format];
         let one_plane_each = d.n_layers == 2 && d.layers[..2].iter().all(|l| l.n_planes == 1);
         if !one_plane_each || ![NV12, P010].contains(&formats) {
@@ -419,6 +567,36 @@ impl CardImage {
             })
         };
         Ok(([plane(0)?, plane(1)?], formats == P010))
+    }
+
+    /// The image in CUDA's memory, if NVIDIA's card decoded it. Error for formats not handled.
+    pub fn cuda(&self) -> Option<Result<CudaImage, String>> {
+        /// Start of `AVCUDADeviceContext` (hwcontext_cuda.h; not in the bindings).
+        #[repr(C)]
+        struct CudaDevice {
+            context: *mut std::ffi::c_void,
+        }
+        (self.surface.format() == Pixel::CUDA).then(|| {
+            // SAFETY: a frame in this format has the context of its images, of its device, and
+            // two planes whose `data` are CUDA addresses.
+            unsafe {
+                let f = &*self.surface.as_ptr();
+                let images = &*(*f.hw_frames_ctx).data.cast::<ffmpeg::ffi::AVHWFramesContext>();
+                let ten_bits = match images.sw_format {
+                    AVPixelFormat::AV_PIX_FMT_NV12 => false,
+                    AVPixelFormat::AV_PIX_FMT_P010LE => true,
+                    _ => return Err("decoded images in a format not handled on the GPU".into()),
+                };
+                let plane = |i: usize| (f.data[i] as u64, f.linesize[i] as usize);
+                Ok(CudaImage {
+                    context: (*(*images.device_ctx).hwctx.cast::<CudaDevice>()).context,
+                    planes: [plane(0), plane(1)],
+                    width: self.surface.width(),
+                    height: self.surface.height(),
+                    ten_bits,
+                })
+            }
+        })
     }
 
     /// Copy in the computer's memory (slow: only for what is measured on the CPU).

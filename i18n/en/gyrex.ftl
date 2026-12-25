@@ -47,6 +47,8 @@ menu-framing-add = Add/update keyframe
 menu-framing-remove-here = Remove the keyframe here
 menu-framing-previous = Previous keyframe
 menu-framing-next = Next keyframe
+menu-framing-follow = Follow subject…
+menu-framing-follow-end = Stop following
 menu-framing-clear = Remove all keyframes…
 
 ## Export menu
@@ -112,6 +114,15 @@ player-view-wider = zoom out by 1° (Shift + wheel or slider: fine zoom)
 # In the information strip over the video
 player-keyframes = keyframes: { $count }
 player-free-view = free view: F saves it as a keyframe, Play goes back to the keyframes
+follow-choose-hint = Draw a box as close as possible around the subject: drag from one corner to the other
+follow-choose-keys = To turn the view: drag with the right button, or with Ctrl · wheel: zoom · Esc: cancel
+follow-hint = Following the subject · T to stop
+follow-waiting = Looking for the subject… (up to { $time })
+follow-remove = Remove the followed path
+follow-button = Follow subject
+follow-button-cancel = Cancel
+follow-button-hint = the view follows by itself whoever you choose (T)
+follow-colors = Followed path: green = sure, orange = check it, red = maybe lost
 # Frames not shown because the computer was late
 player-dropped = dropped { $count }
 player-panel-title = Settings
@@ -160,6 +171,8 @@ timeline-menu-at-time = at { $time }
 timeline-mark-in-here = Set start here
 timeline-mark-out-here = Set end here
 timeline-add-keyframe-here = Add keyframe here
+timeline-follow-from-here = Follow subject from here…
+timeline-follow-end-here = Stop following here
 timeline-export-range = Export this range…
 timeline-overview-hint = visible part: click or drag to move it, double-click for the whole video
 timeline-keyframe-at = keyframe at { $time }

@@ -29,6 +29,7 @@ impl Gyrex {
         if play_button(ui, self.video.as_ref().map(Playback::is_playing)) {
             asked.toggle_play = true;
         }
+        let following = self.followed_last();
         let Some((v, duration)) = self.video.as_mut().and_then(|v| v.duration.map(|d| (v, d))) else {
             timeline::show_empty(ui);
             return;
@@ -42,9 +43,13 @@ impl Gyrex {
             drag_out,
             keyframe_seek,
             keyframes_changed,
-        } = timeline::show(ui, v.filmstrip.as_ref(), &mut v.timeline_zoom, duration, shown, range, follow, &mut v.keyframes);
+            remove_followed,
+        } = timeline::show(ui, v.filmstrip.as_ref(), &mut v.timeline_zoom, duration, shown, range, follow, &mut v.keyframes, following);
         if keyframes_changed {
             v.keyframes_changed();
+        }
+        if let Some(t) = remove_followed {
+            asked.command = Some(Command::RemoveFollowed(t));
         }
         if keyframe_seek.is_some() {
             asked.seek_to = keyframe_seek;
@@ -74,12 +79,19 @@ impl Gyrex {
             self.context_time = at;
         }
         let here = self.context_time;
-        r.context_menu(|ui| timeline_menu(ui, v, here, &self.view, asked));
+        r.context_menu(|ui| timeline_menu(ui, v, here, &self.view, following.is_some(), asked));
     }
 
     fn time_and_volume(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         match &self.video {
-            Some(v) => time_and_range(ui, v, self.dragging.unwrap_or(v.position), v.duration.unwrap_or(0.0), asked),
+            Some(v) => {
+                ui.monospace(format!("{} / {}", format_time(self.dragging.unwrap_or(v.position)), format_time(v.duration.unwrap_or(0.0))));
+                ui.add_space(16.0);
+                if self.follow_button(ui) {
+                    asked.command = Some(Command::Follow);
+                }
+                marked_range(ui, v, asked);
+            }
             None => {
                 let nothing = format!("{} / {}", format_time(0.0), format_time(0.0));
                 ui.weak(egui::RichText::new(nothing).monospace());
@@ -175,7 +187,7 @@ fn play_button(ui: &mut egui::Ui, playing: Option<bool>) -> bool {
 }
 
 /// Right click on the timeline: range, keyframe and export at the clicked second (`here`).
-fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &View, asked: &mut Asked) {
+fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &View, following: bool, asked: &mut Asked) {
     let has_range = v.range().is_some();
     if let Some(t) = here {
         ui.weak(tr!("timeline-menu-at-time", time = format_time(t)));
@@ -201,6 +213,20 @@ fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &
         }
         ui.close();
     }
+    if let Some(t) = here {
+        if ui.button(format!("{}  {}", icons::CROSSHAIR, tr!("timeline-follow-from-here"))).clicked() {
+            asked.command = Some(Command::FollowFrom(t));
+            ui.close();
+        }
+        if following && ui.button(format!("{}  {}", icons::CROSSHAIR, tr!("timeline-follow-end-here"))).clicked() {
+            asked.command = Some(Command::EndFollow(t));
+            ui.close();
+        }
+        if v.keyframes.stretch_at(t).is_some() && ui.button(format!("{}  {}", icons::X, tr!("follow-remove"))).clicked() {
+            asked.command = Some(Command::RemoveFollowed(t));
+            ui.close();
+        }
+    }
     ui.separator();
     if ui.add_enabled(has_range, egui::Button::new(format!("{}  {}", icons::EXPORT, tr!("timeline-export-range")))).clicked() {
         asked.command = Some(Command::Export(true));
@@ -208,9 +234,8 @@ fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &
     }
 }
 
-/// The time shown and, if there is one, the range marked for the export.
-fn time_and_range(ui: &mut egui::Ui, v: &Playback, shown: f64, duration: f64, asked: &mut Asked) {
-    ui.monospace(format!("{} / {}", format_time(shown), format_time(duration)));
+/// The range marked for the export, if there is one.
+fn marked_range(ui: &mut egui::Ui, v: &Playback, asked: &mut Asked) {
     if let Some((a, b)) = v.range() {
         ui.add_space(16.0);
         ui.colored_label(

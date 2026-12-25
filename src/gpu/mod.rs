@@ -2,7 +2,9 @@
 
 pub(crate) mod mips;
 pub(crate) mod projection;
+mod cuda;
 pub(crate) mod direct;
 pub(crate) mod render;
+pub(crate) mod sight;
 pub(crate) mod view360;
 pub(crate) mod zoom;

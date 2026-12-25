@@ -4,11 +4,12 @@
 //! Angles are written in degrees. A missing file is an empty set; a broken one too (with a
 //! message on stderr). Saving writes a temporary file and renames it.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Curve, Framing, Keyframe, Keyframes};
+use super::{Curve, Followed, Framing, Keyframe, Keyframes};
 
 const VERSION: u32 = 1;
 
@@ -18,6 +19,9 @@ struct FileData {
     video: String,
     size: u64,
     keyframes: Vec<KeyframeData>,
+    /// What the followed stretches had replaced, by the number of the stretch.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    replaced: BTreeMap<u32, Vec<KeyframeData>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -29,6 +33,22 @@ struct KeyframeData {
     fov: f32,
     #[serde(default)]
     curve: Curve,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    followed: Option<Followed>,
+}
+
+impl From<&Keyframe> for KeyframeData {
+    fn from(k: &Keyframe) -> Self {
+        let Framing { yaw, pitch, roll, fov } = k.framing;
+        Self { time: k.time, yaw, pitch, roll, fov, curve: k.curve, followed: k.followed }
+    }
+}
+
+impl From<KeyframeData> for Keyframe {
+    fn from(k: KeyframeData) -> Self {
+        let framing = Framing { yaw: k.yaw, pitch: k.pitch, roll: k.roll, fov: k.fov };
+        Self { time: k.time, framing, curve: k.curve, followed: k.followed }
+    }
 }
 
 /// The app's data folder (`$XDG_DATA_HOME/gyrex` if absolute, else `~/.local/share/gyrex`);
@@ -83,16 +103,10 @@ pub fn load_in(folder: &Path, video: &Path) -> Keyframes {
         }
     };
     match serde_json::from_str::<FileData>(&text) {
-        Ok(data) if data.version <= VERSION => Keyframes::from_vec(
-            data.keyframes
-                .into_iter()
-                .map(|k| Keyframe {
-                    time: k.time,
-                    framing: Framing { yaw: k.yaw, pitch: k.pitch, roll: k.roll, fov: k.fov },
-                    curve: k.curve,
-                })
-                .collect(),
-        ),
+        Ok(data) if data.version <= VERSION => {
+            let read = |items: Vec<KeyframeData>| items.into_iter().map(Keyframe::from).collect::<Vec<_>>();
+            Keyframes::from_vec(read(data.keyframes)).with_replaced(data.replaced.into_iter().map(|(s, items)| (s, read(items))))
+        }
         Ok(data) => {
             eprintln!("keyframes: {} has version {} (not supported), ignored", path.display(), data.version);
             Keyframes::new()
@@ -120,17 +134,8 @@ pub fn save_in(folder: &Path, video: &Path, keyframes: &Keyframes) -> Result<(),
         version: VERSION,
         video: name,
         size,
-        keyframes: keyframes
-            .iter()
-            .map(|k| KeyframeData {
-                time: k.time,
-                yaw: k.framing.yaw,
-                pitch: k.framing.pitch,
-                roll: k.framing.roll,
-                fov: k.framing.fov,
-                curve: k.curve,
-            })
-            .collect(),
+        keyframes: keyframes.iter().map(KeyframeData::from).collect(),
+        replaced: keyframes.replaced().iter().map(|(s, items)| (*s, items.iter().map(KeyframeData::from).collect())).collect(),
     };
     let text = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
     let temporary = path.with_extension("json.tmp");
@@ -168,6 +173,16 @@ mod test {
         assert!(text.contains("\"curve\": \"ease_out\""), "{text}");
         assert!(!path.with_extension("json.tmp").exists());
         assert_eq!(load_in(&folder, &video), k);
+
+        // a followed stretch, and what it had replaced
+        let by_hand = k.clone();
+        let followed = Some(Followed { stretch: 0, score: 0.5 });
+        k.write_stretch(0, [3.0, 5.0].map(|time| Keyframe { time, followed, ..by_hand.as_slice()[0] }).to_vec());
+        save_in(&folder, &video, &k).unwrap();
+        let mut again = load_in(&folder, &video);
+        assert_eq!(again, k);
+        again.remove_stretch(0);
+        assert_eq!(again, by_hand);
 
         // Same name and size elsewhere: same file. Different size: nothing.
         let other = base.join("copy");

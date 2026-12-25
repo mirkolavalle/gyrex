@@ -40,6 +40,8 @@ nothing: click an empty area of the window first.
 |---|---|
 | <kbd>F</kbd> | Add a keyframe, or update the one you are on |
 | <kbd>,</kbd> <kbd>.</kbd> | Previous or next keyframe |
+| <kbd>T</kbd> | [Follow a subject](following.md), or stop following it |
+| <kbd>Esc</kbd> | While choosing the subject: cancel. While following it: stop, like <kbd>T</kbd> |
 | <kbd>I</kbd> <kbd>O</kbd> | Start or end of the range to export |
 
 ## Files and windows
@@ -61,13 +63,16 @@ nothing: click an empty area of the window first.
 | the view | drag | Look around |
 | the view | <kbd>Shift</kbd> + drag left or right | Tilt the picture |
 | the view | wheel | Zoom (finer with <kbd>Shift</kbd>) |
+| the view, while choosing a subject | drag | Draw the box around it |
+| the view, while choosing a subject | drag with the right button, or <kbd>Ctrl</kbd> + drag | Look around |
 | the timeline | click | Go to that point |
 | the timeline | drag | Search for a point |
 | the timeline | <kbd>Ctrl</kbd> + wheel | Zoom into the timeline |
 | the timeline | wheel, when zoomed in | Move along the video |
-| the timeline | right click | Menu for the range and the keyframes |
+| the timeline | right click | Menu for the range, the keyframes and following a subject |
 | the thin bar above the timeline | click or drag | Move the visible part |
 | the thin bar above the timeline | double click | Show the whole video |
 | a keyframe | click | Go to it |
 | a keyframe | drag | Change its time |
 | a keyframe | right click | Menu to remove it or change its curve |
+| the line of a followed subject | right click | Menu to remove the whole path |

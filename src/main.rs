@@ -47,7 +47,7 @@ fn main() -> eframe::Result {
             .with_maximized(true),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "gyrex",
         options,
         Box::new(|cc| {
@@ -60,5 +60,12 @@ fn main() -> eframe::Result {
             view360::init(rs);
             Ok(Box::new(app::Gyrex::new(settings, open_at_start)))
         }),
-    )
+    );
+    // everything is saved by now
+    if !media::background::finish() || media::stuck::any() {
+        // SAFETY: ends the program at once, without the cleaning up of the libraries, which would
+        // wait for the graphics card or crash under a thread that still uses it.
+        unsafe { libc::_exit(i32::from(result.is_err())) }
+    }
+    result
 }

@@ -1,6 +1,6 @@
 [package]
 name = "gyrex"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "360 video player and exporter for Insta360 cameras"
@@ -11,6 +11,8 @@ cpal = "0.18.2"
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
 egui-phosphor = "0.15"
 ffmpeg-next = "9.1.0"
+# the same version as wgpu: textures shared with CUDA
+ash = { version = "0.38", default-features = false }
 glam = "0.34.3"
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "0.10"

@@ -41,6 +41,8 @@ pub struct Converter {
     yuv: Option<ffmpeg::frame::Video>,
     /// System-memory copy of hardware frames.
     download: Option<ffmpeg::frame::Video>,
+    /// `None` = not tried yet, `Some(None)` = this card cannot.
+    to_8_bits: Option<Option<hwdecode::To8Bits>>,
     pub(super) hint: ColorHint,
 }
 
@@ -55,7 +57,19 @@ impl Converter {
 
         let f = if hardware {
             let dst = self.download.get_or_insert_with(ffmpeg::frame::Video::empty);
-            hwdecode::download(f, dst)?;
+            let mut small = None;
+            if hwdecode::To8Bits::suits(f) {
+                let converter = self.to_8_bits.get_or_insert_with(|| hwdecode::To8Bits::new(f).map_err(not_on_card).ok());
+                small = converter.as_mut().and_then(|c| c.convert(f).map_err(not_on_card).ok());
+                if small.is_none() {
+                    self.to_8_bits = Some(None);
+                }
+                // the copy has the format of the first one: start again if it changes
+                if small.is_some() != (dst.format() == Pixel::NV12) {
+                    *dst = ffmpeg::frame::Video::empty();
+                }
+            }
+            hwdecode::download(small.as_ref().unwrap_or(f), dst)?;
             &*dst
         } else {
             f
@@ -100,6 +114,10 @@ impl Converter {
             bt709,
         })
     }
+}
+
+fn not_on_card(e: String) {
+    eprintln!("10-bit images converted on the CPU: {e}");
 }
 
 /// NV12 (Y plane + interleaved UV) to the planar `Frame`.

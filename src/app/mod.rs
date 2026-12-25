@@ -4,6 +4,7 @@
 mod camera_info;
 mod color_window;
 mod commands;
+mod follow;
 mod library_panel;
 pub(crate) mod maximize;
 mod menu;
@@ -103,6 +104,8 @@ pub struct Gyrex {
     confirm_clear_keyframes: bool,
     /// Photos of the camera models and the Camera information window.
     camera_photos: camera_info::CameraPhotos,
+    /// Follow subject: choosing it, or following it.
+    follow: Option<follow::Follow>,
     /// View → Color adjustments… window.
     color_open: bool,
     /// Its "original" button is held down: the video is shown without adjustments.
@@ -139,6 +142,7 @@ impl Gyrex {
             export: Default::default(),
             confirm_clear_keyframes: false,
             camera_photos: Default::default(),
+            follow: None,
             color_open: false,
             color_compare: false,
             settings,
@@ -266,8 +270,14 @@ impl Gyrex {
     /// A folder chosen by the user: the video being played is closed (its keyframes are
     /// saved on drop) and the list shows the new folder, waiting for a choice.
     fn open_folder(&mut self, folder: &Path, ctx: &egui::Context) {
-        self.video = None;
+        self.close_video();
         self.read_folder(folder, ctx);
+    }
+
+    /// What was followed so far is kept.
+    fn close_video(&mut self) {
+        self.keep_follow();
+        self.video = None;
     }
 
     fn read_folder(&mut self, folder: &Path, ctx: &egui::Context) {
@@ -297,7 +307,7 @@ impl Gyrex {
         let main = crate::media::library::main_file(path);
         let path = main.as_path();
         // close the previous video before opening the new one
-        self.video = None;
+        self.close_video();
         match Playback::open(path, view360::Slot::Main, ctx, rs) {
             Ok(p) => {
                 self.video = Some(p);
@@ -405,6 +415,7 @@ impl Gyrex {
                 self.error = Some(tr!("error-playback-interrupted"));
             }
         }
+        self.update_follow();
         if let Some(l) = &mut self.library {
             l.update(ctx);
         }
@@ -487,6 +498,7 @@ impl eframe::App for Gyrex {
     }
 
     fn on_exit(&mut self) {
+        self.keep_follow();
         if let Some(v) = &mut self.video {
             v.save_keyframes();
             v.save_color();

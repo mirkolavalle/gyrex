@@ -3,11 +3,12 @@
 //! planes that the shader draws. With the X5 (44 MB per frame) the way through memory could
 //! not keep up.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use eframe::egui_wgpu::{WgpuSetupCreateNew, wgpu};
 use wgpu::hal::api::Vulkan;
 
+use super::cuda;
 use crate::media::hwdecode::{self, CardPlane};
 use crate::media::video::CardPicture;
 
@@ -79,6 +80,8 @@ pub struct Direct {
     /// 10-bit images: both are drawn, reduced to 8 bits.
     luma_10: wgpu::RenderPipeline,
     split_10: wgpu::RenderPipeline,
+    /// For the images of an NVIDIA decoder.
+    cuda: Mutex<cuda::Shared>,
 }
 
 impl Direct {
@@ -108,7 +111,12 @@ impl Direct {
             multiview_mask: None,
             cache: None,
         });
-        Self { split: pipeline("fs_main", 2), luma_10: pipeline("fs_luma_10", 1), split_10: pipeline("fs_main_10", 2) }
+        Self {
+            split: pipeline("fs_main", 2),
+            luma_10: pipeline("fs_luma_10", 1),
+            split_10: pipeline("fs_main_10", 2),
+            cuda: Mutex::default(),
+        }
     }
 
     /// Copies the images of `picture`, side by side, into the planes `[y, u, v]`.
@@ -124,22 +132,30 @@ impl Direct {
             t.create_view(&wgpu::TextureViewDescriptor { mip_level_count: Some(1), ..Default::default() })
         });
         let mut x = 0;
+        let mut copied = Vec::new();
         for image in &picture.images {
-            let ([luma, chroma], ten_bits) = image.planes()?;
-            let width = luma.width;
+            let (luma, chroma, ten_bits) = if let Some(decoded) = image.cuda() {
+                let decoded = decoded?;
+                let mut shared = self.cuda.lock().unwrap_or_else(|e| e.into_inner());
+                let ([luma, chroma], reading) = shared.copy(device, queue, &decoded)?;
+                copied.push(reading);
+                (luma, chroma, decoded.ten_bits)
+            } else {
+                use wgpu::TextureFormat::{R8Unorm, R16Uint, Rg8Unorm, Rg16Uint};
+                let ([luma, chroma], ten_bits) = image.planes()?;
+                let formats = if ten_bits { [R16Uint, Rg16Uint] } else { [R8Unorm, Rg8Unorm] };
+                (import(device, luma, formats[0])?, import(device, chroma, formats[1])?, ten_bits)
+            };
+            let width = luma.width();
             if ten_bits {
-                let luma = import(device, luma, wgpu::TextureFormat::R16Uint)?;
                 draw(device, &mut encoder, &self.luma_10, &luma, x, &[&y_target]);
-                let chroma = import(device, chroma, wgpu::TextureFormat::Rg16Uint)?;
                 draw(device, &mut encoder, &self.split_10, &chroma, x / 2, &[&u_target, &v_target]);
             } else {
-                let luma = import(device, luma, wgpu::TextureFormat::R8Unorm)?;
                 encoder.copy_texture_to_texture(
                     luma.as_image_copy(),
                     wgpu::TexelCopyTextureInfo { origin: wgpu::Origin3d { x, y: 0, z: 0 }, ..y.as_image_copy() },
                     luma.size(),
                 );
-                let chroma = import(device, chroma, wgpu::TextureFormat::Rg8Unorm)?;
                 draw(device, &mut encoder, &self.split, &chroma, x / 2, &[&u_target, &v_target]);
             }
             x += width;
@@ -147,7 +163,10 @@ impl Direct {
         queue.submit([encoder.finish()]);
         // the decoder must not write into its images again before the copy is over
         let picture = Arc::clone(picture);
-        queue.on_submitted_work_done(move || drop(picture));
+        queue.on_submitted_work_done(move || {
+            drop(picture);
+            drop(copied);
+        });
         Ok(())
     }
 }
@@ -247,5 +266,88 @@ fn import(device: &wgpu::Device, plane: CardPlane, format: wgpu::TextureFormat) 
             },
             wgpu::TextureUses::UNINITIALIZED,
         ))
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::media::video::{self, Hardware, Picture, VideoReader};
+    use eframe::egui_wgpu;
+
+    fn block_on<T>(f: impl Future<Output = T>) -> T {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                return v;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    /// The planes drawn from frames that stay on the card are the same as through memory.
+    /// `GYREX_VIDEO=… cargo test --release same_planes -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn same_planes() {
+        video::init().unwrap();
+        crate::media::hwdecode::prefer(&std::env::var("GYREX_CARD").unwrap_or_default());
+        let path = std::path::PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
+        let config = egui_wgpu::WgpuConfiguration { wgpu_setup: setup().into(), ..Default::default() };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
+        let (device, queue) = (&rs.device, &rs.queue);
+        let direct = Direct::new(device);
+        // one after the other: a card with 4 GB has no room for both with 8K
+        let in_memory = VideoReader::open(&path, 1.0, || {}).unwrap();
+        let expected: Vec<_> = (0..12).map(|_| in_memory.next_blocking().unwrap()).collect();
+        drop(in_memory);
+        let on_card = VideoReader::open_for_screen(&path, 1.0, Hardware::Direct, || {}).unwrap();
+        assert!(on_card.direct);
+        for (n, frame) in expected.iter().enumerate() {
+            let Some(Picture::Card(card)) = on_card.next_blocking() else { panic!() };
+            assert!((card.time - frame.time).abs() < 1e-6);
+            let sizes = [(frame.width, frame.height), (frame.width / 2, frame.height / 2), (frame.width / 2, frame.height / 2)];
+            let planes = sizes.map(|(w, h)| {
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::R8Unorm,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                })
+            });
+            direct.copy(device, queue, [&planes[0], &planes[1], &planes[2]], &card).unwrap();
+            for (k, (plane, expected)) in planes.iter().zip([&frame.y, &frame.u, &frame.v]).enumerate() {
+                let (w, h) = sizes[k];
+                let row = w.next_multiple_of(256);
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: None,
+                    size: (row * h) as u64,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                let mut encoder = device.create_command_encoder(&Default::default());
+                let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: None };
+                encoder.copy_texture_to_buffer(plane.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout }, plane.size());
+                queue.submit([encoder.finish()]);
+                buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                let data = buffer.slice(..).get_mapped_range().unwrap();
+                let (mut different, mut most) = (0usize, 0u8);
+                for y in 0..h {
+                    for (a, b) in data[y * row..][..w].iter().zip(&expected[y * w..][..w]) {
+                        different += usize::from(a != b);
+                        most = most.max(a.abs_diff(*b));
+                    }
+                }
+                println!("frame {n} plane {k}: {different} different of {}, at most by {most}", w * h);
+                assert!(most <= 1);
+            }
+        }
     }
 }

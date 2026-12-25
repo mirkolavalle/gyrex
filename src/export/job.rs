@@ -566,7 +566,7 @@ mod tests {
         // flat 16:9 that follows keyframes: front → right side → front over the 3 s
         {
             use crate::reframe::{Curve, Framing as F, Keyframe, Keyframes};
-            let kf = |time, yaw| Keyframe { time, framing: F { yaw, pitch: -10.0, roll: 0.0, fov: 100.0 }, curve: Curve::default() };
+            let kf = |time, yaw| Keyframe { time, framing: F { yaw, pitch: -10.0, roll: 0.0, fov: 100.0 }, curve: Curve::default(), followed: None };
             let size = Aspect::Landscape.pixels(false);
             let job = Job {
                 video: video.clone(),
@@ -594,6 +594,64 @@ mod tests {
             eprintln!("reframe: {outcome:?}");
             assert!(matches!(outcome, Outcome::Completed { .. }), "{outcome:?}");
             check(&job.output, size);
+        }
+    }
+
+    /// Two flat videos that follow a subject along the path in a file (time,yaw,pitch,w,h,score,…):
+    /// with a framing for every frame, and with the keyframes made out of it.
+    /// `GYREX_VIDEO=… GYREX_PATH=….csv GYREX_FOV=45 GYREX_OUT=/dir/name cargo test --release export_followed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn export_followed() {
+        use crate::reframe::follow::{self, Found, Subject};
+        use crate::reframe::{Curve, Framing as F, Keyframe, Keyframes};
+        let variable = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("missing {name}"));
+        let found: Vec<Found> = std::fs::read_to_string(variable("GYREX_PATH"))
+            .unwrap()
+            .lines()
+            .skip(1)
+            .map(|l| {
+                let v: Vec<f64> = l.split(',').map(|v| v.parse().unwrap()).collect();
+                let subject = Subject { yaw: v[1] as f32, pitch: v[2] as f32, width: v[3] as f32, height: v[4] as f32 };
+                Found { time: v[0], subject, score: v[5] as f32, covered_since: None }
+            })
+            .collect();
+        let framing = F { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: variable("GYREX_FOV").parse().unwrap() };
+        let path = follow::smooth_path(&found, framing);
+        let few = follow::keyframes(&path);
+        let every = path.into_iter().map(|(time, framing)| Keyframe { time, framing, curve: Curve::Linear, followed: None });
+        let span = (found[0].time, found[found.len() - 1].time);
+        eprintln!("{} keyframes in {:.0} s", few.len(), span.1 - span.0);
+        crate::media::video::init().unwrap();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
+        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
+        for (name, keyframes) in [("every", every.collect()), ("few", few)] {
+            let job = Job {
+                video: PathBuf::from(variable("GYREX_VIDEO")),
+                span,
+                format: Format::Flat,
+                size: Aspect::Landscape.pixels(false),
+                framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: framing.fov },
+                keyframes: Some(Keyframes::from_vec(keyframes)),
+                codec: Codec::H264,
+                quality: Quality::High,
+                engine: if gpu_encoding().is_some() { Engine::Gpu } else { Engine::Cpu },
+                stabilization: Mode::Horizon,
+                rolling_shutter: true,
+                dynamic_seam: true,
+                color: Default::default(),
+                output: PathBuf::from(format!("{}-{name}.mp4", variable("GYREX_OUT"))),
+            };
+            let exporter = Exporter::start(job, device.clone(), queue.clone(), || {}).unwrap();
+            let outcome = loop {
+                if let Some(o) = exporter.progress().outcome {
+                    break o;
+                }
+                thread::sleep(Duration::from_millis(20));
+            };
+            eprintln!("{name}: {outcome:?}, {:.1} fps", exporter.progress().fps());
+            assert!(matches!(outcome, Outcome::Completed { .. }), "{outcome:?}");
         }
     }
 }

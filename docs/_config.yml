@@ -27,7 +27,7 @@ defaults:
       permalink: /manual/
       title: Manual
       description: >-
-        Manual of Gyrex, the Linux app for the 360° videos of Insta360 cameras: installing, importing, watching, keyframes, exporting, shortcuts and common problems.
+        Manual of Gyrex, the Linux app for the 360° videos of Insta360 cameras: installing, importing, watching, keyframes, following a subject, exporting, shortcuts and common problems.
   - scope: { path: installation.md }
     values:
       description: >-
@@ -44,6 +44,10 @@ defaults:
     values:
       description: >-
         How to reframe a 360° video on Linux with keyframes: a framing that moves, and the curves between one keyframe and the next.
+  - scope: { path: following.md }
+    values:
+      description: >-
+        How to make the view follow a subject in a 360° video on Linux: draw a box around it and Gyrex keeps it in the middle.
   - scope: { path: exporting.md }
     values:
       description: >-

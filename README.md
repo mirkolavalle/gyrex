@@ -8,7 +8,7 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.1.7), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.1.8), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
@@ -30,6 +30,12 @@ problems.
 - **Stitching** based on the factory lens calibration stored in the file, plus a dynamic seam that
   adapts frame by frame to nearby objects.
 - **Reframing** with keyframes: direction, zoom and roll, with a choice of easing curves.
+- **Follow subject**: draw a box around any subject and the view keeps it in the middle,
+  adding the keyframes for you.
+  <p>
+    <img src="docs/site/images/follow-box.jpg" width="49%" alt="Drawing the box: the video is darkened except inside a blue box around a motorbike seen from behind, with the instructions below">
+    <img src="docs/site/images/follow.jpg" width="49%" alt="Following: a green box around the same motorbike further on, and a green line with diamonds growing under the timeline">
+  </p>
 - **Color adjustments** for each video: saturation, contrast and shadows. The file is never modified.
 - **Export** the whole video or a range:
   - 360° at 3840×1920, with the metadata that players and YouTube need to recognize it;
@@ -62,7 +68,7 @@ What has been tried on each camera, on real files:
 | **X3** | 2 clips, one recorded while moving | |
 | **X4** | 1 clip, recorded while moving | |
 | **X5** | 1 clip, recorded on a motorcycle | |
-| **X6** | 4 clips, up to 60 fps, from a modified camera with both lenses facing the same way | The shape of the lenses is right, but the seam and the correction of vibrations need a regular video to be checked. Skips a few frames, shows 10-bit in 8 bits, exports slowly, no Dolby Vision colors. |
+| **X6** | 4 clips, up to 60 fps, from a modified camera with both lenses facing the same way | The shape of the lenses is right, but the seam and the correction of vibrations need a regular video to be checked. Shows 10-bit in 8 bits, exports slowly, no Dolby Vision colors. 10K loses some frames if an NVIDIA card is chosen. |
 
 Other modes of these cameras should work too: the lens calibration, the timing of the gyroscope and
 the speed of the sensor are read from each file. Not tried at all: X4 Air, ONE X, ONE R, ONE RS.
@@ -79,18 +85,18 @@ and labwc, where only dragging a file onto the window does not work.
 **Ubuntu 24.04, Linux Mint 22**: download the `.deb` and, from the folder where you saved it, run
 
 ```sh
-sudo apt install ./gyrex_0.1.7-1_amd64.deb
+sudo apt install ./gyrex_0.1.8-1_amd64.deb
 ```
 
-**Debian 13** has a package of its own, installed in the same way: `gyrex_0.1.7-1+deb13_amd64.deb`.
+**Debian 13** has a package of its own, installed in the same way: `gyrex_0.1.8-1+deb13_amd64.deb`.
 
 With both, `apt` also installs the libraries that Gyrex needs.
 
 **Other distributions as recent as Ubuntu 24.04** (glibc 2.39 or newer): download the AppImage and run
 
 ```sh
-chmod +x gyrex-0.1.7-x86_64.AppImage
-./gyrex-0.1.7-x86_64.AppImage
+chmod +x gyrex-0.1.8-x86_64.AppImage
+./gyrex-0.1.8-x86_64.AppImage
 ```
 
 FFmpeg is inside. The few libraries it takes from the system are already there on most desktops; if it
@@ -144,6 +150,7 @@ The commands for the other distributions, and how to build a `.deb` or an AppIma
 | <kbd>K</kbd> / <kbd>J</kbd> | Dynamic seam on or off / show the seam |
 | <kbd>F</kbd> | Add or update a keyframe |
 | <kbd>,</kbd> <kbd>.</kbd> | Previous / next keyframe |
+| <kbd>T</kbd> | Follow a subject, or stop following it |
 | <kbd>I</kbd> <kbd>O</kbd> | Start / end of the range to export |
 | <kbd>Ctrl</kbd>+<kbd>O</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Open a video / a folder |
 | <kbd>Ctrl</kbd>+<kbd>I</kbd> | Import |

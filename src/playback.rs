@@ -18,7 +18,8 @@ use crate::app::timeline::{Filmstrip, Zoom};
 use crate::color::ColorAdjust;
 use crate::insta360::trailer::Trailer;
 use crate::media::background::{FrameServer, Scrubber};
-use crate::media::hwdecode;
+use crate::media::hwdecode::{self, DecodeOn};
+use crate::media::stuck;
 use crate::media::video::{self, Hardware, Next, Picture, VideoReader};
 use crate::gpu::view360::{self, Slot};
 use crate::reframe::{self, Keyframes};
@@ -262,7 +263,7 @@ impl Playback {
             times += 1;
             match start_reader_with(hw, &self.path, self.slot, t, &ctx, rs) {
                 // the GPU is still being reset, and the frames would take the slow way
-                Ok((reader, _)) if hw == Hardware::Direct && !reader.direct => {
+                Ok((reader, _)) if hw == Hardware::Direct && !reader.direct && !stuck::is_stuck(DecodeOn::Chosen) => {
                     drop(reader);
                     thread::sleep(GPU_RESET);
                 }
@@ -530,6 +531,7 @@ impl Playback {
             // if the measurement is still busy with the previous frame, this one is skipped
             let _ = self.seam_jobs.try_send(SeamJob { picture: f, reset: false });
         }
+        self.reader.pace.report(self.position, t);
         if self.finished {
             self.base = self.position;
             self.paused = true;
@@ -610,7 +612,8 @@ fn start_reader(
         return start(Hardware::ToMemory);
     }
     let first_try = start(Hardware::Direct);
-    if was_direct && !first_try.as_ref().is_ok_and(|(reader, _)| reader.direct) {
+    let answers = !stuck::is_stuck(DecodeOn::Chosen);
+    if was_direct && answers && !first_try.as_ref().is_ok_and(|(reader, _)| reader.direct) {
         // the GPU is being reset: in a moment it works again
         drop(first_try);
         thread::sleep(GPU_RESET);
@@ -620,7 +623,9 @@ fn start_reader(
         eprintln!("frames through memory: {e}");
         let r = start(Hardware::ToMemory)?;
         // memory works and the GPU does not: do not try again at every jump
-        NOT_DIRECT.store(true, Ordering::Relaxed);
+        if answers {
+            NOT_DIRECT.store(true, Ordering::Relaxed);
+        }
         Ok(r)
     })
 }
@@ -691,6 +696,16 @@ mod test {
             }
             println!("at {:.2} s after {:.1} s, playing {}, on the GPU {}", v.position, start.elapsed().as_secs_f64(), v.is_playing(), v.reader.direct);
         };
+        if std::env::var_os("GYREX_BLOCK").is_some() {
+            // the card stops answering: the video goes on elsewhere, also after a jump
+            faults::set_blocks(&[(0, 1.0)]);
+            run(&mut v, 4.0);
+            assert!(v.is_playing() && v.position >= 4.0 && !v.reader.direct && stuck::any());
+            v.seek(6.0, &ctx, &rs).unwrap();
+            run(&mut v, 7.0);
+            assert!(v.is_playing() && v.position >= 7.0);
+            return;
+        }
         // once, then (more than `SAME_FAULT` later) three times in a row
         for (at, times, until) in [(1.0, 1, 4.6), (5.0, 3, 6.0)] {
             faults::set(&[(0, at, times)]);
@@ -707,5 +722,36 @@ mod test {
         v.resume();
         run(&mut v, stopped + 1.5);
         assert!(v.is_playing() && v.position < stopped + 4.0 && v.reader.direct == direct);
+    }
+
+    /// How far behind the clock the video is while it plays, and how many frames are shown.
+    /// `GYREX_VIDEO=… cargo test --release stays_on_time -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn stays_on_time() {
+        video::init().unwrap();
+        crate::media::hwdecode::prefer(&std::env::var("GYREX_CARD").unwrap_or_default());
+        let path = PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
+        let config = egui_wgpu::WgpuConfiguration { wgpu_setup: crate::gpu::direct::setup().into(), ..Default::default() };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
+        view360::init(&rs);
+        let mut v = Playback::open(&path, Slot::Preview, &egui::Context::default(), &rs).unwrap();
+        // the clock of the system: the sound card is not part of the measure
+        v.audio = None;
+        v.start = Instant::now();
+        v.paused = false;
+        let (start, mut shown, mut second) = (Instant::now(), 0, 1);
+        while start.elapsed().as_secs_f64() < 14.0 && v.is_playing() {
+            let before = v.position;
+            v.update(&rs, 0.0);
+            shown += u32::from(v.position != before);
+            if start.elapsed().as_secs() >= second {
+                println!("{second} s: {shown} frames, {:.2} s behind", v.clock() - v.position);
+                (second, shown) = (second + 1, 0);
+            }
+            thread::sleep(std::time::Duration::from_millis(8));
+        }
+        println!("on the GPU: {}", v.reader.direct);
     }
 }
