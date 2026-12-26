@@ -9,4 +9,4 @@ mod store;
 
 pub use curve::Curve;
 pub use keyframes::{Followed, Framing, Keyframe, Keyframes};
-pub use store::{data_root, file_in, load, save};
+pub use store::{data_root, file_in, follow_rename, load, save};

@@ -73,9 +73,9 @@ pub fn show(ui: &mut egui::Ui, hovering: bool) -> Option<Choice> {
     choice
 }
 
-/// Shown when a folder is open but no video yet: only a hint, on the same background.
+/// Shown after the start screen while no video is open: only a hint, on the same background.
 /// Dragging files over the window still lights the screen up.
-pub fn hint(ui: &mut egui::Ui, hovering: bool) {
+pub fn hint(ui: &mut egui::Ui, hovering: bool, text: String) {
     let colors = theme::colors();
     let rect = ui.max_rect();
     let painter = ui.painter_at(rect);
@@ -87,7 +87,7 @@ pub fn hint(ui: &mut egui::Ui, hovering: bool) {
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        tr!("welcome-pick-video"),
+        text,
         egui::FontId::proportional(16.0),
         colors.start_weak,
     );

@@ -7,7 +7,7 @@ use std::thread;
 
 use glam::Vec3;
 
-use super::crop::{Rgb, Scene, angles, offset, turn};
+use super::crop::{Rgb, Scene, angles, detail, offset, turn};
 use crate::media::video::Frame;
 
 /// The picture around the subject is N × N cells of CELL × CELL pixels.
@@ -18,6 +18,8 @@ const EDGES: usize = 9;
 const CHANNELS: usize = EDGES + 3;
 /// Side of the picture, in sizes of the subject.
 const AROUND: f32 = 2.5;
+/// The picture of a frame is made by this many threads: the search has to keep ahead of the player.
+const THREADS: usize = 4;
 /// How much of each new frame goes into what was learned.
 const LEARNING: f32 = 0.02;
 /// Sizes tried at every frame. Changing costs a little, so the box does not flicker.
@@ -87,6 +89,11 @@ impl Subject {
 
     fn size(&self) -> f32 {
         (self.width * self.height).sqrt()
+    }
+
+    /// Pixels per degree that a frame needs to follow it from here.
+    pub fn detail(&self) -> f32 {
+        detail(self.size() * AROUND, N * CELL)
     }
 }
 
@@ -331,9 +338,11 @@ impl Memory {
     fn find_among(&self, frame: &Frame, scene: &Scene, scales: &[f32]) -> (Subject, f32) {
         let mut best = Answer { score: f32::NEG_INFINITY, right: 0.0, down: 0.0 };
         let mut scale = 1.0;
+        // a single size is one of many places, already shared out among the threads
+        let split = if scales.len() == 1 { 1 } else { THREADS };
         let answers: Vec<Answer> = thread::scope(|threads| {
-            let others: Vec<_> = scales[1..].iter().map(|&s| threads.spawn(move || self.answer(&self.look(frame, scene, s)))).collect();
-            let first = self.answer(&self.look(frame, scene, scales[0]));
+            let others: Vec<_> = scales[1..].iter().map(|&s| threads.spawn(move || self.answer(&self.look(frame, scene, s, split)))).collect();
+            let first = self.answer(&self.look(frame, scene, scales[0], split));
             std::iter::once(first).chain(others.into_iter().map(|t| t.join().expect("follow"))).collect()
         });
         for (&s, mut answer) in scales.iter().zip(answers) {
@@ -352,14 +361,14 @@ impl Memory {
     }
 
     /// What there is around the subject, at `scale` times its size.
-    fn look(&self, frame: &Frame, scene: &Scene, scale: f32) -> Vec<Map> {
+    fn look(&self, frame: &Frame, scene: &Scene, scale: f32, threads: usize) -> Vec<Map> {
         let s = self.subject;
-        features(&scene.crop(frame, s.yaw, s.pitch, s.size() * AROUND * scale, N * CELL))
+        features(&scene.crop(frame, (s.yaw, s.pitch), s.size() * AROUND * scale, N * CELL, threads))
     }
 
     /// The filter that gives the wanted answer on this frame alone.
     fn lesson(&self, frame: &Frame, scene: &Scene, wanted: &Map) -> (Vec<Map>, Vec<f32>) {
-        let seen = self.look(frame, scene, 1.0);
+        let seen = self.look(frame, scene, 1.0, THREADS);
         let filter = seen.iter().map(|m| m.iter().zip(wanted).map(|(z, g)| mul(*g, (z.0, -z.1))).collect()).collect();
         let energy = (0..N * N).map(|i| seen.iter().map(|m| m[i].0.powi(2) + m[i].1.powi(2)).sum()).collect();
         (filter, energy)
@@ -680,7 +689,9 @@ mod test {
         let expected: Vec<Vec<f64>> = std::fs::read_to_string(variable("GYREX_PATH")).unwrap().lines().skip(1).map(|l| numbers(l, ',')).collect();
 
         let trailer = Trailer::read(&video).unwrap();
-        let mut reader = SteadyReader::open_beside_the_player(&video, start[0]).unwrap();
+        // GYREX_FULL: frames as large as those of the reference
+        let detail = if std::env::var("GYREX_FULL").is_ok() { f32::INFINITY } else { subject.detail() };
+        let mut reader = SteadyReader::open_beside_the_player(&video, start[0], detail).unwrap();
         let mut following: Option<(Scene, Tracker)> = None;
         let mut path = String::from("time,yaw,pitch,w,h,score,alike\n");
         let (mut worst_angle, mut worst_size, mut worst_score, mut count) = (0.0f64, 0.0f64, 0.0f64, 0);

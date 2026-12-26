@@ -1,6 +1,6 @@
 //! Carrying out what was asked during a frame: menu commands, files to open, jumps.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use eframe::egui;
 
@@ -13,12 +13,35 @@ use crate::reframe::Framing;
 impl Gyrex {
     /// Carries out the requests of this frame. The order matters: a video is opened before
     /// the commands act on it, and the commands on the keyframes may ask for a jump.
-    pub(super) fn carry_out(&mut self, mut asked: Asked, dropped: Option<&Path>, exporting: bool, ctx: &egui::Context, frame: &eframe::Frame) {
+    pub(super) fn carry_out(&mut self, mut asked: Asked, dropped: &[PathBuf], exporting: bool, ctx: &egui::Context, frame: &eframe::Frame) {
         if let Some(p) = asked.open.take() {
             self.open(&p, ctx, frame);
         }
-        if let Some(p) = dropped {
-            self.open_dropped(p, ctx, frame);
+        if let Some(p) = asked.remove.take() {
+            self.remove_from_list(&p);
+        }
+        if let Some(p) = asked.find.take() {
+            self.find_missing(&p);
+        }
+        if let Some((p, archived)) = asked.archive.take()
+            && let Some(library) = &mut self.library
+        {
+            library.set_archived(&p, archived);
+        }
+        if let Some(library) = &mut self.library {
+            if let Some(sorting) = asked.sorting.take() {
+                library.sort(sorting);
+                library.reveal = self.video.as_ref().map(|v| v.path.clone());
+            }
+            if let Some((p, to)) = asked.moved.take() {
+                library.move_to(&p, to);
+            }
+        }
+        if asked.empty_list {
+            self.empty_list();
+        }
+        if !dropped.is_empty() {
+            self.take_dropped(dropped, ctx, frame);
         }
         if let Some(command) = asked.command.take() {
             self.run(command, &mut asked.seek_to, ctx, frame);

@@ -6,6 +6,7 @@ mod color_window;
 mod commands;
 mod follow;
 mod library_panel;
+mod list_order;
 pub(crate) mod maximize;
 mod menu;
 pub(crate) mod overlays;
@@ -25,6 +26,7 @@ use crate::gpu::view360;
 use crate::import;
 use crate::media::hwdecode::Card;
 use crate::media::library::{Library, Order};
+use crate::media::list_order::Sorting;
 use crate::playback::Playback;
 use crate::settings::Settings;
 use crate::tr;
@@ -48,6 +50,17 @@ struct Asked {
     marks: MarkChange,
     /// Video chosen in the library.
     open: Option<PathBuf>,
+    /// Video to take off the library.
+    remove: Option<PathBuf>,
+    /// Video to archive (`true`) or to bring back.
+    archive: Option<(PathBuf, bool)>,
+    /// Missing video to look for.
+    find: Option<PathBuf>,
+    empty_list: bool,
+    /// New order of the list.
+    sorting: Option<Sorting>,
+    /// Video dragged to another place of its part of the list (see `Library::move_to`).
+    moved: Option<(PathBuf, usize)>,
     /// Second to jump to.
     seek_to: Option<f64>,
     /// Second under the pointer while the timeline is dragged: quick preview.
@@ -68,8 +81,10 @@ pub struct Gyrex {
     /// Volume 0..1 and mute (they stay the same when changing video).
     volume: f32,
     muted: bool,
-    /// Videos of the current folder.
+    /// Videos being worked on; it stays, empty, when the last one is taken off.
     library: Option<Library>,
+    /// No video was listed or opened since the start: the start screen is shown.
+    start_screen: bool,
     /// Stabilization from the gyroscope (stays the same when changing video).
     stabilize: Mode,
     /// With the stabilization, also correct the rolling shutter.
@@ -80,11 +95,13 @@ pub struct Gyrex {
     settings: Settings,
     /// Changes not yet written to the settings file, since this instant.
     unsaved_since: Option<Instant>,
-    /// Folder and video of the last session still to be reopened (on the first frame,
+    /// The archive of the list is open.
+    archive_open: bool,
+    /// List and video of the last session still to be reopened (on the first frame,
     /// when the GPU is ready).
     restore_pending: bool,
     /// File or folder given on the command line (double click on a `.insv`): opened on
-    /// the first frame instead of the last session.
+    /// the first frame instead of the last video.
     open_pending: Option<PathBuf>,
     /// The window opens maximized (see `maximize.rs`).
     maximize: Maximize,
@@ -128,10 +145,12 @@ impl Gyrex {
             volume: 1.0,
             muted: false,
             library: None,
+            start_screen: true,
             stabilize: Mode::Horizon,
             rolling_shutter: true,
             show_settings: true,
-            restore_pending: settings.reopen_last && open_at_start.is_none(),
+            archive_open: false,
+            restore_pending: true,
             open_pending: open_at_start,
             maximize: Maximize::Ask,
             settings_window: false,
@@ -192,18 +211,34 @@ impl Gyrex {
         {
             v.pause();
         }
-        if let Some(folder) = events.show_folder {
-            self.open_folder(&folder, ctx);
+        if !events.show.is_empty() {
+            self.add_to_list(&events.show, ctx);
         }
         self.note_settings(edited);
     }
 
-    /// Reopens folder and video of the last session (the video from the beginning, paused).
+    /// Brings back the archive and, if the settings say so, the list of the last session and,
+    /// unless another file is waiting, its video (from the beginning, paused).
     fn restore(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
-        if let Some(folder) = self.settings.last_folder.clone().filter(|f| f.is_dir()) {
-            self.read_folder(&folder, ctx);
+        let reopen = self.settings.reopen_last;
+        let archived = self.settings.archived.clone();
+        let mut listed = archived.clone();
+        if reopen {
+            listed.extend(self.settings.videos.iter().cloned());
+            // up to version 0.1.8 the list was a folder
+            listed.extend(self.settings.last_folder.clone().filter(|f| f.is_dir()));
         }
-        if let Some(video) = self.settings.last_video.clone().filter(|v| v.is_file()) {
+        if !listed.is_empty() {
+            self.add_to_list(&listed, ctx);
+        }
+        if let Some(l) = &mut self.library {
+            archived.iter().for_each(|p| l.set_archived(p, true));
+            l.reveal = None;
+        }
+        if reopen
+            && self.open_pending.is_none()
+            && let Some(video) = self.settings.last_video.clone().filter(|v| v.is_file())
+        {
             self.open(&video, ctx, frame);
             if let Some(v) = &mut self.video {
                 v.pause();
@@ -213,8 +248,16 @@ impl Gyrex {
 
     /// The settings as they are now in the app.
     fn current_settings(&self) -> Settings {
+        if self.restore_pending {
+            // closed before the first frame: the list is still the one in the settings
+            return self.settings.clone();
+        }
+        let part = |archived| -> Vec<PathBuf> { self.library.iter().flat_map(|l| l.part(archived)).map(|e| e.path.clone()).collect() };
         Settings {
-            last_folder: self.library.as_ref().map(|l| l.folder.clone()),
+            videos: part(false),
+            archived: part(true),
+            sorting: self.library.as_ref().map_or(self.settings.sorting, Library::sorting),
+            last_folder: None,
             last_video: self.video.as_ref().map(|v| v.path.clone()),
             stabilization: self.stabilize,
             rolling_shutter: self.rolling_shutter,
@@ -252,26 +295,22 @@ impl Gyrex {
     }
 
     fn pick_file(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
-        if let Some(path) = rfd::FileDialog::new()
+        if let Some(paths) = rfd::FileDialog::new()
             .set_title(tr!("app-open-video-title"))
             .add_filter(tr!("app-video-filter"), &["insv", "mp4"])
-            .pick_file()
+            .pick_files()
         {
-            self.open(&path, ctx, frame);
+            self.add_to_list(&paths, ctx);
+            if let Some(first) = paths.first() {
+                self.open(first, ctx, frame);
+            }
         }
     }
 
     fn pick_folder(&mut self, ctx: &egui::Context) {
         if let Some(folder) = rfd::FileDialog::new().set_title(tr!("app-open-folder-title")).pick_folder() {
-            self.open_folder(&folder, ctx);
+            self.add_to_list(&[folder], ctx);
         }
-    }
-
-    /// A folder chosen by the user: the video being played is closed (its keyframes are
-    /// saved on drop) and the list shows the new folder, waiting for a choice.
-    fn open_folder(&mut self, folder: &Path, ctx: &egui::Context) {
-        self.close_video();
-        self.read_folder(folder, ctx);
     }
 
     /// What was followed so far is kept.
@@ -280,55 +319,66 @@ impl Gyrex {
         self.video = None;
     }
 
-    fn read_folder(&mut self, folder: &Path, ctx: &egui::Context) {
-        let ctx = ctx.clone();
-        match Library::read(folder, Order::OldestFirst, move || ctx.request_repaint()) {
-            Ok(mut l) => {
-                l.watch();
-                self.library = Some(l);
-            }
-            Err(e) => self.error = Some(e),
+    /// Adds files, and the videos of folders, to the list. The video being played goes on.
+    fn add_to_list(&mut self, paths: &[PathBuf], ctx: &egui::Context) {
+        let new = self.library.is_none();
+        let library = self.library.get_or_insert_with(|| {
+            let ctx = ctx.clone();
+            let mut library = Library::new(Order::OldestFirst, move || ctx.request_repaint());
+            library.sort(self.settings.sorting);
+            library
+        });
+        self.error = match library.add(paths) {
+            Ok(0) => Some(tr!("error-no-videos-to-add")),
+            Ok(_) => None,
+            Err(e) => Some(e),
+        };
+        if new && library.entries.is_empty() {
+            self.library = None;
         }
     }
 
-    /// A file or folder dragged onto the window: a folder becomes the library,
-    /// a file is opened.
-    fn open_dropped(&mut self, path: &Path, ctx: &egui::Context, frame: &eframe::Frame) {
-        if path.is_dir() {
-            self.open_folder(path, ctx);
-        } else {
-            self.open(path, ctx, frame);
+    /// Files and folders dragged onto the window are added to the list. A file alone is also
+    /// opened, if no video is: the one being watched is not interrupted.
+    fn take_dropped(&mut self, paths: &[PathBuf], ctx: &egui::Context, frame: &eframe::Frame) {
+        match paths {
+            [file] if self.video.is_none() && !file.is_dir() => self.open(file, ctx, frame),
+            _ => self.add_to_list(paths, ctx),
         }
     }
 
     fn open(&mut self, path: &Path, ctx: &egui::Context, frame: &eframe::Frame) {
         let Some(rs) = frame.wgpu_render_state() else { return };
         // the `_10_` file of a 5.7K pair opens the pair (through its `_00_` file)
-        let main = crate::media::library::main_file(path);
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let main = crate::media::library::main_file(&path);
         let path = main.as_path();
+        if !path.exists() {
+            if let Some(l) = &mut self.library {
+                l.set_missing(path);
+            }
+            self.error = Some(tr!("error-file-not-found", path = path.display().to_string()));
+            return;
+        }
         // close the previous video before opening the new one
         self.close_video();
         match Playback::open(path, view360::Slot::Main, ctx, rs) {
             Ok(p) => {
                 self.video = Some(p);
+                self.add_to_list(std::slice::from_ref(&main), ctx);
                 self.error = None;
             }
             Err(e) => self.error = Some(format!("{}: {e}", path.display())),
         }
-        // the library shows the folder of the open video
-        if let Some(folder) = path.parent()
-            && self.library.as_ref().is_none_or(|l| l.folder != folder)
-        {
-            self.read_folder(folder, ctx);
+        if let Some(l) = &mut self.library {
+            l.reveal = Some(main);
         }
     }
 
-    /// Opens the next (+1) or previous (-1) video of the library.
+    /// Opens the next (+1) or previous (-1) video of the library, in the same part of it.
     fn open_adjacent(&mut self, step: isize, ctx: &egui::Context, frame: &eframe::Frame) {
         let (Some(library), Some(v)) = (&self.library, &self.video) else { return };
-        let Some(i) = library.index_of(&v.path) else { return };
-        let Some(entry) = i.checked_add_signed(step).and_then(|j| library.entries.get(j)) else { return };
-        let path = entry.path.clone();
+        let Some(path) = library.adjacent(&v.path, step).map(|e| e.path.clone()) else { return };
         self.open(&path, ctx, frame);
     }
 
@@ -399,7 +449,11 @@ impl Gyrex {
             self.restore(ctx, frame);
         }
         if let Some(p) = self.open_pending.take() {
-            self.open_dropped(&p, ctx, frame);
+            if p.is_dir() {
+                self.add_to_list(&[p], ctx);
+            } else {
+                self.open(&p, ctx, frame);
+            }
         }
     }
 
@@ -417,6 +471,10 @@ impl Gyrex {
         }
         self.update_follow();
         if let Some(l) = &mut self.library {
+            // back from another program, which may have moved some files
+            if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
+                l.check();
+            }
             l.update(ctx);
         }
         if let Some(f) = self.video.as_mut().and_then(|v| v.filmstrip.as_mut()) {
@@ -432,6 +490,7 @@ impl Gyrex {
     fn error_panel(&self, ui: &mut egui::Ui) {
         if let Some(error) = &self.error {
             egui::Panel::bottom("error").show(ui, |ui| {
+                ui.reset_style();
                 ui.colored_label(crate::theme::colors().error, error);
             });
         }
@@ -475,23 +534,25 @@ impl eframe::App for Gyrex {
 
         let mut asked = Asked { command: menu::read_shortcuts(&ctx), ..Default::default() };
         // files dragged onto the window
-        let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()));
+        let dropped: Vec<PathBuf> =
+            ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
 
+        crate::theme::divide_panels(ui);
         self.menu_bar(ui, &mut asked);
         self.bottom_panel(ui, &mut asked);
         self.error_panel(ui);
-        self.library_panel(ui, &mut asked);
+        let exporting = self.export.is_running();
+        self.library_panel(ui, hovering, exporting, &mut asked);
         // during an export the player is paused and not drawn: the GPU is left to the export
         // (drawing the player at the same time slowed the export down several times)
-        let exporting = self.export.is_running();
         if exporting && let Some(v) = &mut self.video {
             v.pause();
         }
         self.video_area(ui, hovering, exporting, &mut asked);
         self.playback_keys(&ctx, frame, &mut asked);
 
-        self.carry_out(asked, dropped.as_deref(), exporting, &ctx, frame);
+        self.carry_out(asked, &dropped, exporting, &ctx, frame);
         self.save_video_edits(&ctx);
         self.windows(&ctx, frame);
         self.sync_settings(&ctx);

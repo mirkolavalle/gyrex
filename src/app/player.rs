@@ -1,4 +1,4 @@
-//! Under the video: Play, timeline, time and volume. The keys of the playback.
+//! Under the video: time and volume, Play and timeline. The keys of the playback.
 
 use eframe::egui;
 use egui_phosphor::regular as icons;
@@ -11,17 +11,19 @@ use crate::reframe::Framing;
 use crate::tr;
 
 impl Gyrex {
-    /// Bottom: play/pause next to the timeline (strip of thumbnails, the only progress bar),
-    /// then a thin row with the time on the left and the audio on the right. With a folder
+    /// Bottom: a thin row with the time on the left and the audio on the right, then play/pause
+    /// next to the timeline (strip of thumbnails, the only progress bar). With a folder
     /// open and no video yet it is there but empty, so that nothing moves when one is chosen.
     pub(super) fn bottom_panel(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         if self.video.is_none() && self.library.is_none() {
             return;
         }
         egui::Panel::bottom("player").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| self.play_and_timeline(ui, asked));
+            ui.reset_style();
+            ui.add_space(2.0);
             ui.horizontal(|ui| self.time_and_volume(ui, asked));
+            ui.horizontal(|ui| self.play_and_timeline(ui, asked));
+            ui.add_space(4.0);
         });
     }
 
@@ -89,6 +91,9 @@ impl Gyrex {
                 ui.add_space(16.0);
                 if self.follow_button(ui) {
                     asked.command = Some(Command::Follow);
+                }
+                if keyframe_button(ui, self.follow.is_none()) {
+                    asked.command = Some(Command::AddKeyframe);
                 }
                 marked_range(ui, v, asked);
             }
@@ -182,6 +187,15 @@ fn play_button(ui: &mut egui::Ui, playing: Option<bool>) -> bool {
             egui::Button::new(egui::RichText::new(icon).size(24.0)).min_size(egui::vec2(48.0, timeline::BUTTON_HEIGHT)),
         )
         .on_hover_text(hint);
+    r.surrender_focus();
+    r.clicked()
+}
+
+/// Adds a keyframe at the frame shown, like the F key. Disabled while a subject is chosen or followed:
+/// the keyframes are added by themselves then.
+fn keyframe_button(ui: &mut egui::Ui, enabled: bool) -> bool {
+    let text = format!("{}  {}", icons::DIAMOND, tr!("keyframe-button"));
+    let r = ui.add_enabled(enabled, egui::Button::selectable(false, text)).on_hover_text(tr!("keyframe-button-hint"));
     r.surrender_focus();
     r.clicked()
 }

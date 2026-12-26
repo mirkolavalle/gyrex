@@ -1,24 +1,26 @@
-**New in 0.1.8**
+**New in 0.1.9**
 
-- **Follow a subject**: draw a box around anything in the video, and the view follows it by itself. The result is ordinary keyframes, that you can correct one by one, colored by how sure Gyrex is. Press **T**, or **Follow subject** under the timeline. How it works, and where it can lose the subject, is in the [manual](https://github.com/mirkolavalle/gyrex/blob/main/docs/following.md).
-- **NVIDIA cards**: the frames go from decoding to the screen without passing through the computer's memory. On the card tried, 8K videos of the X6 now play at their full 50 and 60 frames a second, instead of in slow motion.
-- **Two graphics cards** now help each other: one plays while the other searches for the subject, or decodes what the first cannot. The 10K videos of the X6, which an NVIDIA card showed with stripes, are now right, although with that card chosen they lose some frames.
-- Exporting the 10-bit videos of the X6 takes about a quarter less time (measured on Intel).
-- When copying the frames from the graphics card takes too long, the video skips some instead of slowing down.
-- If a graphics card stops answering while it decodes, Gyrex goes on without it after 5 seconds, instead of waiting forever. It also no longer crashes now and then when you close it with an NVIDIA card in use.
+- **The video list is now yours to arrange**: opening or dragging videos and folders adds them to the list, instead of replacing it. Sort it by name, recording date, length or size, or drag the rows into the order you want. Finished videos can go to an **archive** at the bottom. Removing a video from the list never touches the file. The list no longer follows a folder by itself: open the folder again to add new videos.
+- **Find the file…**: if you moved or renamed a video, right-click its gray row and point to it: its keyframes and colors come back.
+- **Graphics cards are checked, not assumed**: the first frame of each kind of video is compared with the one decoded by the processor. If a card gets it wrong, Gyrex uses the other card, or the processor, and tells you on the video. When copying the frames takes too long, the player shows a smaller picture, only as small as needed; exports keep the full size. On the computer tried, with the NVIDIA card chosen, the 10K videos of the X6 now play at their full 30 frames a second.
+- **Follow subject** searches faster, so the video stops to wait less often, and says so when it does.
+- **Add keyframe** is now also a button, next to **Follow subject**. The timeline is at the bottom of the window, with the time and the buttons above it.
+- **A new theme, Slate**, used from the first start on new installations. Clearer lines between the panels, and a light keyframe lane in the Light theme.
+- If the graphics card stops answering during a **Fast** export, the export now stops with a message after 5 seconds, instead of waiting forever.
+- In a small window, the information on the video no longer runs over the name of the camera.
 
-**Ubuntu 24.04, Linux Mint 22** (x86_64): download `gyrex_0.1.8-1_amd64.deb` and, from the folder where you saved it, run
+**Ubuntu 24.04, Linux Mint 22** (x86_64): download `gyrex_0.1.9-1_amd64.deb` and, from the folder where you saved it, run
 
-    sudo apt install ./gyrex_0.1.8-1_amd64.deb
+    sudo apt install ./gyrex_0.1.9-1_amd64.deb
 
 **Debian 13** (x86_64): it has a package of its own
 
-    sudo apt install ./gyrex_0.1.8-1+deb13_amd64.deb
+    sudo apt install ./gyrex_0.1.9-1+deb13_amd64.deb
 
 **Other recent distributions** (x86_64, glibc 2.39 or newer): download the AppImage and run
 
-    chmod +x gyrex-0.1.8-x86_64.AppImage
-    ./gyrex-0.1.8-x86_64.AppImage
+    chmod +x gyrex-0.1.9-x86_64.AppImage
+    ./gyrex-0.1.9-x86_64.AppImage
 
 Works on X11 and Wayland; KDE Plasma on Wayland has not been tried yet. This is an early version: please report problems in Issues.
 

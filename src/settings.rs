@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::i18n::Language;
 use crate::insta360::stabilization::Mode;
+use crate::media::list_order::Sorting;
 use crate::theme::Theme;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -16,11 +17,18 @@ pub struct Settings {
     pub language: Language,
     /// Colours of the interface.
     pub theme: Theme,
-    /// Folder shown in the library at the last exit.
+    /// The list of videos at the last exit.
+    pub videos: Vec<PathBuf>,
+    /// The videos put aside in the archive of the list: reopened in any case.
+    pub archived: Vec<PathBuf>,
+    /// The order of both.
+    pub sorting: Sorting,
+    /// Up to version 0.1.8, the folder that the list showed: only read.
+    #[serde(skip_serializing)]
     pub last_folder: Option<PathBuf>,
     /// Video open at the last exit (reopened from the beginning).
     pub last_video: Option<PathBuf>,
-    /// Reopen folder and video of the last session at startup.
+    /// Reopen the list and the video of the last session at startup.
     pub reopen_last: bool,
     /// Start with the viewing preferences below as they were left; if false, with the defaults.
     pub remember_view: bool,
@@ -49,6 +57,9 @@ impl Default for Settings {
         Self {
             language: Language::default(),
             theme: Theme::default(),
+            videos: Vec::new(),
+            archived: Vec::new(),
+            sorting: Sorting::default(),
             last_folder: None,
             last_video: None,
             reopen_last: true,
@@ -79,11 +90,14 @@ impl Settings {
     }
 
     /// Puts the viewing preferences and the startup options back to their defaults;
-    /// language, theme, graphics card and paths (import destination, last folder and video) stay as they are.
+    /// language, theme, graphics card and paths (import destination, list with its order, archive and last video) stay as they are.
     pub fn reset_preferences(&mut self) {
         *self = Self {
             language: std::mem::take(&mut self.language),
             theme: self.theme,
+            videos: std::mem::take(&mut self.videos),
+            archived: std::mem::take(&mut self.archived),
+            sorting: self.sorting,
             last_folder: self.last_folder.take(),
             last_video: self.last_video.take(),
             import_destination: self.import_destination.take(),
@@ -130,7 +144,7 @@ mod test {
     #[test]
     fn round_trip_and_defaults() {
         let mut s = Settings::default();
-        s.last_folder = Some("/tmp/video".into());
+        s.videos = vec!["/tmp/a/v.insv".into(), "/tmp/b/v.insv".into()];
         s.stabilization = Mode::Locked;
         s.volume = 0.4;
         let text = serde_json::to_string(&s).unwrap();
@@ -145,6 +159,11 @@ mod test {
         assert!(partial.muted);
         assert!(partial.reopen_last);
         assert_eq!(partial.stabilization, Mode::Horizon);
+
+        // written by version 0.1.8: the folder is read, then no longer written
+        let old: Settings = serde_json::from_str(r#"{ "last_folder": "/tmp/video" }"#).unwrap();
+        assert_eq!(old.last_folder, Some("/tmp/video".into()));
+        assert!(!serde_json::to_string(&old).unwrap().contains("last_folder"));
     }
 
     /// Resetting the preferences keeps the language and the paths.
@@ -154,6 +173,8 @@ mod test {
             language: Language::from("en".to_owned()),
             import_destination: Some("/tmp/dest".into()),
             last_video: Some("/tmp/v.insv".into()),
+            videos: vec!["/tmp/v.insv".into()],
+            archived: vec!["/tmp/w.insv".into()],
             remember_view: false,
             volume: 0.2,
             stabilization: Mode::Off,
@@ -164,6 +185,7 @@ mod test {
         assert_eq!(s.language, Language::from("en".to_owned()));
         assert_eq!(s.import_destination, Some("/tmp/dest".into()));
         assert_eq!(s.last_video, Some("/tmp/v.insv".into()));
+        assert_eq!((s.videos.len(), s.archived.len()), (1, 1));
         assert!(s.remember_view);
         assert_eq!(s.volume, 1.0);
         assert_eq!(s.stabilization, Mode::Horizon);

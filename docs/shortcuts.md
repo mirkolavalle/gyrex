@@ -38,7 +38,7 @@ nothing: click an empty area of the window first.
 
 | Key | Action |
 |---|---|
-| <kbd>F</kbd> | Add a keyframe, or update the one you are on |
+| <kbd>F</kbd> | Add a keyframe, or update the one you are on, like **Add keyframe** above the timeline |
 | <kbd>,</kbd> <kbd>.</kbd> | Previous or next keyframe |
 | <kbd>T</kbd> | [Follow a subject](following.md), or stop following it |
 | <kbd>Esc</kbd> | While choosing the subject: cancel. While following it: stop, like <kbd>T</kbd> |
@@ -48,8 +48,8 @@ nothing: click an empty area of the window first.
 
 | Key | Action |
 |---|---|
-| <kbd>Ctrl</kbd>+<kbd>O</kbd> | Open a video |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Open a folder |
+| <kbd>Ctrl</kbd>+<kbd>O</kbd> | Add one or more videos to the list, and open the first |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Add the videos of a folder to the list |
 | <kbd>Ctrl</kbd>+<kbd>I</kbd> | Import from the camera |
 | <kbd>Ctrl</kbd>+<kbd>E</kbd> | Export the range |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | Export the whole video |
@@ -75,4 +75,7 @@ nothing: click an empty area of the window first.
 | a keyframe | click | Go to it |
 | a keyframe | drag | Change its time |
 | a keyframe | right click | Menu to remove it or change its curve |
+| a video of the list | click | Open it |
+| a video of the list | drag | Move it to another place of the list |
+| a video of the list | right click | Menu to archive it, take it off the list or, if it is missing, find it |
 | the line of a followed subject | right click | Menu to remove the whole path |

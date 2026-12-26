@@ -41,7 +41,8 @@ Gyrex does not import over Wi-Fi. Importing over USB has only been tried with a 
 4. Check which videos are selected: at first, all those you do not have yet.
 5. Press **Import**.
 
-When it finishes, **Show in the list** opens the destination folder in the main window.
+When it finishes, **Show in the list** adds the videos of this import to the [list](watching.md#the-video-list) of
+the main window.
 
 ## Choosing the videos
 

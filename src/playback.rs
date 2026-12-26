@@ -20,7 +20,7 @@ use crate::insta360::trailer::Trailer;
 use crate::media::background::{FrameServer, Scrubber};
 use crate::media::hwdecode::{self, DecodeOn};
 use crate::media::stuck;
-use crate::media::video::{self, Hardware, Next, Picture, VideoReader};
+use crate::media::video::{self, Decoding, Hardware, Next, Picture, VideoReader};
 use crate::gpu::view360::{self, Slot};
 use crate::reframe::{self, Keyframes};
 use crate::tr;
@@ -46,6 +46,10 @@ pub struct Playback {
     pub stabilizer: Option<Stabilizer>,
     pub duration: Option<f64>,
     pub size: [usize; 2],
+    /// Who decodes the video.
+    pub decoding: Decoding,
+    /// Since when it is not as usual, until the user has been told (see `overlays`).
+    pub decoding_notice: Option<Instant>,
     /// Time of the frame shown, in seconds.
     pub position: f64,
     /// Frames dropped because decoding was lagging behind.
@@ -123,7 +127,7 @@ impl Playback {
             None
         });
         let stabilizer = trailer.as_ref().and_then(Stabilizer::from_trailer);
-        let size = first.size();
+        let size = reader.size;
         let lenses = Lenses::from_trailer(trailer.as_ref(), size[0] as f32, size[1] as f32);
         view360::set_lenses(rs, slot, lenses);
         let light = slot == Slot::Preview;
@@ -168,8 +172,10 @@ impl Playback {
             stabilizer,
             duration: reader.duration,
             direct: reader.direct,
-            reader,
             size,
+            decoding: reader.decoding,
+            decoding_notice: Some(Instant::now()),
+            reader,
             position,
             dropped: 0,
             paused: preparing.is_some(),
@@ -216,7 +222,7 @@ impl Playback {
         // first close the old audio, then open the new one
         self.audio = None;
         (self.audio, self.audio_warning) = open_audio(&self.path, first.time(), &reader);
-        self.reader = reader;
+        self.set_reader(reader);
         self.position = first.time();
         self.base = first.time();
         self.start = Instant::now();
@@ -231,6 +237,14 @@ impl Playback {
         }
         let _ = self.seam_jobs.send(SeamJob { picture: first, reset: true });
         Ok(())
+    }
+
+    fn set_reader(&mut self, reader: VideoReader<Picture>) {
+        if reader.decoding != self.decoding {
+            self.decoding = reader.decoding;
+            self.decoding_notice = Some(Instant::now());
+        }
+        self.reader = reader;
     }
 
     /// Keeps for the player the memory of its decoder, while it is closed and opened again.
@@ -268,7 +282,7 @@ impl Playback {
                     thread::sleep(GPU_RESET);
                 }
                 Ok((reader, first)) => {
-                    self.reader = reader;
+                    self.set_reader(reader);
                     self.position = first.time();
                     self.restarted = Some((Instant::now(), times));
                     if let Some(a) = &self.audio {

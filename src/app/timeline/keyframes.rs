@@ -9,7 +9,7 @@ use super::{Interaction, Scale};
 use crate::playback::format_time;
 use crate::reframe::follow::Trust;
 use crate::reframe::{Curve, Keyframe, Keyframes};
-use crate::theme::trust;
+use crate::theme;
 use crate::tr;
 
 /// Half-size of a keyframe diamond (normal, under the pointer).
@@ -183,7 +183,7 @@ impl Lane {
     /// the video, `followed` as in `timeline::show`.
     pub fn draw(&self, ui: &egui::Ui, lane: egui::Rect, scale: &Scale, keyframes: &Keyframes, shown: f64, followed: Option<(f64, f64, f32)>) {
         let painter = ui.painter_at(lane);
-        painter.rect_filled(lane, 3.0, crate::theme::colors().lane);
+        painter.rect_filled(lane, 3.0, theme::colors().lane);
         let y = lane.center().y;
         for pair in keyframes.as_slice().windows(2) {
             let (xa, xb) = (scale.x_of(pair[0].time), scale.x_of(pair[1].time));
@@ -201,8 +201,8 @@ impl Lane {
         }
         for diamond in &self.diamonds {
             let Some(k) = keyframes.get(diamond.index) else { continue };
-            // white = the position is on that keyframe
-            let fill = if (k.time - shown).abs() <= HERE { egui::Color32::WHITE } else { color_of(k) };
+            // white (or black) = the position is on that keyframe
+            let fill = if (k.time - shown).abs() <= HERE { theme::colors().keyframe_here } else { color_of(k) };
             draw_diamond(&painter, egui::pos2(diamond.x, y), diamond.active, fill);
         }
         // above the lane, like the time under the pointer
@@ -216,17 +216,17 @@ impl Lane {
 
 /// Set by hand, or made by following a subject: then how sure it is from there to the next one.
 fn color_of(k: &Keyframe) -> egui::Color32 {
-    k.followed.map_or(crate::theme::colors().keyframe, |f| trust(Trust::of(f.score)))
+    k.followed.map_or(theme::colors().keyframe, |f| theme::colors().trust(Trust::of(f.score)))
 }
 
 /// Where a subject was followed: thicker than the other segments.
 fn draw_followed(painter: &egui::Painter, points: [egui::Pos2; 2], score: f32) {
-    painter.line_segment(points, egui::Stroke::new(5.0, trust(Trust::of(score)).gamma_multiply(0.8)));
+    painter.line_segment(points, egui::Stroke::new(5.0, theme::colors().trust(Trust::of(score)).gamma_multiply(0.8)));
 }
 
 /// Thin line between two keyframes: dashed = hard cut, brighter and thicker = continuous.
 fn draw_segment(painter: &egui::Painter, points: [egui::Pos2; 2], curve: Curve) {
-    let color = crate::theme::colors().keyframe;
+    let color = theme::colors().keyframe;
     let thin = egui::Stroke::new(1.5, color.gamma_multiply(0.55));
     match curve {
         Curve::Cut => {

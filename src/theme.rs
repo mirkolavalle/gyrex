@@ -1,302 +1,224 @@
-//! Colours of the interface: the ready-made themes, and the one in use.
+//! Colours of the interface: the ready-made themes, and the one in use. Each theme is a file in
+//! `themes/`, embedded in the executable: a new file is enough to have a new theme. Its name in the
+//! settings is the message `theme-<file>` of each language; without it, the name of the file.
 //!
 //! What is drawn over the video (information strip, zoom slider) stays dark in
 //! every theme: it has to be readable on any picture.
 
-use std::sync::RwLock;
+use std::collections::BTreeMap;
+use std::sync::{LazyLock, RwLock};
 
 use eframe::egui::{self, Color32, CornerRadius, Shadow, Stroke, Visuals};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::i18n::LOADER;
 use crate::reframe::follow::Trust;
-use crate::tr;
 
-/// The ready-made themes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Theme {
-    Midnight,
-    Classic,
-    Black,
-    Dusk,
-    Light,
-    /// Also for a name written by another version of the app.
-    #[default]
-    #[serde(other)]
-    Graphite,
+#[derive(rust_embed::RustEmbed)]
+#[folder = "themes/"]
+struct Files;
+
+/// The theme used until another one is chosen.
+const DEFAULT: &str = "slate";
+
+/// The themes in `themes/`, by the name of their files.
+static THEMES: LazyLock<BTreeMap<String, Colors>> = LazyLock::new(|| {
+    let read = |file: &str| {
+        let colors = serde_json::from_slice(&Files::get(file)?.data).inspect_err(|e| eprintln!("themes/{file}: {e}"));
+        Some((file.strip_suffix(".json")?.to_owned(), colors.ok()?))
+    };
+    Files::iter().filter_map(|file| read(&file)).collect()
+});
+
+/// One of the ready-made themes. Saved as the name of its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Theme(&'static str);
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self::named(DEFAULT).or_else(|| THEMES.keys().next().map(|name| Self(name))).expect("no theme can be read")
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+impl<'de> Deserialize<'de> for Theme {
+    /// A name written by another version of the app is like the default.
+    fn deserialize<D: Deserializer<'de>>(file: D) -> Result<Self, D::Error> {
+        Ok(Self::named(&String::deserialize(file)?).unwrap_or_default())
+    }
+}
+
+/// The keys of a theme's file: all of them are needed, except where a default is given.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Colors {
     pub dark: bool,
     /// Background of menus, side panel and bar at the bottom.
+    #[serde(deserialize_with = "hex")]
     pub panel: Color32,
     /// Background of windows and drop-down menus.
+    #[serde(deserialize_with = "hex")]
     pub window: Color32,
     /// Background of what is carved in: text fields, notes, sliders.
+    #[serde(deserialize_with = "hex")]
     pub deep: Color32,
     /// Separators and borders.
+    #[serde(deserialize_with = "hex")]
     pub line: Color32,
+    /// Between the panels of the main window: wider than the others, so quieter in the dark themes.
+    #[serde(deserialize_with = "hex")]
+    pub divider: Color32,
+    #[serde(deserialize_with = "hex")]
     pub button: Color32,
+    #[serde(deserialize_with = "hex")]
     pub button_hovered: Color32,
     /// Normal text, text of buttons, titles.
+    #[serde(deserialize_with = "hex")]
     pub text: Color32,
+    #[serde(deserialize_with = "hex")]
     pub button_text: Color32,
+    #[serde(deserialize_with = "hex")]
     pub strong: Color32,
     /// Chosen options, ticked boxes, bars.
+    #[serde(deserialize_with = "hex")]
     pub accent: Color32,
     /// Text on `accent`.
+    #[serde(deserialize_with = "hex")]
     pub on_accent: Color32,
+    #[serde(deserialize_with = "hex")]
     pub link: Color32,
+    #[serde(deserialize_with = "hex")]
     pub ok: Color32,
+    #[serde(deserialize_with = "hex")]
     pub warning: Color32,
+    #[serde(deserialize_with = "hex")]
     pub error: Color32,
     /// Timeline: bar of the whole video, strip of the thumbnails, lane of the keyframes.
+    #[serde(deserialize_with = "hex")]
     pub track: Color32,
+    #[serde(deserialize_with = "hex")]
     pub strip: Color32,
+    #[serde(deserialize_with = "hex")]
     pub lane: Color32,
+    /// Rows of the video list, in turn.
+    #[serde(deserialize_with = "hexes")]
+    pub rows: [Color32; 2],
     /// In place of a thumbnail not ready yet.
+    #[serde(deserialize_with = "hex")]
     pub placeholder: Color32,
+    /// On the lane: keyframes, the one at the position shown, and those of a subject followed.
+    #[serde(deserialize_with = "hex")]
     pub keyframe: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub keyframe_here: Color32,
+    #[serde(deserialize_with = "hexes")]
+    followed: [Color32; 3],
+    #[serde(deserialize_with = "hex")]
     pub range: Color32,
     /// The range written on the panel.
+    #[serde(deserialize_with = "hex")]
     pub range_text: Color32,
     /// Start screen.
+    #[serde(deserialize_with = "hex")]
     pub start: Color32,
+    #[serde(deserialize_with = "hex")]
     pub start_glow: Color32,
+    #[serde(deserialize_with = "hex")]
     pub start_text: Color32,
+    #[serde(deserialize_with = "hex")]
     pub start_weak: Color32,
+    #[serde(deserialize_with = "hex")]
     pub start_line: Color32,
+    #[serde(deserialize_with = "hex")]
     pub start_accent: Color32,
     pub rounding: u8,
+    /// Keeps the look that the interface library gives to its widgets, with only the colours of
+    /// the warnings from here.
+    #[serde(default)]
+    library_look: bool,
 }
+
+/// A colour written as `#rrggbb`, or `#rrggbbaa` if it lets something through.
+fn hex<'de, D: Deserializer<'de>>(file: D) -> Result<Color32, D::Error> {
+    color(&String::deserialize(file)?)
+}
+
+fn hexes<'de, D: Deserializer<'de>, const N: usize>(file: D) -> Result<[Color32; N], D::Error> {
+    let colors: Vec<Color32> = Vec::<String>::deserialize(file)?.iter().map(|c| color(c)).collect::<Result<_, _>>()?;
+    let found = colors.len();
+    colors.try_into().map_err(|_| serde::de::Error::custom(format!("{found} colours instead of {N}")))
+}
+
+fn color<E: serde::de::Error>(text: &str) -> Result<Color32, E> {
+    Color32::from_hex(text).map_err(|_| E::custom(format!("\u{201c}{text}\u{201d} is not a colour")))
+}
+
+
 
 const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-const MINT: Color32 = rgb(0x5ae1c8);
-const AMBER: Color32 = rgb(0xf0aa28);
+/// Thickness of the lines between the panels.
+const DIVIDER: f32 = 3.0;
 
-/// Following a subject, the same in every theme: the box over the video and its stretch on the
-/// timeline (green further from the `MINT` of the other keyframes).
-pub fn trust(trust: Trust) -> Color32 {
-    match trust {
-        Trust::Sure => rgb(0x7be04a),
-        Trust::Unsure => rgb(0xffa03c),
-        Trust::Poor => rgb(0xff5a4f),
-    }
+const MINT: Color32 = rgb(0x5ae1c8);
+
+/// Following a subject: sure (green further from the `MINT` of the other keyframes), unsure, poor.
+const TRUST: [Color32; 3] = [rgb(0x7be04a), rgb(0xffa03c), rgb(0xff5a4f)];
+
+/// Over the video, in every theme: the keyframes, and the box around the subject followed.
+pub const KEYFRAME_ON_VIDEO: Color32 = MINT;
+
+pub fn trust_on_video(trust: Trust) -> Color32 {
+    of_trust(TRUST, trust)
 }
 
-const CLASSIC: Colors = Colors {
-    dark: true,
-    panel: rgb(0x1b1b1b),
-    window: rgb(0x1b1b1b),
-    deep: rgb(0x0a0a0a),
-    line: rgb(0x3c3c3c),
-    button: rgb(0x3c3c3c),
-    button_hovered: rgb(0x464646),
-    text: rgb(0x8c8c8c),
-    button_text: rgb(0xb4b4b4),
-    strong: Color32::WHITE,
-    accent: rgb(0x005c80),
-    on_accent: rgb(0xc0deff),
-    link: rgb(0x5aaaff),
-    ok: Color32::LIGHT_GREEN,
-    warning: Color32::YELLOW,
-    error: Color32::LIGHT_RED,
-    track: rgb(0x202020),
-    strip: rgb(0x161616),
-    lane: rgb(0x1a1a1a),
-    placeholder: rgb(0x2d2d2d),
-    keyframe: MINT,
-    range: AMBER,
-    range_text: AMBER,
-    start: rgb(0x0e0f12),
-    start_glow: rgb(0x1a1d24),
-    start_text: rgb(0xe9eaee),
-    start_weak: rgb(0x9a9ea8),
-    start_line: Color32::from_rgba_premultiplied(26, 26, 26, 26),
-    start_accent: rgb(0x4f9cff),
-    rounding: 6,
-};
-
-/// Dark blue, like the start screen and the icon.
-const MIDNIGHT: Colors = Colors {
-    panel: rgb(0x12151d),
-    window: rgb(0x171b25),
-    deep: rgb(0x0b0d13),
-    line: rgb(0x2a3040),
-    button: rgb(0x262c3b),
-    button_hovered: rgb(0x323a4e),
-    text: rgb(0xa7afc0),
-    button_text: rgb(0xccd3e0),
-    strong: rgb(0xf0f3f9),
-    accent: rgb(0x2563c9),
-    on_accent: rgb(0xdce8ff),
-    ok: rgb(0x7fdc9a),
-    warning: rgb(0xffd166),
-    error: rgb(0xff8a8a),
-    track: rgb(0x1d222e),
-    strip: rgb(0x0b0d13),
-    lane: rgb(0x171b25),
-    placeholder: rgb(0x262c3b),
-    start: rgb(0x0b0d13),
-    start_glow: rgb(0x1a2233),
-    rounding: 8,
-    ..CLASSIC
-};
-
-/// Softer, neutral grey.
-const GRAPHITE: Colors = Colors {
-    panel: rgb(0x2b2d31),
-    window: rgb(0x313338),
-    deep: rgb(0x1f2023),
-    line: rgb(0x43464d),
-    button: rgb(0x42454c),
-    button_hovered: rgb(0x50545c),
-    text: rgb(0xb3b7bf),
-    button_text: rgb(0xd5d8dd),
-    strong: rgb(0xf4f5f7),
-    accent: rgb(0x2163c4),
-    on_accent: rgb(0xeaf2ff),
-    ok: rgb(0x8bd8a0),
-    warning: rgb(0xffd166),
-    error: rgb(0xff9490),
-    track: rgb(0x3a3d43),
-    strip: rgb(0x1f2023),
-    lane: rgb(0x232529),
-    placeholder: rgb(0x42454c),
-    start: rgb(0x232529),
-    start_glow: rgb(0x34373d),
-    start_accent: rgb(0x2a6fd6),
-    rounding: 6,
-    ..CLASSIC
-};
-
-/// As little light as possible around the video.
-const BLACK: Colors = Colors {
-    panel: Color32::BLACK,
-    window: rgb(0x0d0d0d),
-    deep: rgb(0x050505),
-    line: rgb(0x2a2a2a),
-    button: rgb(0x1f1f1f),
-    button_hovered: rgb(0x2e2e2e),
-    text: rgb(0x9a9a9a),
-    button_text: rgb(0xc8c8c8),
-    accent: rgb(0x14746b),
-    on_accent: rgb(0xd2fff7),
-    ok: rgb(0x7fdc9a),
-    warning: rgb(0xffd54a),
-    error: rgb(0xff8080),
-    track: rgb(0x1c1c1c),
-    strip: rgb(0x0a0a0a),
-    lane: rgb(0x101010),
-    placeholder: rgb(0x222222),
-    start: Color32::BLACK,
-    start_glow: rgb(0x101514),
-    start_accent: rgb(0x1f9c90),
-    rounding: 4,
-    ..CLASSIC
-};
-
-/// Warm: earth and orange.
-const DUSK: Colors = Colors {
-    panel: rgb(0x1f1a18),
-    window: rgb(0x272120),
-    deep: rgb(0x151110),
-    line: rgb(0x423733),
-    button: rgb(0x3a302d),
-    button_hovered: rgb(0x4a3e3a),
-    text: rgb(0xb8aaa3),
-    button_text: rgb(0xdccfc8),
-    strong: rgb(0xfaf3ee),
-    accent: rgb(0xa8481b),
-    on_accent: rgb(0xffe7da),
-    link: rgb(0xffa36b),
-    ok: rgb(0xa5d68a),
-    warning: rgb(0xffd166),
-    error: rgb(0xff8f80),
-    track: rgb(0x322a27),
-    strip: rgb(0x151110),
-    lane: rgb(0x272120),
-    placeholder: rgb(0x3a302d),
-    range: rgb(0xffd23f),
-    range_text: rgb(0xffd23f),
-    start: rgb(0x171312),
-    start_glow: rgb(0x33241d),
-    start_text: rgb(0xfaf3ee),
-    start_weak: rgb(0xb8aaa3),
-    start_accent: rgb(0xd9652c),
-    rounding: 8,
-    ..CLASSIC
-};
-
-/// The timeline stays dark: thumbnails and diamonds stand out better.
-const LIGHT: Colors = Colors {
-    dark: false,
-    panel: rgb(0xeef0f3),
-    window: rgb(0xf8f9fb),
-    deep: rgb(0xe0e4e9),
-    line: rgb(0xc9ced6),
-    button: rgb(0xd9dde4),
-    button_hovered: rgb(0xc8ced8),
-    text: rgb(0x4d545f),
-    button_text: rgb(0x2c323b),
-    strong: rgb(0x12161c),
-    accent: rgb(0x2163c4),
-    on_accent: rgb(0xeaf2ff),
-    link: rgb(0x1a5fc4),
-    ok: rgb(0x1c7a3e),
-    warning: rgb(0x9a5b00),
-    error: rgb(0xc02a2a),
-    track: rgb(0x5a626e),
-    strip: rgb(0x2c323b),
-    lane: rgb(0x3a414c),
-    placeholder: rgb(0xc8ced8),
-    range_text: rgb(0x9a5b00),
-    start: rgb(0xe4e7ec),
-    start_glow: rgb(0xf8f9fb),
-    start_text: rgb(0x12161c),
-    start_weak: rgb(0x4d545f),
-    start_line: rgb(0xa9b0bb),
-    start_accent: rgb(0x2a6fd6),
-    rounding: 8,
-    ..CLASSIC
-};
+fn of_trust([sure, unsure, poor]: [Color32; 3], trust: Trust) -> Color32 {
+    match trust {
+        Trust::Sure => sure,
+        Trust::Unsure => unsure,
+        Trust::Poor => poor,
+    }
+}
 
 impl Theme {
-    /// Name shown in the settings.
-    pub fn label(self) -> String {
-        match self {
-            Self::Classic => tr!("theme-classic"),
-            Self::Midnight => tr!("theme-midnight"),
-            Self::Graphite => tr!("theme-graphite"),
-            Self::Black => tr!("theme-black"),
-            Self::Dusk => tr!("theme-dusk"),
-            Self::Light => tr!("theme-light"),
-        }
+    fn named(name: &str) -> Option<Self> {
+        THEMES.get_key_value(name).map(|(name, _)| Self(name))
     }
 
-    pub const ALL: [Self; 6] = [Self::Graphite, Self::Midnight, Self::Classic, Self::Black, Self::Dusk, Self::Light];
+    /// All the choices: the default one, then the others by the name shown.
+    pub fn all() -> Vec<Self> {
+        let mut all: Vec<Self> = THEMES.keys().map(|name| Self(name)).collect();
+        all.sort_by_key(|t| (*t != Self::default(), t.label()));
+        all
+    }
 
-    pub const fn colors(self) -> Colors {
-        match self {
-            Self::Classic => CLASSIC,
-            Self::Midnight => MIDNIGHT,
-            Self::Graphite => GRAPHITE,
-            Self::Black => BLACK,
-            Self::Dusk => DUSK,
-            Self::Light => LIGHT,
-        }
+    /// Name shown in the settings.
+    pub fn label(self) -> String {
+        let id = format!("theme-{}", self.0);
+        if LOADER.has(&id) { LOADER.get(&id) } else { self.0.to_owned() }
+    }
+
+    fn colors(self) -> Colors {
+        THEMES[self.0]
     }
 }
 
-static CURRENT: RwLock<Colors> = RwLock::new(GRAPHITE);
+static CURRENT: LazyLock<RwLock<Colors>> = LazyLock::new(|| RwLock::new(Theme::default().colors()));
 
 /// The colours in use.
 pub fn colors() -> Colors {
     *CURRENT.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// To be called on the main window before adding its panels: the lines between them. Inside a
+/// panel, `reset_style` brings back the usual thin lines.
+pub fn divide_panels(ui: &mut egui::Ui) {
+    let w = &mut ui.visuals_mut().widgets;
+    w.noninteractive.bg_stroke = Stroke::new(DIVIDER, colors().divider);
+    // under the mouse, for those that can be dragged
+    w.hovered.fg_stroke = Stroke::new(DIVIDER, colors().start_accent);
+    w.active.fg_stroke = w.hovered.fg_stroke;
 }
 
 /// Uses `theme` from the next repaint.
@@ -312,12 +234,16 @@ pub fn apply(ctx: &egui::Context, theme: Theme) {
 }
 
 impl Colors {
+    /// On the lane of the keyframes.
+    pub fn trust(&self, trust: Trust) -> Color32 {
+        of_trust(self.followed, trust)
+    }
+
     fn visuals(&self) -> Visuals {
         let mut v = if self.dark { Visuals::dark() } else { Visuals::light() };
         v.warn_fg_color = self.warning;
         v.error_fg_color = self.error;
-        if *self == CLASSIC {
-            // the look of the library, as it is
+        if self.library_look {
             return v;
         }
         v.panel_fill = self.panel;
@@ -379,12 +305,17 @@ mod tests {
 
     #[test]
     fn texts_are_readable() {
-        for theme in Theme::ALL {
+        for theme in Theme::all() {
             let c = theme.colors();
             for (what, text, background, least) in [
                 ("text", c.text, c.panel, 4.5),
                 ("text in windows", c.text, c.window, 4.5),
                 ("notes", c.text, c.deep, 4.5),
+                ("rows", c.text, c.rows[0], 4.5),
+                ("other rows", c.text, c.rows[1], 4.5),
+                // enough to tell them apart
+                ("rows from each other", c.rows[0], c.rows[1], 1.15),
+                ("panels from each other", c.divider, c.panel, 1.2),
                 ("buttons", c.button_text, c.button, 4.5),
                 ("chosen", c.on_accent, c.accent, 4.5),
                 ("ok", c.ok, c.window, 4.5),
@@ -392,11 +323,12 @@ mod tests {
                 ("error", c.error, c.window, 4.5),
                 ("range", c.range_text, c.panel, 4.5),
                 ("start", c.start_weak, c.start, 4.5),
-                ("keyframes", c.keyframe, c.lane, 4.5),
                 // shapes, not texts
-                ("followed, sure", trust(Trust::Sure), c.lane, 3.0),
-                ("followed, unsure", trust(Trust::Unsure), c.lane, 3.0),
-                ("followed, poor", trust(Trust::Poor), c.lane, 3.0),
+                // these have a dark outline too
+                ("keyframes", c.keyframe, c.lane, 2.5),
+                ("followed, sure", c.trust(Trust::Sure), c.lane, 3.0),
+                ("followed, unsure", c.trust(Trust::Unsure), c.lane, 3.0),
+                ("followed, poor", c.trust(Trust::Poor), c.lane, 3.0),
                 ("range on the timeline", c.range, c.strip, 4.5),
             ] {
                 let r = contrast(text, background);
@@ -406,8 +338,34 @@ mod tests {
     }
 
     #[test]
+    fn every_file_is_a_theme() {
+        for file in Files::iter() {
+            let data = Files::get(&file).unwrap().data;
+            serde_json::from_slice::<Colors>(&data).unwrap_or_else(|e| panic!("themes/{file}: {e}"));
+        }
+        assert_eq!(THEMES.len(), Files::iter().count());
+        assert_eq!(Theme::default().0, DEFAULT);
+    }
+
+    #[test]
+    fn wrong_files() {
+        let good = String::from_utf8(Files::get("slate.json").unwrap().data.into_owned()).unwrap();
+        let read = |text: &str| serde_json::from_str::<Colors>(text).map_err(|e| e.to_string());
+        assert!(read(&good).is_ok());
+        assert!(read(&good.replace("\"panel\"", "\"pannel\"")).unwrap_err().contains("pannel"));
+        assert!(read(&good.replace("  \"rounding\": 6", "  \"dark\": true")).is_err());
+        assert!(read(&good.replace("#202326", "blue")).unwrap_err().contains("blue"));
+        assert!(read(&good.replace("\"rows\": [", "\"rows\": [\"#000000\", ")).unwrap_err().contains("3 colours"));
+    }
+
+    #[test]
     fn unknown_name() {
-        assert_eq!(serde_json::from_str::<Theme>("\"dusk\"").unwrap(), Theme::Dusk);
+        assert_eq!(serde_json::from_str::<Theme>("\"dusk\"").unwrap(), Theme::named("dusk").unwrap());
         assert_eq!(serde_json::from_str::<Theme>("\"from the future\"").unwrap(), Theme::default());
+        // each is read back as it was written
+        for theme in Theme::all() {
+            let text = serde_json::to_string(&theme).unwrap();
+            assert_eq!(serde_json::from_str::<Theme>(&text).unwrap(), theme);
+        }
     }
 }

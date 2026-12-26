@@ -34,11 +34,11 @@ You can export the whole video or a **range** of it. To mark a range:
 1. Go to where it should start and press <kbd>I</kbd>.
 2. Go to where it should end and press <kbd>O</kbd>.
 
-![The timeline with a range in amber between two brackets, and its times written below](site/images/range.jpg)
+![The timeline with a range in amber between two brackets, and its times written above](site/images/range.jpg)
 
 The range appears in amber on the timeline, and everything outside it is darker. To adjust it, drag the two
 brackets `[` `]`, or right-click the timeline and use **Set start here** and **Set end here**. The time and length
-are written below the timeline; the × beside them removes the range.
+are written above the timeline; the × beside them removes the range.
 
 If you mark only the start, the range goes to the end of the video; if you mark only the end, it starts from the
 beginning. The range is not saved: it is gone when you open another video or close Gyrex.
@@ -150,6 +150,8 @@ day.
 
 - **"the graphics card could not encode the video".** Try again; if it happens again, choose the **Slow** speed,
   which does not depend on the card.
+- **"the graphics card no longer answers".** Its driver is stuck, and after 5 seconds Gyrex stops the export without
+  leaving a file. Choose the **Slow** speed, or restart Gyrex to use **Fast** again.
 - **"the video cannot be read at…".** The original is probably damaged at that point. Compare it with the one on the
   camera, if it is still there, and import it again. Meanwhile you can export the parts before and after it.
 - **The 360° video appears flat and stretched.** The player does not support 360° video. VLC does; on YouTube, wait

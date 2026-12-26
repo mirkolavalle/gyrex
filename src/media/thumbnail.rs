@@ -38,7 +38,7 @@ pub fn make(path: &Path, turn: &mut Option<Turn>) -> Result<egui::ColorImage, St
         .filter(|f| f.width() == 2 * f.height());
     let Some(frame) = side_by_side else {
         Turn::renew(turn, Priority::Library);
-        let frame = StillReader::open(path)?.keyframe(0.0)?.ok_or("no frame in the video")?;
+        let frame = StillReader::open(path)?.thumbnail(0.0)?.ok_or("no frame in the video")?;
         let lenses = Lenses::from_trailer(trailer.as_ref(), frame.width as f32, frame.height as f32);
         return Ok(from_frame(&frame, &lenses, [WIDTH, HEIGHT]));
     };

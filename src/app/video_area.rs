@@ -4,7 +4,7 @@ use eframe::egui;
 
 use super::menu::Command;
 use super::follow::Follow;
-use super::{Asked, Gyrex, overlays, welcome};
+use super::{Asked, Gyrex, welcome};
 use crate::gpu::view360;
 use crate::insta360::seam;
 use crate::insta360::stabilization::Correction;
@@ -14,13 +14,19 @@ use crate::tr;
 impl Gyrex {
     /// `hovering`: files are being dragged over the window.
     pub(super) fn video_area(&mut self, ui: &mut egui::Ui, hovering: bool, exporting: bool, asked: &mut Asked) {
+        let listed = self.library.as_ref().is_some_and(|l| l.part(false).next().is_some());
+        if listed || self.video.is_some() {
+            self.start_screen = false;
+        }
         egui::CentralPanel::no_frame().show(ui, |ui| {
+            ui.reset_style();
             if self.video.is_some() && exporting {
                 exporting_notice(ui);
             } else if self.video.is_some() {
                 self.player_view(ui, asked);
-            } else if self.library.is_some() {
-                welcome::hint(ui, hovering);
+            } else if !self.start_screen {
+                let text = if listed { tr!("welcome-pick-video") } else { tr!("welcome-no-video") };
+                welcome::hint(ui, hovering, text);
             } else {
                 match welcome::show(ui, hovering) {
                     Some(welcome::Choice::OpenFile) => asked.command = Some(Command::OpenFile),
@@ -48,7 +54,6 @@ impl Gyrex {
             asked.toggle_play = true;
         }
         self.video_overlays(ui, response.rect);
-        self.camera_badge(ui, overlays::strip_rect(response.rect));
     }
 
     /// While a subject is followed the view is on it. With keyframes the view shows their framing at the time shown (also while dragging

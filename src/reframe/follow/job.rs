@@ -214,7 +214,7 @@ impl Drop for Following {
 /// Sends where the subject is in every frame, until the end or until nobody listens.
 fn search(request: &Request, found: &Sender<Result<Found, String>>, wake: &impl Fn()) -> Result<(), String> {
     let trailer = read_trailer(&request.video);
-    let mut reader = SteadyReader::open_beside_the_player(&request.video, request.start)?;
+    let mut reader = SteadyReader::open_beside_the_player(&request.video, request.start, request.subject.detail())?;
     let mut following: Option<(Scene, Tracker)> = None;
     while let Some(frame) = reader.next_blocking()? {
         if frame.time < request.start - SAME_FRAME {

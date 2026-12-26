@@ -1,7 +1,7 @@
 //! The video track of an exported file: the drawn frames compressed in H.264 or H.265 by the
 //! processor (x264/x265) or by the graphics card (VAAPI or NVENC), behind one type.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use ffmpeg::format::Pixel;
 use ffmpeg::format::context::Output;
@@ -9,7 +9,8 @@ use ffmpeg_next as ffmpeg;
 
 use crate::export::{Codec, Engine, Job};
 use crate::gpu::render::YuvImage;
-use crate::media::hwdecode::{self, Api};
+use crate::media::hwdecode::{self, Api, DecodeOn};
+use crate::media::stuck::{self, Watch};
 use crate::tr;
 
 /// x264/x265 speed preset: "fast" is about twice as fast as "medium" for files ~10% larger
@@ -26,6 +27,27 @@ pub struct VideoEncoder {
     stream: usize,
     /// Time base of the frame numbers: one frame.
     base: ffmpeg::Rational,
+    /// Since when it has been waiting for the graphics card.
+    watch: Arc<Watch>,
+    /// The last field: closed after the encoder, for that takes the card too.
+    _closed: Closed,
+}
+
+/// Ends the watch when it is dropped.
+struct Closed(Arc<Watch>);
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
+impl Drop for VideoEncoder {
+    fn drop(&mut self) {
+        if self.on_card() {
+            self.watch.start();
+        }
+    }
 }
 
 /// How the encoder wants its frames.
@@ -39,8 +61,17 @@ enum Feed {
 }
 
 impl VideoEncoder {
-    /// Opens the encoder chosen in `job` and adds its stream to `output`.
-    pub fn open(job: &Job, rate: ffmpeg::Rational, output: &mut Output) -> Result<Self, String> {
+    /// Opens the encoder chosen in `job` and adds its stream to `output`. `watch` says how long the
+    /// graphics card takes to answer: only its calls, not the processor's nor the writing of the file.
+    pub fn open(job: &Job, rate: ffmpeg::Rational, output: &mut Output, watch: &Arc<Watch>) -> Result<Self, String> {
+        match job.engine {
+            Engine::Gpu if stuck::is_stuck(DecodeOn::Chosen) => Err(tr!("error-export-gpu-stuck")),
+            Engine::Gpu => watch.during(|| Self::open_now(job, rate, output, watch)),
+            Engine::Cpu => Self::open_now(job, rate, output, watch),
+        }
+    }
+
+    fn open_now(job: &Job, rate: ffmpeg::Rational, output: &mut Output, watch: &Arc<Watch>) -> Result<Self, String> {
         let gpu = match job.engine {
             Engine::Gpu => Some(gpu_encoding().ok_or_else(|| tr!("error-gpu-encoding-unavailable"))?),
             Engine::Cpu => None,
@@ -74,7 +105,7 @@ impl VideoEncoder {
         stream.set_parameters(&encoder);
         stream.set_time_base(base);
         let stream = stream.index();
-        Ok(Self { encoder, feed, stream, base })
+        Ok(Self { encoder, feed, stream, base, watch: Arc::clone(watch), _closed: Closed(Arc::clone(watch)) })
     }
 
     /// Encodes frame number `index` and writes what is ready. The header of `output` must
@@ -86,16 +117,22 @@ impl VideoEncoder {
                 yuv.set_pts(Some(index));
                 self.encoder.send_frame(yuv)
             }
-            Feed::Vaapi(upload) => {
+            Feed::Vaapi(upload) => self.watch.during(|| {
+                #[cfg(test)]
+                block(index, self.base);
                 let frame = upload.upload(image, index).map_err(|e| encoding_error(true, e))?;
-                self.encoder.send_frame(&frame)
-            }
+                Ok::<_, String>(self.encoder.send_frame(&frame))
+            })?,
             Feed::Nvenc => {
                 // a new one each time: the encoder may still hold the one before
                 let mut nv12 = ffmpeg::frame::Video::new(Pixel::NV12, image.width, image.height);
                 fill_nv12(&mut nv12, image);
                 nv12.set_pts(Some(index));
-                self.encoder.send_frame(&nv12)
+                self.watch.during(|| {
+                    #[cfg(test)]
+                    block(index, self.base);
+                    self.encoder.send_frame(&nv12)
+                })
             }
         };
         sent.map_err(|e| self.error(e))?;
@@ -104,7 +141,7 @@ impl VideoEncoder {
 
     /// Writes the frames the encoder still holds.
     pub fn finish(&mut self, output: &mut Output) -> Result<(), String> {
-        self.encoder.send_eof().map_err(|e| self.error(e))?;
+        self.call(|encoder| encoder.send_eof()).map_err(|e| self.error(e))?;
         self.write_ready(output)
     }
 
@@ -114,7 +151,7 @@ impl VideoEncoder {
         let file_base = output.stream(self.stream).ok_or_else(|| tr!("error-export-video-stream-missing"))?.time_base();
         let mut packet = ffmpeg::Packet::empty();
         loop {
-            match self.encoder.receive_packet(&mut packet) {
+            match self.call(|encoder| encoder.receive_packet(&mut packet)) {
                 Ok(()) => {
                     packet.set_stream(self.stream);
                     packet.rescale_ts(self.base, file_base);
@@ -127,8 +164,17 @@ impl VideoEncoder {
         }
     }
 
+    /// Calls the encoder, watching it if it is the graphics card.
+    fn call<T>(&mut self, call: impl FnOnce(&mut ffmpeg::encoder::Video) -> T) -> T {
+        if self.on_card() { self.watch.during(|| call(&mut self.encoder)) } else { call(&mut self.encoder) }
+    }
+
+    fn on_card(&self) -> bool {
+        !matches!(self.feed, Feed::Cpu(_))
+    }
+
     fn error(&self, e: ffmpeg::Error) -> String {
-        encoding_error(!matches!(self.feed, Feed::Cpu(_)), e)
+        encoding_error(self.on_card(), e)
     }
 }
 
@@ -339,6 +385,12 @@ fn fill_frame(frame: &mut ffmpeg::frame::Video, image: &YuvImage) {
             out[row * stride..row * stride + width].copy_from_slice(line);
         }
     }
+}
+
+/// Stops for good at the second of the exported file asked for by a test.
+#[cfg(test)]
+fn block(index: i64, frame: ffmpeg::Rational) {
+    crate::media::video::faults::block(FAULTY_ENCODER, index as f64 * f64::from(frame));
 }
 
 /// In place of the stream, for a fault of the encoder in the tests.

@@ -71,11 +71,7 @@ app-open-video-title = Open 360 video
 app-video-filter = Insta360 videos
 # Title of the folder dialog
 app-open-folder-title = Video folder
-app-library-title =
-    { $folder }  ({ $count ->
-        [one] { $count } video
-       *[other] { $count } videos
-    })
+app-library-title = Videos ({ $count })
 app-exporting = Export in progress: the player resumes when it is done
 app-clear-keyframes-title = Remove all keyframes
 app-clear-keyframes-question =
@@ -94,6 +90,7 @@ welcome-intro =
 welcome-open-file-shortcut = Ctrl+O
 welcome-open-folder-shortcut = Ctrl+Shift+O
 welcome-pick-video = Choose a video from the list on the left
+welcome-no-video = No video selected
 
 ## Player
 
@@ -117,14 +114,21 @@ player-free-view = free view: F saves it as a keyframe, Play goes back to the ke
 follow-choose-hint = Draw a box as close as possible around the subject: drag from one corner to the other
 follow-choose-keys = To turn the view: drag with the right button, or with Ctrl · wheel: zoom · Esc: cancel
 follow-hint = Following the subject · T to stop
-follow-waiting = Looking for the subject… (up to { $time })
+follow-waiting = Please wait… looking for the subject
 follow-remove = Remove the followed path
 follow-button = Follow subject
 follow-button-cancel = Cancel
 follow-button-hint = the view follows by itself whoever you choose (T)
+keyframe-button = Add keyframe
+keyframe-button-hint = saves the framing you see at the white bar (F); if there is already a keyframe there, updates it
 follow-colors = Followed path: green = sure, orange = check it, red = maybe lost
 # Frames not shown because the computer was late
 player-dropped = dropped { $count }
+player-decoded-by-other = { $card } does not decode this video well: { $other } does it.
+player-decoded-by-cpu = { $card } does not decode this video well: the processor does it, and playback may not be smooth.
+player-reduced = The image is reduced in the player, to keep playback smooth: exports keep the full resolution.
+player-reduced-try = To see it in full, try the { $other } card (File, Settings).
+player-notice-close = close
 player-panel-title = Settings
 player-panel-close = close (reopen it from the View menu)
 player-stabilize = Stabilize (G)
@@ -207,6 +211,30 @@ camera-no-calibration =
 
 # Date and time of a recording; day and month have two digits
 library-date = { $year }-{ $month }-{ $day } { $time }
+library-remove = Remove from the list
+library-remove-hint = remove the selected video from the list (the file stays on the disk)
+library-empty = clear the list
+library-empty-note = The files stay on the disk.
+library-empty-yes = Yes, clear the list
+library-archive = Archive
+library-archive-hint = archive the selected video (the file stays where it is)
+library-bring-back = Bring back to the list
+library-bring-back-hint = bring the selected video back to the list
+library-archived = Archived ({ $count })
+library-missing = file not found
+library-find = Find the file…
+library-find-title = Where is { $name } now?
+library-drop = Drop to add
+library-nothing = Open a video or a folder from the File menu, or drag them here.
+sort-hint = sort the list
+sort-name = Name
+sort-date = Recording date
+sort-duration = Duration
+sort-size = Size
+sort-ascending = Ascending
+sort-descending = Descending
+sort-hand = By hand
+sort-hand-note = Drag the rows of the list.
 
 ## Export window
 
@@ -363,6 +391,7 @@ settings-theme = Theme
 theme-classic = Classic
 theme-midnight = Midnight
 theme-graphite = Graphite
+theme-slate = Slate
 theme-black = Black
 theme-dusk = Dusk
 theme-light = Light
@@ -376,7 +405,7 @@ settings-card-shared = { $name } · computer memory, { $free } of { $total } GB 
 settings-card-in-use = in use now: { $name }
 settings-card-restart = The new card is used from the next start
 settings-startup = On startup
-settings-reopen-last = Reopen the last folder and video
+settings-reopen-last = Reopen the list and the last video
 settings-reopen-last-hint = the video reopens from the beginning, paused
 settings-remember-view = Remember viewing preferences
 settings-remember-view-hint =
@@ -401,6 +430,8 @@ error-write = write error: { $error }
 error-create-path = could not create { $path }: { $error }
 error-write-path = could not write { $path }: { $error }
 error-read-folder = could not read the folder { $path }: { $error }
+error-no-videos-to-add = no videos to add: only the .insv files of a folder are taken
+error-file-not-found = file not found: { $path }
 error-durations-thread = could not start the thread for the durations: { $error }
 error-no-video-stream = no video stream in the file
 error-codec-parameters = invalid codec parameters: { $error }
@@ -475,6 +506,7 @@ error-export-video-stream-missing = video stream not found
 error-export-encode = encoding: { $error }
 error-export-read = the video cannot be read at { $time }: the file may be damaged
 error-export-gpu-encode = the graphics card could not encode the video ({ $error }). Try again; if it happens again, choose the “Slow” speed, which uses the processor
+error-export-gpu-stuck = the graphics card no longer answers, so the export was stopped. Choose the “Slow” speed, which uses the processor, or restart Gyrex and try again
 error-export-no-frames = no frames to export in this range
 error-export-close = could not close the file: { $error }
 error-export-video-write = writing the video: { $error }

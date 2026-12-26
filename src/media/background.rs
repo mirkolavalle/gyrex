@@ -247,7 +247,8 @@ fn serve(shared: &Shared, path: &Path, mut small: Option<PathBuf>) {
         let request = queue.take();
         drop(queue);
         if let (Some(r), Some((reader, _))) = (request, &mut open) {
-            let answer = reader.keyframe(r.t);
+            // only what is dragged is shown large
+            let answer = if priority == Priority::Drag { reader.keyframe(r.t) } else { reader.thumbnail(r.t) };
             if small.is_some() && !matches!(answer, Ok(Some(_))) {
                 // from now on the original, this request included (unless a newer one has come)
                 eprintln!("small copy not used: {}", answer.err().unwrap_or_default());
@@ -386,7 +387,7 @@ mod test {
     fn unreadable_copy() {
         crate::media::video::init().unwrap();
         let path = PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
-        let expected = StillReader::open(&path).unwrap().keyframe(5.0).unwrap().unwrap();
+        let expected = StillReader::open(&path).unwrap().thumbnail(5.0).unwrap().unwrap();
         // a file that does not open and, if given, one that opens but has damaged images
         let damaged = std::env::var_os("GYREX_DAMAGED").map(PathBuf::from);
         for small in [Some("/no/copy.insv".into()), damaged].into_iter().flatten() {

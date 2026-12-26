@@ -60,10 +60,19 @@ pub struct Watch(Mutex<Option<Instant>>);
 
 impl Watch {
     pub fn during<T>(&self, call: impl FnOnce() -> T) -> T {
-        self.set(Some(Instant::now()));
+        self.start();
         let result = call();
-        self.set(None);
+        self.end();
         result
+    }
+
+    /// For what cannot be written as a call, up to `end`.
+    pub fn start(&self) {
+        self.set(Some(Instant::now()));
+    }
+
+    pub fn end(&self) {
+        self.set(None);
     }
 
     fn set(&self, since: Option<Instant>) {

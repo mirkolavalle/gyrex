@@ -1,5 +1,6 @@
-//! List of the videos in a folder (every `.insv`; the `LRV_*` small copies are not listed),
-//! with durations and thumbnails read in the background.
+//! A list of videos, with durations and thumbnails read in the background: those of a camera
+//! folder (Import window), or those the user is working on, from any folder (main window).
+//! Of a folder it takes every `.insv`; the `LRV_*` small copies are not listed.
 //! In 5.7K some cameras (ONE X, ONE X2, X3) write one file per lens,
 //! `VID_…_00_….insv` and `VID_…_10_….insv`: the pair is one entry of the list.
 
@@ -7,14 +8,14 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
 
 use eframe::egui;
 use ffmpeg_next as ffmpeg;
 
+use crate::media::list_order::{SortBy, Sorting};
 use crate::media::thumbnail;
 use crate::tr;
 
@@ -87,12 +88,19 @@ pub struct Entry {
     pub small: Option<(PathBuf, u64)>,
     /// Date and time read from the file name, if recognizable.
     pub date: Option<FileDate>,
+    /// When it was recorded, only to sort: seconds since 1970, from the file name or, later, from
+    /// inside the file. On the clock of the camera or in UTC, depending on the camera.
+    pub recorded: Option<i64>,
     /// Total size of the files.
     pub bytes: u64,
     /// Duration in seconds; arrives later, from the thread that reads the files.
     pub duration: Option<f64>,
     /// Small flat view looking forward; arrives later, after all the durations.
     pub thumbnail: Option<egui::TextureHandle>,
+    /// The file is no longer where it was: moved, renamed, deleted, or its card was removed.
+    pub missing: bool,
+    /// Put aside by the user, in the second part of the list.
+    pub archived: bool,
 }
 
 /// Date and time of a recording, as the digits of the file name. Written out only when
@@ -104,6 +112,8 @@ pub struct FileDate {
     day: String,
     /// "16:04".
     time: String,
+    /// Of the minute.
+    second: String,
 }
 
 impl FileDate {
@@ -117,19 +127,39 @@ impl FileDate {
             time = self.time.as_str()
         )
     }
+
+    /// Seconds since 1970, on the clock of the camera.
+    fn seconds(&self) -> Option<i64> {
+        let number = |s: &str| s.parse::<i64>().ok();
+        let (hour, minute) = self.time.split_once(':')?;
+        let (year, month, day) = (number(&self.year)?, number(&self.month)?, number(&self.day)?);
+        // the year starts in March, so that the leap day is its last
+        let (y, m) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+        let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + day - 719_469;
+        Some(((days * 24 + number(hour)?) * 60 + number(minute)?) * 60 + number(&self.second)?)
+    }
 }
 
 /// What the background thread finds out about a video.
 enum Found {
-    Duration(PathBuf, f64),
+    Header(PathBuf, Header),
     Thumbnail(PathBuf, egui::ColorImage),
+}
+
+/// What is read at the beginning of a video.
+#[derive(Debug, Default, PartialEq)]
+struct Header {
+    /// In seconds.
+    duration: Option<f64>,
+    /// Seconds since 1970.
+    recorded: Option<i64>,
 }
 
 /// Paths and sizes of the video files of a folder.
 type Files = Vec<(PathBuf, u64)>;
 
-/// How often the folder is checked for changes.
-const CHECK: Duration = if cfg!(test) { Duration::from_millis(100) } else { Duration::from_secs(2) };
+/// Extensions of the files that can be added one by one: a folder gives only its `.insv` videos.
+const VIDEOS: [&str; 3] = ["insv", "mp4", "lrv"];
 
 impl Entry {
     pub fn name(&self) -> String {
@@ -143,7 +173,7 @@ impl Entry {
     }
 }
 
-/// The order in which a list is shown.
+/// From which end the window shows the list: its thumbnails are made in the same order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Order {
     OldestFirst,
@@ -152,96 +182,232 @@ pub enum Order {
 
 pub struct Library {
     order: Order,
-    pub folder: PathBuf,
+    sorting: Sorting,
+    /// In the order of `sorting`: by file name, that is by date for the names given by the
+    /// cameras, unless another one is chosen.
     pub entries: Vec<Entry>,
     /// Durations and thumbnails computed in the background.
     found: Receiver<Found>,
     /// Thumbnails that came from the player: the thread does not make them again.
     given: Arc<Mutex<HashSet<PathBuf>>>,
     wake: Arc<dyn Fn() + Send + Sync>,
-    /// The new entries when the folder changes (`watch`), and what keeps the thread that checks
-    /// it going: it ends when this is dropped.
-    changes: Option<(Receiver<Vec<Entry>>, Arc<()>)>,
+    /// Which files are still there, while a thread is looking (`check`).
+    present: Option<Receiver<Vec<(bool, PathBuf)>>>,
+    /// Entry to bring into sight, when the list is drawn.
+    pub reveal: Option<PathBuf>,
 }
 
 impl Library {
-    /// Reads the folder and starts reading durations and thumbnails in the background
-    /// (first all the durations, which are quick, then the thumbnails), from the videos at the top
-    /// of the list as it is shown. `wake` is called for every result.
-    pub fn read(folder: &Path, order: Order, wake: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
-        let files = video_files(folder)
-            .map_err(|e| tr!("error-read-folder", path = folder.display().to_string(), error = e.to_string()))?;
-        let entries = make_entries(files);
-        let given = Arc::default();
-        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
-        let found = read_in_background(&entries, order, &given, &wake)?;
-        Ok(Self { folder: folder.to_path_buf(), order, entries, found, given, wake, changes: None })
+    /// An empty list. `wake` is called for every duration or thumbnail that arrives.
+    pub fn new(order: Order, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            order,
+            sorting: Sorting::default(),
+            entries: Vec::new(),
+            found: mpsc::channel().1,
+            given: Arc::default(),
+            wake: Arc::new(wake),
+            present: None,
+            reveal: None,
+        }
     }
 
-    /// From now on the list follows the folder: videos added, renamed or removed. The folder is
-    /// checked in a thread, so one that does not answer (a camera being unplugged) blocks nothing.
-    pub fn watch(&mut self) {
-        let (sender, changes) = mpsc::channel();
-        let alive = Arc::new(());
-        let (running, folder, wake) = (Arc::downgrade(&alive), self.folder.clone(), Arc::clone(&self.wake));
-        let mut listed: Files = self.entries.iter().flat_map(|e| e.files.clone()).collect();
-        listed.sort();
-        let spawned = thread::Builder::new().name("library-watch".into()).spawn(move || {
-            let mut before = listed.clone();
-            loop {
-                thread::sleep(CHECK);
-                if running.strong_count() == 0 {
-                    return;
-                }
-                // unreadable (e.g. the card was removed): the list stays as it is
-                let Ok(now) = video_files(&folder) else { continue };
-                if let Some(settled) = settled(&before, &now).filter(|s| *s != listed) {
-                    listed = settled.clone();
-                    if sender.send(make_entries(settled)).is_err() {
-                        return;
-                    }
-                    wake();
-                }
-                before = now;
+    /// The videos of a folder. Durations and thumbnails are read in the background (first all the
+    /// durations, which are quick, then the thumbnails), from the videos at the top of the list
+    /// as it is shown.
+    pub fn read(folder: &Path, order: Order, wake: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
+        let mut list = Self::new(order, wake);
+        list.add(&[folder.to_path_buf()])?;
+        Ok(list)
+    }
+
+    /// Adds files, and the videos of folders. Those already listed are not added twice, but what
+    /// has changed in them is read again; an archived video stays in the archive. A file that does not exist is listed as missing.
+    /// Returns how many videos there were, new or not. An unreadable folder does not stop the others.
+    pub fn add(&mut self, paths: &[PathBuf]) -> Result<usize, String> {
+        let (mut videos, mut changed, mut first_error) = (0, false, None);
+        for path in paths {
+            let path = std::path::absolute(path).unwrap_or_else(|_| path.clone());
+            let files = if path.is_dir() {
+                video_files(&path).unwrap_or_else(|e| {
+                    let error = tr!("error-read-folder", path = path.display().to_string(), error = e.to_string());
+                    first_error.get_or_insert(error);
+                    Files::new()
+                })
+            } else {
+                one_video(&path)
+            };
+            for entry in make_entries(files) {
+                videos += 1;
+                changed |= self.insert(entry);
             }
+        }
+        if changed {
+            self.sorting.sort(&mut self.entries);
+            // the previous thread stops at its next result: this one goes on with what is missing
+            self.found = read_in_background(&self.entries, self.order, &self.given, &self.wake)?;
+        }
+        first_error.map_or(Ok(videos), Err)
+    }
+
+    pub fn sorting(&self) -> Sorting {
+        self.sorting
+    }
+
+    pub fn sort(&mut self, sorting: Sorting) {
+        self.sorting = sorting;
+        sorting.sort(&mut self.entries);
+    }
+
+    /// Moves a video before the one that has place `to` in its part of the list, or after the last
+    /// one. From now on the list is arranged by hand.
+    pub fn move_to(&mut self, path: &Path, to: usize) {
+        let Some(from) = self.index_of(path) else { return };
+        let before = self.part(self.entries[from].archived).nth(to).map(|e| e.path.clone());
+        if before.as_deref() == Some(path) {
+            return;
+        }
+        let entry = self.entries.remove(from);
+        let at = before.and_then(|p| self.index_of(&p)).unwrap_or(self.entries.len());
+        self.entries.insert(at, entry);
+        self.sorting.by = SortBy::Hand;
+    }
+
+    /// Adds an entry, or updates the one with the same path: `true` if there is something to read.
+    fn insert(&mut self, entry: Entry) -> bool {
+        let Some(old) = self.entries.iter_mut().find(|e| e.path == entry.path) else {
+            self.given.lock().unwrap().remove(&entry.path);
+            self.reveal.get_or_insert_with(|| entry.path.clone());
+            self.entries.push(entry);
+            return true;
+        };
+        let was_missing = std::mem::replace(&mut old.missing, entry.missing);
+        if entry.missing || old.files == entry.files {
+            return was_missing && !entry.missing;
+        }
+        self.given.lock().unwrap().remove(&entry.path);
+        *old = Entry { archived: old.archived, ..entry };
+        true
+    }
+
+    /// Takes a video off the list. Its files are not touched.
+    pub fn remove(&mut self, path: &Path) {
+        self.entries.retain(|e| e.path != path);
+    }
+
+    /// Takes off all the videos but the archived ones.
+    pub fn empty(&mut self) {
+        self.entries.retain(|e| e.archived);
+    }
+
+    /// Puts a video aside, or brings it back among those being worked on.
+    pub fn set_archived(&mut self, path: &Path, archived: bool) {
+        if let Some(i) = self.index_of(path) {
+            self.entries[i].archived = archived;
+        }
+    }
+
+    /// The archived videos, or the others.
+    pub fn part(&self, archived: bool) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().filter(move |e| e.archived == archived)
+    }
+
+    /// The video before (-1) or after (+1) one, in the same part of the list.
+    pub fn adjacent(&self, path: &Path, step: isize) -> Option<&Entry> {
+        let part: Vec<&Entry> = self.part(self.entries[self.index_of(path)?].archived).collect();
+        let i = part.iter().position(|e| e.path == path)?;
+        i.checked_add_signed(step).and_then(|j| part.get(j).copied())
+    }
+
+    /// The file could not be found.
+    pub fn set_missing(&mut self, path: &Path) {
+        if let Some(i) = self.index_of(path) {
+            self.entries[i].missing = true;
+        }
+    }
+
+    /// The missing video `old` is now the file `new`. The other videos gone from its folder are
+    /// looked for beside `new`: often the whole folder was moved. Returns the old and new paths.
+    pub fn relocate(&mut self, old: &Path, new: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+        let mut moved = vec![(old.to_path_buf(), main_file(new))];
+        if let (Some(from), Some(to)) = (old.parent(), new.parent()) {
+            let beside = |e: &Entry| (e.path.clone(), to.join(e.path.file_name().unwrap_or_default()));
+            let others = self.entries.iter().filter(|e| e.path != old && e.path.parent() == Some(from) && !e.path.is_file());
+            moved.extend(others.map(beside).filter(|(_, new)| new.is_file()));
+        }
+        for (old, new) in &moved {
+            let Some(i) = self.index_of(old) else { continue };
+            let archived = self.entries.remove(i).archived;
+            let listed = self.index_of(new).is_some();
+            self.add(std::slice::from_ref(new))?;
+            if !listed {
+                self.set_archived(new, archived);
+                if self.sorting.by == SortBy::Hand
+                    && let Some(at) = self.index_of(new)
+                {
+                    // the place it had
+                    self.entries[i..=at].rotate_right(1);
+                }
+            }
+        }
+        Ok(moved)
+    }
+
+    /// Looks whether the files are still there. In a thread, so a disk that does not answer (a
+    /// camera being unplugged) blocks nothing.
+    pub fn check(&mut self) {
+        if self.present.is_some() || self.entries.is_empty() {
+            return;
+        }
+        let paths: Vec<PathBuf> = self.entries.iter().map(|e| e.path.clone()).collect();
+        let (sender, present) = mpsc::channel();
+        let wake = Arc::clone(&self.wake);
+        let spawned = thread::Builder::new().name("library-check".into()).spawn(move || {
+            let _ = sender.send(paths.into_iter().map(|p| (p.is_file(), p)).collect());
+            wake();
         });
         match spawned {
-            Ok(_) => self.changes = Some((changes, alive)),
-            Err(e) => eprintln!("the folder is not watched: {e}"),
+            Ok(_) => self.present = Some(present),
+            Err(e) => eprintln!("the files of the list are not checked: {e}"),
         }
     }
 
-    /// Replaces the entries with those of the changed folder; the videos that have not changed
-    /// keep duration and thumbnail.
-    fn replace(&mut self, mut entries: Vec<Entry>) {
-        let mut old: HashMap<PathBuf, Entry> = self.entries.drain(..).map(|e| (e.path.clone(), e)).collect();
-        for e in &mut entries {
-            match old.remove(&e.path) {
-                Some(o) if o.files == e.files => (e.duration, e.thumbnail) = (o.duration, o.thumbnail),
-                _ => {
-                    self.given.lock().unwrap().remove(&e.path);
-                }
+    /// Marks the files that are gone; those that are back are read again.
+    fn take_present(&mut self) {
+        let Some(present) = &self.present else { return };
+        let files = match present.try_recv() {
+            Ok(files) => files,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Vec::new(),
+        };
+        self.present = None;
+        let mut back = Vec::new();
+        for (there, path) in files {
+            match self.index_of(&path) {
+                Some(i) if there && self.entries[i].missing => back.push(path),
+                Some(i) if !there => self.entries[i].missing = true,
+                _ => {}
             }
         }
-        self.entries = entries;
-        // the previous thread stops at its next result: this one goes on with what is missing
-        match read_in_background(&self.entries, self.order, &self.given, &self.wake) {
-            Ok(found) => self.found = found,
-            Err(e) => eprintln!("{e}"),
+        if !back.is_empty()
+            && let Err(e) = self.add(&back)
+        {
+            eprintln!("{e}");
         }
     }
 
-    /// Collects the durations and thumbnails that arrived in the meantime.
-    /// Also the changes of the folder, if it is watched.
+    /// Collects the durations and thumbnails that arrived in the meantime, and which files are gone.
     pub fn update(&mut self, ctx: &egui::Context) {
-        if let Some(entries) = self.changes.as_ref().and_then(|(changes, _)| changes.try_iter().last()) {
-            self.replace(entries);
-        }
+        self.take_present();
+        let mut headers = false;
         while let Ok(found) = self.found.try_recv() {
             match found {
-                Found::Duration(path, d) => {
+                Found::Header(path, header) => {
                     if let Some(i) = self.index_of(&path) {
-                        self.entries[i].duration = Some(d);
+                        let entry = &mut self.entries[i];
+                        entry.duration = header.duration.or(entry.duration);
+                        entry.recorded = entry.recorded.or(header.recorded);
+                        headers = true;
                     }
                 }
                 Found::Thumbnail(path, image) => {
@@ -250,6 +416,9 @@ impl Library {
                     }
                 }
             }
+        }
+        if headers && matches!(self.sorting.by, SortBy::Date | SortBy::Duration) {
+            self.sorting.sort(&mut self.entries);
         }
     }
 
@@ -285,12 +454,14 @@ fn video_files(folder: &Path) -> std::io::Result<Files> {
     Ok(files)
 }
 
-/// The files to list, from two checks of the folder one after the other: `None` while names are
-/// still coming and going (so a renamed video does not disappear for a moment); without the files
-/// whose size has just changed, which are still being copied.
-fn settled(before: &Files, now: &Files) -> Option<Files> {
-    let same_names = before.len() == now.len() && before.iter().zip(now).all(|(a, b)| a.0 == b.0);
-    same_names.then(|| before.iter().zip(now).filter(|(a, b)| a == b).map(|(_, b)| b.clone()).collect())
+/// The files of the video that `path` stands for: two for a pair. Nothing if it is not a video.
+fn one_video(path: &Path) -> Files {
+    if !path.extension().is_some_and(|e| VIDEOS.iter().any(|v| e.eq_ignore_ascii_case(v))) {
+        return Files::new();
+    }
+    let main = main_file(path);
+    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    partner(&main).into_iter().chain([main]).map(|p| (p.clone(), size(&p))).collect()
 }
 
 /// The entries of the list, sorted by name.
@@ -298,22 +469,32 @@ fn make_entries(files: Files) -> Vec<Entry> {
     let mut entries = group(files);
     for e in &mut entries {
         e.small = proxy_path(&e.path).and_then(|p| std::fs::metadata(&p).ok().map(|m| (p, m.len())));
+        // an empty size is also what a file that cannot be read has
+        e.missing = e.bytes == 0 && !e.path.is_file();
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     entries
 }
 
-/// Duration of a video in seconds.
-fn duration(path: &Path) -> Option<f64> {
-    movie_header(path).or_else(|| {
+/// Duration and date of a video. Without a date inside, that of the file.
+fn header(path: &Path) -> Header {
+    let mut header = movie_header(path).unwrap_or_default();
+    header.duration = header.duration.or_else(|| {
         let input = ffmpeg::format::input(path).ok()?;
         (input.duration() > 0).then(|| input.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE))
-    })
+    });
+    header.recorded = header.recorded.or_else(|| {
+        let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+        Some(changed.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
+    });
+    header
 }
 
-/// Duration written in the header of an MP4 file (box `moov`/`mvhd`), read with a few small
+/// Duration and date written in the header of an MP4 file (box `moov`/`mvhd`), read with a few small
 /// readings: opening the video with ffmpeg takes up to half a second when it is on a camera.
-fn movie_header(path: &Path) -> Option<f64> {
+fn movie_header(path: &Path) -> Option<Header> {
+    /// The dates count from 1904.
+    const FROM_1904_TO_1970: i64 = 2_082_844_800;
     let file = File::open(path).ok()?;
     let (mut from, mut to) = (0, file.metadata().ok()?.len());
     for name in [b"moov", b"mvhd"] {
@@ -324,12 +505,17 @@ fn movie_header(path: &Path) -> Option<f64> {
     let n = header.len().min((to - from) as usize);
     file.read_exact_at(&mut header[..n], from).ok()?;
     let u32_at = |i: usize| u64::from(u32::from_be_bytes(header[i..i + 4].try_into().unwrap()));
-    let (scale, units) = match header[0] {
-        0 => (u32_at(12), u32_at(16)),
-        1 => (u32_at(20), (u32_at(24) << 32) | u32_at(28)),
+    let u64_at = |i: usize| (u32_at(i) << 32) | u32_at(i + 4);
+    let (created, scale, units) = match header[0] {
+        0 => (u32_at(4), u32_at(12), u32_at(16)),
+        1 => (u64_at(4), u32_at(20), u64_at(24)),
         _ => return None,
     };
-    (scale > 0 && units > 0).then(|| units as f64 / scale as f64)
+    Some(Header {
+        duration: (scale > 0 && units > 0).then(|| units as f64 / scale as f64),
+        // zero, or a time counted from 1970 by mistake, is not a date
+        recorded: i64::try_from(created).ok().map(|c| c - FROM_1904_TO_1970).filter(|c| *c > 0),
+    })
 }
 
 /// Content of the first box `name` between `from` and `to`: where it starts and ends.
@@ -363,25 +549,24 @@ fn read_in_background(
 ) -> Result<Receiver<Found>, String> {
     let (sender, found) = mpsc::channel();
     let (given, wake) = (Arc::clone(given), Arc::clone(wake));
-    let missing = |is_missing: fn(&Entry) -> bool| -> Vec<PathBuf> {
-        let mut paths: Vec<PathBuf> = entries.iter().filter(|e| is_missing(e)).map(|e| e.path.clone()).collect();
+    let without = |lacks: fn(&Entry) -> bool| -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = entries.iter().filter(|e| !e.missing && lacks(e)).map(|e| e.path.clone()).collect();
         if order == Order::NewestFirst {
             paths.reverse();
         }
         paths
     };
-    let durations = missing(|e| e.duration.is_none());
-    let thumbnails = missing(|e| e.thumbnail.is_none());
+    let durations = without(|e| e.duration.is_none());
+    let thumbnails = without(|e| e.thumbnail.is_none());
     thread::Builder::new()
         .name("library".into())
         .spawn(move || {
             for p in durations {
-                if let Some(d) = duration(&p) {
-                    if sender.send(Found::Duration(p, d)).is_err() {
-                        return; // library closed
-                    }
-                    wake();
+                let header = header(&p);
+                if sender.send(Found::Header(p, header)).is_err() {
+                    return; // library closed
                 }
+                wake();
             }
             let mut turn = None;
             for p in thumbnails {
@@ -416,15 +601,21 @@ fn group(files: Vec<(PathBuf, u64)>) -> Vec<Entry> {
             Some((1, main)) if names.contains(&main) => {
                 second.insert(main, (path, bytes));
             }
-            _ => entries.push(Entry {
-                date: date_from_name(&n),
+            _ => {
+                let date = date_from_name(&n);
+                entries.push(Entry {
+                recorded: date.as_ref().and_then(FileDate::seconds),
+                date,
                 files: vec![(path.clone(), bytes)],
                 small: None,
                 path,
                 bytes,
                 duration: None,
                 thumbnail: None,
-            }),
+                missing: false,
+                archived: false,
+                });
+            }
         }
     }
     for e in &mut entries {
@@ -449,6 +640,7 @@ fn date_from_name(name: &str) -> Option<FileDate> {
         month: d[4..6].into(),
         day: d[6..8].into(),
         time: format!("{}:{}", &t[0..2], &t[2..4]),
+        second: t[4..6].into(),
     })
 }
 
@@ -472,6 +664,9 @@ mod test {
         let date = date_from_name("VID_20250304_160430_00_012.insv").map(|d| d.text());
         assert_eq!(date.as_deref(), Some("04/03/2025 16:04"));
         assert!(date_from_name("VID_altro.insv").is_none());
+        let seconds = |name| date_from_name(name).and_then(|d| d.seconds());
+        assert_eq!(seconds("VID_20250304_160430_00_012.insv"), Some(1_741_104_270));
+        assert_eq!(seconds("VID_20240229_000001_00_012.insv"), Some(1_709_164_801));
     }
 
     /// The duration in the header, in both its versions, after a box with a 64-bit size.
@@ -487,12 +682,13 @@ mod test {
             std::fs::write(&path, f).unwrap();
         };
         let words = |w: &[u32]| w.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
-        write(&words(&[0, 7, 7, 1000, 12_500, 0, 0]));
-        assert_eq!(movie_header(&path), Some(12.5));
+        let found = |duration, recorded| Some(Header { duration, recorded });
+        write(&words(&[0, 2_082_844_807, 7, 1000, 12_500, 0, 0]));
+        assert_eq!(movie_header(&path), found(Some(12.5), Some(7)));
         write(&words(&[1 << 24, 0, 7, 0, 7, 1000, 1, 0, 0]));
-        assert_eq!(movie_header(&path), Some((1u64 << 32) as f64 / 1000.0));
+        assert_eq!(movie_header(&path), found(Some((1u64 << 32) as f64 / 1000.0), None));
         write(&words(&[0, 7, 7, 0, 12_500, 0, 0]));
-        assert_eq!(movie_header(&path), None);
+        assert_eq!(movie_header(&path), found(None, None));
         std::fs::write(&path, b"not a video at all, just some text").unwrap();
         assert_eq!(movie_header(&path), None);
         std::fs::remove_file(&path).unwrap();
@@ -549,50 +745,207 @@ mod test {
 mod test_folder {
     use super::*;
 
-    #[test]
-    fn files_still_changing_wait() {
-        let files = |list: &[(&str, u64)]| -> Files { list.iter().map(|(n, b)| (PathBuf::from(n), *b)).collect() };
-        let a = files(&[("a", 1), ("b", 5)]);
-        assert_eq!(settled(&a, &a), Some(a.clone()));
-        // renamed: nothing until the next check
-        assert_eq!(settled(&a, &files(&[("a", 1), ("c", 5)])), None);
-        assert_eq!(settled(&a, &files(&[("a", 1)])), None);
-        // growing: the others are listed
-        assert_eq!(settled(&a, &files(&[("a", 1), ("b", 9)])), Some(files(&[("a", 1)])));
+    /// An empty folder of its own for a test.
+    fn test_folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("gyrex-{name}-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
     }
 
-    /// The list follows the folder; what has not changed keeps what is known of it.
+    fn names(l: &Library) -> Vec<String> {
+        l.entries.iter().map(Entry::name).collect()
+    }
+
+    /// Videos of different folders in one list, by date; files and folders, nothing twice.
     #[test]
-    fn follows_the_folder() {
-        let folder = std::env::temp_dir().join(format!("gyrex-watch-test-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let p = |name: &str| folder.join(name);
-        std::fs::write(p("VID_a.insv"), b"a").unwrap();
-        std::fs::write(p("LRV_b.insv"), b"b").unwrap();
+    fn a_list_from_many_folders() {
+        let root = test_folder("list");
+        let (a, b) = (root.join("a"), root.join("b"));
+        for f in [&a, &b] {
+            std::fs::create_dir_all(f).unwrap();
+        }
+        let write = |p: PathBuf| {
+            std::fs::write(&p, b"video").unwrap();
+            p
+        };
+        let march = write(a.join("VID_20250304_153759_00_011.insv"));
+        write(a.join("LRV_20250304_153759_01_011.insv"));
+        let february = write(b.join("VID_20250201_100000_00_001.insv"));
+        // a pair, whose first file has the same name as one of the other folder
+        write(b.join("VID_20250304_153759_00_011.insv"));
+        let front = write(b.join("VID_20250304_153759_10_011.insv"));
+        let mp4 = write(b.join("flat.mp4"));
+        let text = write(b.join("notes.txt"));
+
+        let mut l = Library::new(Order::OldestFirst, || {});
+        assert_eq!(l.add(std::slice::from_ref(&march)), Ok(1));
+        assert_eq!(l.add(&[text]), Ok(0));
+        assert_eq!(l.entries.len(), 1);
+        // the other folder, then again by its files
+        assert_eq!(l.add(std::slice::from_ref(&b)), Ok(2));
+        assert_eq!(l.add(&[front, february.clone(), mp4]), Ok(3));
+        assert_eq!(
+            names(&l),
+            ["VID_20250201_100000_00_001.insv", "VID_20250304_153759_00_011.insv", "VID_20250304_153759_00_011.insv", "flat.mp4"]
+        );
+        assert_eq!((l.entries[1].files.len(), l.entries[2].files.len()), (1, 2));
+        assert_eq!(l.entries[1].path, march);
+
+        // off the list, not off the disk
+        l.remove(&february);
+        assert_eq!(l.entries.len(), 3);
+        assert!(february.is_file());
+        assert_eq!(l.add(std::slice::from_ref(&february)), Ok(1));
+        assert_eq!(l.entries.len(), 4);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The archive: apart from the others, kept when the list is emptied or a folder added again.
+    #[test]
+    fn archived_videos_stay_apart() {
+        let folder = test_folder("archive");
+        let path = |n: usize| folder.join(format!("VID_{n}.insv"));
+        for n in 1..=4 {
+            std::fs::write(path(n), b"video").unwrap();
+        }
+        let mut l = Library::new(Order::OldestFirst, || {});
+        l.add(std::slice::from_ref(&folder)).unwrap();
+        l.set_archived(&path(2), true);
+        l.set_archived(&path(4), true);
+        // even if the file has changed
+        std::fs::write(path(2), b"longer video").unwrap();
+        assert_eq!(l.add(std::slice::from_ref(&folder)), Ok(4));
+        let part = |l: &Library, archived| l.part(archived).map(Entry::name).collect::<Vec<_>>();
+        assert_eq!(part(&l, false), ["VID_1.insv", "VID_3.insv"]);
+        assert_eq!(part(&l, true), ["VID_2.insv", "VID_4.insv"]);
+        // next and previous stay in their part
+        let next = |l: &Library, n, step| l.adjacent(&path(n), step).map(Entry::name);
+        assert_eq!(next(&l, 1, 1).as_deref(), Some("VID_3.insv"));
+        assert_eq!(next(&l, 3, 1), None);
+        assert_eq!(next(&l, 4, -1).as_deref(), Some("VID_2.insv"));
+        l.set_archived(&path(2), false);
+        l.empty();
+        assert_eq!(names(&l), ["VID_4.insv"]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Sorted by each property, both ways; what is not known goes last. Then by hand.
+    #[test]
+    fn sorted_and_by_hand() {
+        let folder = test_folder("sorted");
+        for (name, bytes) in [("VID_20250102_100000_00_002.insv", 30), ("VID_20250101_100000_00_003.insv", 10), ("trip.insv", 20)] {
+            std::fs::write(folder.join(name), vec![0u8; bytes]).unwrap();
+        }
+        let mut l = Library::new(Order::OldestFirst, || {});
+        l.add(std::slice::from_ref(&folder)).unwrap();
+        // "3", "2" or "t"
+        let shown = |l: &Library| names(l).iter().map(|n| n.trim_end_matches(".insv").replace("trip", "t").pop().unwrap()).collect::<String>();
+        for (name, duration) in [("VID_20250102_100000_00_002.insv", 5.0), ("VID_20250101_100000_00_003.insv", 9.0)] {
+            let i = l.index_of(&folder.join(name)).unwrap();
+            l.entries[i].duration = Some(duration);
+        }
+        for (by, up, down) in [
+            (SortBy::Name, "32t", "t23"),
+            (SortBy::Date, "32t", "23t"),
+            (SortBy::Duration, "23t", "32t"),
+            (SortBy::Size, "3t2", "2t3"),
+        ] {
+            for (descending, expected) in [(false, up), (true, down)] {
+                l.sort(Sorting { by, descending });
+                assert_eq!(shown(&l), expected, "{by:?} {descending}");
+            }
+        }
+        l.sort(Sorting::default());
+        l.move_to(&folder.join("trip.insv"), 0);
+        assert_eq!((shown(&l).as_str(), l.sorting().by), ("t32", SortBy::Hand));
+        l.move_to(&folder.join("trip.insv"), 2);
+        assert_eq!(shown(&l), "3t2");
+        l.move_to(&folder.join("VID_20250101_100000_00_003.insv"), 3);
+        assert_eq!(shown(&l), "t23");
+        // a new video goes at the end, one found elsewhere keeps its place
+        std::fs::write(folder.join("VID_1.insv"), b"video").unwrap();
+        l.add(std::slice::from_ref(&folder)).unwrap();
+        assert_eq!(shown(&l), "t231");
+        std::fs::rename(folder.join("VID_20250102_100000_00_002.insv"), folder.join("b7.insv")).unwrap();
+        l.relocate(&folder.join("VID_20250102_100000_00_002.insv"), &folder.join("b7.insv")).unwrap();
+        assert_eq!(shown(&l), "t731");
+        // places count within the archive or the list
+        l.set_archived(&folder.join("b7.insv"), true);
+        l.move_to(&folder.join("VID_1.insv"), 1);
+        assert_eq!(l.part(false).map(Entry::name).collect::<Vec<_>>(), ["trip.insv", "VID_1.insv", "VID_20250101_100000_00_003.insv"]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A folder that was moved: finding one of its videos finds the others.
+    #[test]
+    fn a_moved_folder_is_found_again() {
+        let root = test_folder("moved");
+        let (from, to, elsewhere) = (root.join("from"), root.join("to"), root.join("elsewhere"));
+        for f in [&from, &elsewhere] {
+            std::fs::create_dir_all(f).unwrap();
+        }
+        for p in [from.join("VID_1.insv"), from.join("VID_2.insv"), from.join("VID_3.insv"), elsewhere.join("VID_4.insv")] {
+            std::fs::write(p, b"video").unwrap();
+        }
+        let mut l = Library::new(Order::OldestFirst, || {});
+        l.add(&[from.clone(), elsewhere.clone()]).unwrap();
+        l.set_archived(&from.join("VID_2.insv"), true);
+        std::fs::rename(&from, &to).unwrap();
+        // one also has a new name, one is gone
+        std::fs::rename(to.join("VID_1.insv"), to.join("trip.insv")).unwrap();
+        std::fs::remove_file(to.join("VID_3.insv")).unwrap();
+        // the others are not known to be missing yet
+        l.set_missing(&from.join("VID_1.insv"));
+        let moved = l.relocate(&from.join("VID_1.insv"), &to.join("trip.insv")).unwrap();
+        assert_eq!(moved.len(), 2);
+        let list: Vec<_> = l.entries.iter().map(|e| (e.path.clone(), e.missing, e.archived)).collect();
+        assert_eq!(
+            list,
+            [
+                (to.join("VID_2.insv"), false, true),
+                (from.join("VID_3.insv"), false, false),
+                (elsewhere.join("VID_4.insv"), false, false),
+                (to.join("trip.insv"), false, false),
+            ]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What is known of a video stays when others are added; a file that goes is marked, and
+    /// read again when it is back.
+    #[test]
+    fn files_that_go_and_come_back() {
+        let folder = test_folder("missing");
+        let (a, b) = (folder.join("VID_a.insv"), folder.join("VID_b.insv"));
+        std::fs::write(&a, b"a").unwrap();
         let (send, woken) = mpsc::channel();
         let ctx = egui::Context::default();
-        let mut l = Library::read(&folder, Order::OldestFirst, move || {
+        let mut l = Library::new(Order::OldestFirst, move || {
             let _ = send.send(());
-        })
-        .unwrap();
-        l.watch();
-        assert_eq!(l.entries.len(), 1);
+        });
+        // as at startup: a file of the last session is no longer there
+        assert_eq!(l.add(&[a.clone(), b.clone()]), Ok(2));
+        assert_eq!(l.entries.iter().map(|e| e.missing).collect::<Vec<_>>(), [false, true]);
         l.entries[0].duration = Some(7.0);
-
-        std::fs::rename(p("LRV_b.insv"), p("b.insv")).unwrap();
-        woken.recv_timeout(Duration::from_secs(10)).unwrap();
-        l.update(&ctx);
-        let names: Vec<String> = l.entries.iter().map(Entry::name).collect();
-        assert_eq!(names, ["VID_a.insv", "b.insv"]);
-        assert_eq!((l.entries[0].duration, l.entries[1].duration), (Some(7.0), None));
-
-        std::fs::remove_file(p("VID_a.insv")).unwrap();
-        woken.recv_timeout(Duration::from_secs(10)).unwrap();
-        l.update(&ctx);
-        assert_eq!(l.entries.len(), 1);
-        // unreadable folder: the list stays
+        let check = |l: &mut Library| {
+            l.check();
+            // the headers of the files wake it too
+            while l.present.is_some() {
+                woken.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                l.update(&ctx);
+            }
+            l.entries.iter().map(|e| e.missing).collect::<Vec<_>>()
+        };
+        std::fs::write(&b, b"back").unwrap();
+        assert_eq!(check(&mut l), [false, false]);
+        assert_eq!((l.entries[0].duration, l.entries[1].bytes), (Some(7.0), 4));
+        std::fs::remove_file(&a).unwrap();
+        assert_eq!(check(&mut l), [true, false]);
+        // the same file again: nothing is lost
+        std::fs::write(&a, b"a").unwrap();
+        assert_eq!(check(&mut l), [false, false]);
+        assert_eq!(l.entries[0].duration, Some(7.0));
         std::fs::remove_dir_all(&folder).unwrap();
-        assert!(woken.recv_timeout(5 * CHECK).is_err());
     }
 
     #[test]

@@ -29,10 +29,12 @@ To keep a moving subject in the middle you do not have to add them one by one: G
 
 1. Choose the [stabilization](watching.md#stabilization) and the
    [shape of the view](watching.md#the-shape-of-the-view) first: both change what a framing shows.
-2. Pause where the movement should start, frame the picture and press <kbd>F</kbd>. A mint green diamond
-   appears under the timeline.
+2. Pause where the movement should start, frame the picture and press <kbd>F</kbd>, or click **Add keyframe**
+   above the timeline. A mint green diamond appears under the timeline, where the white bar is.
 3. Go to where the movement should end, frame the picture again and press <kbd>F</kbd>.
 4. Go back and press <kbd>Space</kbd>: the view moves from the first framing to the second.
+
+While you choose or [follow](following.md) a subject **Add keyframe** is gray: Gyrex adds the keyframes by itself.
 
 Before the first keyframe the view stays on the first framing, and after the last it stays on the last. With a
 single keyframe the framing is therefore the same for the whole video.
@@ -40,7 +42,7 @@ single keyframe the framing is therefore the same for the whole video.
 **When you move the view away from a keyframe**, as in step 3, the strip says "free view": the view stays where
 you put it until you decide.
 
-- <kbd>F</kbd> saves it as a new keyframe.
+- <kbd>F</kbd>, or **Add keyframe**, saves it as a new keyframe.
 - <kbd>Space</kbd>, or a jump to another point, drops it and goes back to the keyframes.
 
 If you move the view while the video is playing, it stays where you put it until the next keyframe, which takes over
@@ -49,7 +51,7 @@ again.
 ## Changing the framing of a keyframe
 
 1. Go to the keyframe: click its diamond, or use <kbd>,</kbd> and <kbd>.</kbd> for the previous and the next.
-   The diamond turns white when you are exactly on it.
+   The diamond turns white (black in the Light theme) when you are exactly on it.
 2. With the video paused, move the view. The keyframe is updated as you move: there is nothing to confirm.
 
 ## Moving and removing keyframes
@@ -57,6 +59,7 @@ again.
 | To | Do this |
 |---|---|
 | Change the time of a keyframe | drag its diamond; it cannot go past the ones next to it |
+| Add one at the white bar, with the framing you see now | <kbd>F</kbd>, or **Add keyframe** above the timeline |
 | Remove one | right-click its diamond, **Remove keyframe**; or stop on it and use **Framing → Remove the keyframe here** |
 | Remove all | **Framing → Remove all keyframes…**, which asks for confirmation |
 | Add one at another time, with the framing you see now | right-click the timeline there, **Add keyframe here** |
@@ -112,5 +115,6 @@ two Continuous. Green, orange and red lines are the paths of a [followed subject
 Keyframes are saved by themselves, separately from the video, which is not modified. They come back when you open
 the video again, even from another folder.
 
-Gyrex recognizes a video by its **name and size**: if you rename the file, its keyframes no longer appear. Give
-it back its old name to find them again.
+Gyrex recognizes a video by its **name and size**: if you rename the file, its keyframes no longer appear. To find
+them again, right-click its gray row in the list → [**Find the file…**](watching.md#the-video-list), or give the file
+back its old name.

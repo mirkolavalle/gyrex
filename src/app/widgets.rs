@@ -5,6 +5,7 @@ use eframe::egui;
 use crate::media::library;
 use crate::playback::format_time;
 use crate::media::thumbnail;
+use crate::tr;
 
 /// Margin around the content of a library row.
 const ROW_PADDING: f32 = 6.0;
@@ -48,13 +49,15 @@ pub fn checkbox<'a>(ui: &mut egui::Ui, checked: &'a mut bool, text: impl egui::I
 /// One row of the library: thumbnail fixed on the left, then three lines of text that
 /// never wrap (cut with "…" when the panel is narrow): file name, date, duration and size.
 /// `note`, if any, is added after the date (e.g. "already imported"); `reserve_right` is
-/// space left free on the right for something drawn by the caller (e.g. an icon).
+/// space left free on the right for something drawn by the caller (e.g. an icon); `rounding`
+/// is that of the corners when the row is chosen or under the mouse.
 pub fn library_row(
     ui: &mut egui::Ui,
     entry: &library::Entry,
     selected: bool,
     note: Option<&str>,
     reserve_right: f32,
+    rounding: f32,
 ) -> egui::Response {
     const GAP: f32 = 12.0;
     let thumb = row_thumbnail_size();
@@ -66,7 +69,7 @@ pub fn library_row(
     let painter = ui.painter_at(rect);
     let visuals = ui.style().interact_selectable(&response, selected);
     if selected || response.hovered() {
-        painter.rect(rect, 4.0, visuals.weak_bg_fill, visuals.bg_stroke, egui::StrokeKind::Inside);
+        painter.rect(rect, rounding, visuals.weak_bg_fill, visuals.bg_stroke, egui::StrokeKind::Inside);
     }
 
     let thumb_rect = row_thumbnail_rect(rect);
@@ -89,7 +92,8 @@ pub fn library_row(
     let (strong, weak) = if selected {
         (egui::Color32::WHITE, ui.visuals().selection.stroke.color)
     } else {
-        (ui.visuals().strong_text_color(), ui.visuals().weak_text_color())
+        let strong = if entry.missing { ui.visuals().weak_text_color() } else { ui.visuals().strong_text_color() };
+        (strong, ui.visuals().weak_text_color())
     };
     let duration = entry.duration.map(format_time).unwrap_or_else(|| "…".into());
     let lines = [
@@ -102,7 +106,11 @@ pub fn library_row(
             small.clone(),
             weak,
         ),
-        (format!("{duration} · {}", library::format_size(entry.bytes)), small, weak),
+        if entry.missing {
+            (tr!("library-missing"), small, weak)
+        } else {
+            (format!("{duration} · {}", library::format_size(entry.bytes)), small, weak)
+        },
     ];
     // one line each, cut at the panel's edge
     let galleys: Vec<_> = lines

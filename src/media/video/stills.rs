@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use ffmpeg::codec::threading;
 use ffmpeg_next as ffmpeg;
 
+use super::fit;
 use super::frame::{Frame, compose};
 use super::layout::find_sources;
 use super::source::{Hardware, Source};
@@ -32,10 +33,20 @@ impl StillReader {
 
     /// Decodes the keyframe at or before second `t`.
     pub fn keyframe(&mut self, t: f64) -> Result<Option<Frame>, String> {
+        self.read(t, false)
+    }
+
+    /// The same, only to draw a thumbnail: a graphics card gives it very small, and quickly.
+    pub fn thumbnail(&mut self, t: f64) -> Result<Option<Frame>, String> {
+        self.read(t, true)
+    }
+
+    fn read(&mut self, t: f64, thumbnail: bool) -> Result<Option<Frame>, String> {
         loop {
             if self.sources.is_empty() {
                 self.sources = open_sources(&self.path, self.hw)?;
             }
+            fit::fit_beside_playback(&mut self.sources, thumbnail);
             let Some(card) = self.sources.iter().find_map(|s| s.card) else { return keyframe(&mut self.sources, t) };
             let mut sources = std::mem::take(&mut self.sources);
             if let Some((sources, frame)) = stuck::within_limit(card, move || {
@@ -106,15 +117,15 @@ mod test {
     fn keyframe_speed() {
         init().unwrap();
         let path = env_path("GYREX_VIDEO");
-        for hw in [false, true] {
+        for (hw, small) in [(false, false), (true, false), (true, true)] {
             let mut keys = StillReader::open_with(&path, if hw { Hardware::ToMemory } else { Hardware::Never }).unwrap();
-            keys.keyframe(0.0).unwrap().unwrap(); // warm-up
+            keys.read(0.0, small).unwrap().unwrap(); // warm-up
             let times = [1.0, 3.5, 6.0, 8.5, 11.0, 13.5, 16.0, 18.5, 21.0, 2.0];
             let start = std::time::Instant::now();
             for t in times {
-                keys.keyframe(t).unwrap().unwrap();
+                keys.read(t, small).unwrap().unwrap();
             }
-            println!("hw={hw}: {:.0} ms per keyframe", start.elapsed().as_secs_f64() * 1000.0 / times.len() as f64);
+            println!("hw={hw} small={small}: {:.0} ms per keyframe", start.elapsed().as_secs_f64() * 1000.0 / times.len() as f64);
         }
     }
 }

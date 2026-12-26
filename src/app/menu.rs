@@ -98,6 +98,7 @@ impl Gyrex {
     /// of the View menu, which change at once.
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         egui::Panel::top("menu").show(ui, |ui| {
+            ui.reset_style();
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button(tr!("menu-file"), |ui| file_menu(ui, asked));
                 ui.menu_button(tr!("menu-view"), |ui| {

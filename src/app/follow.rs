@@ -7,10 +7,9 @@ use egui_phosphor::regular as icons;
 use super::Gyrex;
 use super::overlays::STRIP_HEIGHT;
 use crate::gpu::sight::Sight;
-use crate::playback::format_time;
 use crate::reframe::Framing;
 use crate::reframe::follow::{Following, Request, Subject, Trust};
-use crate::theme::trust;
+use crate::theme::trust_on_video;
 use crate::tr;
 
 /// A box with a side shorter than this is a click with an unsteady hand (points).
@@ -90,7 +89,7 @@ impl Gyrex {
         }
     }
 
-    /// Under the timeline: starts and stops, like the T key.
+    /// Above the timeline: starts and stops, like the T key.
     pub(super) fn follow_button(&self, ui: &mut egui::Ui) -> bool {
         let text = match self.follow {
             None => tr!("follow-button"),
@@ -172,11 +171,13 @@ impl Gyrex {
             }
             Follow::Following { job, waiting } => {
                 if let Some((subject, score)) = job.box_at(v.position) {
-                    draw_box(ui, rect, &sight, &subject, trust(Trust::of(score)));
+                    draw_box(ui, rect, &sight, &subject, trust_on_video(Trust::of(score)));
                 }
-                let reached = format_time(job.reached().unwrap_or(v.position));
-                let text = if *waiting { tr!("follow-waiting", time = reached) } else { tr!("follow-hint") };
-                notice(ui, rect, &text, None);
+                if *waiting {
+                    wait_notice(ui, rect, &tr!("follow-waiting"));
+                } else {
+                    notice(ui, rect, &tr!("follow-hint"), None);
+                }
                 if escape {
                     self.end_follow(None);
                 }
@@ -274,6 +275,21 @@ fn draw_box(ui: &egui::Ui, rect: egui::Rect, sight: &Sight, subject: &Subject, c
     for (width, color) in [(4.0, Color32::from_black_alpha(130)), (2.0, color)] {
         painter.add(egui::Shape::closed_line(corners.clone(), egui::Stroke::new(width, color)));
     }
+}
+
+/// The video is stopped until the search is far enough ahead: something turns, to show that the
+/// program is at work.
+fn wait_notice(ui: &egui::Ui, rect: egui::Rect, text: &str) {
+    const WHEEL: f32 = 22.0;
+    const GAP: f32 = 12.0;
+    let text = ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::proportional(18.0), Color32::WHITE);
+    let size = egui::vec2(WHEEL + GAP + text.size().x, text.size().y.max(WHEEL));
+    let middle = egui::pos2(rect.center().x, rect.bottom() - STRIP_HEIGHT - 20.0 - size.y / 2.0);
+    let inside = egui::Rect::from_center_size(middle, size);
+    ui.painter().rect_filled(inside.expand2(egui::vec2(16.0, 10.0)), 8.0, Color32::from_black_alpha(210));
+    let wheel = egui::Rect::from_min_size(egui::pos2(inside.left(), middle.y - WHEEL / 2.0), egui::Vec2::splat(WHEEL));
+    egui::Spinner::new().color(CHOOSING).paint_at(ui, wheel);
+    ui.painter().galley(egui::pos2(wheel.right() + GAP, middle.y - text.size().y / 2.0), text, Color32::WHITE);
 }
 
 /// What to do now, at the bottom of the video (the floating settings panel is at the top); under it,

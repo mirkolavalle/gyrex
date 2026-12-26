@@ -194,9 +194,9 @@ fn lenses_text(source: Source) -> String {
 
 impl Gyrex {
     /// At the right end of the information strip over the video (`strip`): icon of the
-    /// camera, model and lens geometry; a click opens the camera window.
-    pub(super) fn camera_badge(&mut self, ui: &egui::Ui, strip: egui::Rect) {
-        let Some(v) = &self.video else { return };
+    /// camera, model and lens geometry; a click opens the camera window. Returns where it starts.
+    pub(super) fn camera_badge(&mut self, ui: &egui::Ui, strip: egui::Rect) -> f32 {
+        let Some(v) = &self.video else { return strip.right() };
         let model = v.camera.as_ref().map(|c| c.model.clone()).filter(|m| !m.is_empty());
         let text = match &model {
             Some(m) => format!("{m} · {}", lenses_text(v.lens_source)),
@@ -204,7 +204,12 @@ impl Gyrex {
         };
         let textures = model.as_deref().and_then(|m| self.camera_photos.textures(ui.ctx(), m));
         let painter = ui.painter_at(strip);
-        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(13.0), egui::Color32::from_gray(210));
+        let lay_out = |text| painter.layout_no_wrap(text, egui::FontId::proportional(13.0), egui::Color32::from_gray(210));
+        let mut galley = lay_out(text);
+        // in a small window the rest of the strip needs the space
+        if let Some(m) = model.filter(|_| galley.size().x > strip.width() / 3.0) {
+            galley = lay_out(m);
+        }
         // right-aligned: icon and text measured first
         let icon_width = textures.as_ref().map_or(ICON_HEIGHT * 0.5, |t| {
             let [w, h] = t[1].resolution();
@@ -223,6 +228,7 @@ impl Gyrex {
         if response.clicked() {
             self.camera_photos.open = true;
         }
+        area.left()
     }
 
     /// View → Camera info: photo, model, serial number, firmware, lens geometry.

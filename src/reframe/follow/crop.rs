@@ -1,11 +1,13 @@
 //! The picture around a subject: a square view centred on it, level and with the two lenses
 //! joined, so the seam, the ±180° edge and the distortion of the lenses do not disturb the tracker.
 
+use std::thread;
+
 use glam::{Mat3, Vec2, Vec3};
 
 use crate::insta360::lenses::Lenses;
 use crate::insta360::stabilization::{Correction, Mode, READOUT_STEPS, Stabilizer};
-use crate::media::video::Frame;
+use crate::media::video::{Frame, LENS_DEGREES};
 
 /// Red, green and blue, 0–255.
 pub(super) type Rgb = [f32; 3];
@@ -16,6 +18,9 @@ const SEAM_WIDTH: f32 = 8.0;
 /// Where the lenses see each point is computed at the corners of squares of this many pixels; it
 /// changes so smoothly that the points in between can be taken from them.
 const SQUARE: usize = 4;
+
+/// At most this many samples across a pixel of the picture: a frame with more detail is not used better.
+const SAMPLES: f32 = 4.0;
 
 /// What it takes to look in any direction of a frame, as the player does.
 pub struct Scene {
@@ -30,16 +35,17 @@ impl Scene {
         self.stabilizer.as_ref().map_or(Correction::NONE, |s| s.correction(time, self.mode, self.rolling_shutter))
     }
 
-    /// A square of `side` pixels and `degrees` degrees around the direction (yaw, pitch).
-    pub(super) fn crop(&self, frame: &Frame, yaw: f32, pitch: f32, degrees: f32, side: usize) -> Vec<Rgb> {
+    /// A square of `side` pixels and `degrees` degrees around the direction (yaw, pitch), made by
+    /// this many `threads`.
+    pub(super) fn crop(&self, frame: &Frame, (yaw, pitch): (f32, f32), degrees: f32, side: usize, threads: usize) -> Vec<Rgb> {
         let correction = self.correction(frame.time);
         let to_camera = Mat3::from_cols_array_2d(&correction.rotation);
         let to_world = turn(yaw, pitch);
         let step = degrees / side as f32;
         let half = side as f32 / 2.0;
         // several samples per pixel where the picture is shrunk; roughly the frame's pixels per degree
-        let in_frame = frame.width as f32 / 390.0;
-        let samples = (in_frame * step).ceil().clamp(1.0, 4.0) as usize;
+        let in_frame = frame.width as f32 / (2.0 * LENS_DEGREES);
+        let samples = (in_frame * step).ceil().clamp(1.0, SAMPLES) as usize;
         let across = side.div_ceil(SQUARE) + 1;
         let corners: Vec<Corner> = (0..across * across)
             .map(|i| {
@@ -53,13 +59,27 @@ impl Scene {
             })
             .collect();
         let mut out = vec![[0.0; 3]; side * side];
-        for (i, pixel) in out.iter_mut().enumerate() {
-            let (x, y) = (i % side, i / side);
-            let first = y / SQUARE * across + x / SQUARE;
-            let square = [first, first + 1, first + across, first + across + 1].map(|c| corners[c]);
-            let inside = |v: usize| ((v % SQUARE) as f32 + 0.5) / SQUARE as f32;
-            *pixel = sample(frame, &square, inside(x), inside(y), samples);
-        }
+        let fill = |pixels: &mut [Rgb], top: usize| {
+            for (i, pixel) in pixels.iter_mut().enumerate() {
+                let (x, y) = (i % side, top + i / side);
+                let first = y / SQUARE * across + x / SQUARE;
+                let square = [first, first + 1, first + across, first + across + 1].map(|c| corners[c]);
+                let inside = |v: usize| ((v % SQUARE) as f32 + 0.5) / SQUARE as f32;
+                *pixel = sample(frame, &square, inside(x), inside(y), samples);
+            }
+        };
+        let rows = side.div_ceil(threads);
+        thread::scope(|scope| {
+            let mut parts = out.chunks_mut(rows * side).enumerate();
+            let first = parts.next();
+            for (n, part) in parts {
+                let fill = &fill;
+                scope.spawn(move || fill(part, n * rows));
+            }
+            if let Some((_, part)) = first {
+                fill(part, 0);
+            }
+        });
         out
     }
 
@@ -78,6 +98,11 @@ impl Scene {
         }
         at
     }
+}
+
+/// Pixels per degree of a frame that a square of `side` pixels and `degrees` degrees can use.
+pub(super) fn detail(degrees: f32, side: usize) -> f32 {
+    SAMPLES * side as f32 / degrees
 }
 
 /// Where the two lenses see a point, and how far it is from the front axis (degrees).

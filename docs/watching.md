@@ -4,6 +4,7 @@
 
 - [Opening videos](#opening-videos)
 - [The window](#the-window)
+- [The video list](#the-video-list)
 - [Playing](#playing)
 - [Looking around](#looking-around)
 - [Little planet and tunnel](#little-planet-and-tunnel)
@@ -18,9 +19,12 @@ Everything on this page changes only how the video is shown. The original file i
 
 ## Opening videos
 
-- **File → Open video…** (<kbd>Ctrl</kbd>+<kbd>O</kbd>) opens an `.insv` file.
-- **File → Open folder…** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd>) lists all the videos of a folder.
-- You can also drag a file or a folder onto the window (on X11 desktops; not on Wayland).
+- **File → Open video…** (<kbd>Ctrl</kbd>+<kbd>O</kbd>) adds one or more `.insv` files to the
+  [list](#the-video-list) and opens the first.
+- **File → Open folder…** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd>) adds all the videos of a folder. The one you
+  are watching goes on.
+- You can also drag files and folders onto the window (on X11 desktops; not on Wayland). They are added to the list; a
+  single file is also opened, if no video is open.
 
 A video split into two files (`_00_` and `_10_`) opens as one, from either file, as long as both are in the
 same folder.
@@ -32,14 +36,18 @@ its first images are read. Press <kbd>Space</kbd> to start it at once.
 
 ![The Gyrex window: the video list on the left, the view with the color and settings panels, and the timeline below](site/images/gyrex.jpg)
 
-- **On the left**, the videos of the folder, with date, duration and size. Click one to open it, or use
-  <kbd>N</kbd> and <kbd>P</kbd> for the next and the previous. The list follows the folder: files that you
-  add, rename or remove are updated after a few seconds.
+- **On the left**, the [list of the videos](#the-video-list) you are working on.
 - **In the middle**, the view. The strip at its bottom shows the file, its resolution, where you are
-  looking and the camera.
+  looking and the camera. In a small window it is cut: hold the mouse over it to read it all.
 - **At the top right of the view**, a small [settings panel](#the-settings-panel). The × closes it; **View →
   Settings panel** brings it back.
-- **At the bottom**, Play, the timeline and the volume.
+- **Above the timeline**, a row with the time, the buttons to [follow a subject](following.md) and to add a
+  [keyframe](keyframes.md), the [range to export](exporting.md#choosing-the-part-to-export) if you marked one, the zoom
+  of the timeline and the volume.
+- **At the bottom**, Play and the timeline. The white bar is the frame you are watching; the lane under the thumbnails
+  holds the keyframes.
+
+You can drag the line between the list and the view to change the width of the list.
 
 ### The settings panel
 
@@ -49,6 +57,45 @@ It holds the choices you change most often while watching. The letter in bracket
 Each one is explained below: [stabilization](#stabilization),
 [rolling shutter correction](#rolling-shutter-correction), [aspect ratio](#the-shape-of-the-view) and
 [dynamic seam](#the-seam).
+
+## The video list
+
+It holds the videos you are working on, from any folder. Each row shows date, duration and size. Click one to open it,
+or use <kbd>N</kbd> and <kbd>P</kbd> for the next and the previous.
+
+![The video list with the menu of the order open, and the same list with the archive open at the bottom](site/images/list.jpg)
+
+*On the left, the menu of the order; on the right, the archive.*
+
+The list only points to the files: **taking a video off the list never deletes it from the disk**, and its keyframes
+and color adjustments are kept too.
+
+| To | Do this |
+|---|---|
+| Add videos | open or drag them, as explained [above](#opening-videos); those already there are not added twice |
+| Sort them | press the first button at the top and choose by what, and if ascending or descending |
+| Arrange them by hand | drag a row to its new place |
+| Take one off the list | select it and press the trash can at the top, or right click → **Remove from the list** |
+| Clear the list | press the broom at the top, and confirm; to start again, use the **File** menu or drag videos onto the window |
+| Put one aside when you are done | select it and press the box at the top, or right click → **Archive** |
+
+A folder is read only when you add it. If new videos arrive there later, add it again: only the missing ones go in.
+
+**The order** is by file name until you choose another one: for the names given by the camera, that is the order of
+recording. The recording date is read from the name or, if you renamed the file, from inside it. When you drag a row,
+the order becomes **By hand**: the videos stay as you arrange them, and new ones go at the end. Choosing another order
+sorts them again, and the arrangement made by hand is lost. The order also applies to the archive, to <kbd>N</kbd> and
+<kbd>P</kbd>, and is kept for the next time.
+
+**The archive** is a second list at the bottom of the panel, which appears with the first video you put in it. Click
+its title to open or close it. The videos in it can be watched like the others, and clearing the list does not touch
+them. **Bring back to the list**, with the same button or the right click, does what it says.
+
+**A row in gray, "file not found"**, is a video that was moved, renamed or deleted, or that is on a disk or card not
+connected now. If you connect the disk or put the file back, the row returns to normal when you go back to the
+window. If the file is somewhere else, right click → **Find the file…** and choose it: its keyframes and color
+adjustments follow it, even if it has a new name. The other videos missing from the same old folder are looked for in
+the new one, so after moving a whole folder it is enough to find one.
 
 ## Playing
 
@@ -63,7 +110,7 @@ Each one is explained below: [stabilization](#stabilization),
 While you drag, the picture may be less sharp than usual; it becomes sharp again when you let go.
 
 **To see a part of the timeline in detail**, hold <kbd>Ctrl</kbd> and turn the wheel over it, or use the
-magnifying glasses below. Then the wheel alone moves along the video. The thin bar above the timeline shows
+magnifying glasses above it, on the right. Then the wheel alone moves along the video. The thin bar above the timeline shows
 which part you are seeing: click or drag it to move, double-click it to go back to the whole video.
 
 If the strip says "dropped" followed by a number, the computer could not keep up and skipped that many

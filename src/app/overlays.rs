@@ -9,6 +9,8 @@ use crate::export::Aspect;
 use crate::gpu::projection::shown_angle;
 use crate::gpu::view360::View;
 use crate::insta360::stabilization::{Mode, Stabilizer};
+use crate::media::hwdecode::DecodeOn;
+use crate::media::video::Decoding;
 use crate::playback::Playback;
 use crate::tr;
 
@@ -16,7 +18,7 @@ use crate::tr;
 pub(crate) const STRIP_HEIGHT: f32 = 26.0;
 
 /// The information strip of a video drawn in `rect`.
-pub(super) fn strip_rect(rect: egui::Rect) -> egui::Rect {
+fn strip_rect(rect: egui::Rect) -> egui::Rect {
     egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - STRIP_HEIGHT), rect.right_bottom())
 }
 
@@ -26,10 +28,61 @@ impl Gyrex {
         if v.is_preparing() {
             preparing_notice(ui, rect);
         }
-        information_strip(ui, rect, v, &self.view, self.view_aspect);
+        let strip = strip_rect(rect);
+        ui.painter_at(rect).rect_filled(strip, 0.0, egui::Color32::from_black_alpha(140));
+        let badge = self.camera_badge(ui, strip);
+        self.information_strip(ui, strip.with_max_x(badge));
+        self.decoding_notice(ui, rect);
         if self.show_settings {
             self.settings_panel(ui, rect);
         }
+    }
+
+    /// File, framing and keyframes, at the bottom of the video: what does not fit in `space` is cut,
+    /// and shown under the mouse.
+    fn information_strip(&self, ui: &egui::Ui, space: egui::Rect) {
+        let Some(v) = &self.video else { return };
+        let mut job = information(v, &self.view, self.view_aspect);
+        let whole = job.text.clone();
+        job.wrap = egui::text::TextWrapping::truncate_at_width((space.width() - 24.0).max(0.0));
+        let galley = ui.painter().layout_job(job);
+        if galley.elided {
+            ui.interact(space, ui.scope_id().with("information"), egui::Sense::hover()).on_hover_text(whole);
+        }
+        let pos = space.left_center() + egui::vec2(12.0, -galley.size().y / 2.0);
+        ui.painter_at(space).galley(pos, galley, egui::Color32::from_gray(210));
+    }
+
+    /// Says for a while who decodes the video, and whether its images are reduced.
+    fn decoding_notice(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        let Some(v) = &mut self.video else { return };
+        let Some(since) = v.decoding_notice else { return };
+        let Some((text, left)) = decoding_text(v.decoding).zip(NOTICE_TIME.checked_sub(since.elapsed())) else {
+            v.decoding_notice = None;
+            return;
+        };
+        ui.ctx().request_repaint_after(left);
+        let colors = crate::theme::colors();
+        egui::Area::new(egui::Id::unique("decoding notice"))
+            .order(egui::Order::Middle)
+            .fixed_pos(rect.left_top() + egui::vec2(12.0, 12.0))
+            .show(ui.ctx(), |ui| {
+                let frame = egui::Frame::new().fill(colors.window.gamma_multiply(0.94)).stroke(egui::Stroke::new(1.0, colors.line));
+                frame.corner_radius(10.0).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.label(icons::INFO);
+                        ui.vertical(|ui| {
+                            // beside the settings panel
+                            ui.set_width((rect.width() - 360.0).clamp(160.0, 420.0));
+                            ui.label(text);
+                        });
+                        let close = ui.add(egui::Button::new(egui::RichText::new(icons::X).size(15.0)).frame(false));
+                        if close.on_hover_text(tr!("player-notice-close")).clicked() {
+                            v.decoding_notice = None;
+                        }
+                    });
+                });
+            });
     }
 
     /// Small floating panel at the top right: stabilization, shape of the view, stitching.
@@ -86,6 +139,32 @@ impl Gyrex {
     }
 }
 
+/// How long the notice about the decoding stays.
+const NOTICE_TIME: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// What there is to say about who decodes a video, if it is not as usual. The names of the cards
+/// are those of this computer.
+fn decoding_text(d: Decoding) -> Option<String> {
+    // the other card is not even opened for the usual videos
+    if !d.replacement && !d.reduced {
+        return None;
+    }
+    let (chosen, other) = (DecodeOn::Chosen.name(), DecodeOn::Other.name());
+    let mut lines = Vec::new();
+    if let Some(card) = chosen.filter(|_| d.replacement) {
+        lines.push(match (d.card, &other) {
+            (Some(_), Some(other)) => tr!("player-decoded-by-other", card = card, other = other.as_str()),
+            _ => tr!("player-decoded-by-cpu", card = card),
+        });
+    }
+    if d.reduced {
+        lines.push(tr!("player-reduced"));
+        // only if there is another card to try
+        lines.extend(other.map(|other| tr!("player-reduced-try", other = other)));
+    }
+    Some(lines.join(" "))
+}
+
 /// In the middle of a video just opened, which waits for its first images.
 fn preparing_notice(ui: &egui::Ui, rect: egui::Rect) {
     let font = egui::FontId::proportional(20.0);
@@ -96,8 +175,8 @@ fn preparing_notice(ui: &egui::Ui, rect: egui::Rect) {
     ui.painter().galley(pos, galley, egui::Color32::WHITE);
 }
 
-/// File, framing and keyframes, at the bottom of the video.
-fn information_strip(ui: &egui::Ui, rect: egui::Rect, v: &Playback, view: &View, aspect: Option<Aspect>) {
+/// The text of the information strip.
+fn information(v: &Playback, view: &View, aspect: Option<Aspect>) -> egui::text::LayoutJob {
     let name = v.path.file_name().unwrap_or_default().to_string_lossy();
     let [w, h] = v.size;
     let mut info = format!(
@@ -122,19 +201,14 @@ fn information_strip(ui: &egui::Ui, rect: egui::Rect, v: &Playback, view: &View,
     if v.dropped > 0 {
         *tail += &format!("    {}", tr!("player-dropped", count = v.dropped));
     }
-    let strip = strip_rect(rect);
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(strip, 0.0, egui::Color32::from_black_alpha(140));
     let mut job = egui::text::LayoutJob::default();
     let format = |color| egui::TextFormat { font_id: egui::FontId::proportional(13.0), color, ..Default::default() };
     job.append(&info, 0.0, format(egui::Color32::from_gray(210)));
     if keyframes {
-        job.append(icons::DIAMOND, 0.0, format(crate::theme::colors().keyframe));
+        job.append(icons::DIAMOND, 0.0, format(crate::theme::KEYFRAME_ON_VIDEO));
         job.append(&after, 0.0, format(egui::Color32::from_gray(210)));
     }
-    let galley = painter.layout_job(job);
-    let pos = strip.left_center() + egui::vec2(12.0, -galley.size().y / 2.0);
-    painter.galley(pos, galley, egui::Color32::from_gray(210));
+    job
 }
 
 fn stabilization_choice(ui: &mut egui::Ui, mode: &mut Mode) {

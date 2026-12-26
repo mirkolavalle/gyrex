@@ -3,9 +3,11 @@
 //! decoder, `reader` (all the frames in order) and `stills` (single ones) deliver `frame`s,
 //! which `convert` prepares.
 
+mod check;
 mod convert;
 #[cfg(test)]
 pub mod faults;
+mod fit;
 mod frame;
 mod layout;
 mod pace;
@@ -15,9 +17,10 @@ mod stills;
 
 use ffmpeg_next as ffmpeg;
 
+pub use fit::LENS_DEGREES;
 pub use frame::{CardPicture, Frame, Picture};
 pub use layout::proxy;
-pub use reader::{Next, SteadyReader, VideoReader};
+pub use reader::{Decoding, Next, SteadyReader, VideoReader};
 pub use source::Hardware;
 pub use stills::StillReader;
 

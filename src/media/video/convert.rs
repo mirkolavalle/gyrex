@@ -42,7 +42,11 @@ pub struct Converter {
     /// System-memory copy of hardware frames.
     download: Option<ffmpeg::frame::Video>,
     /// `None` = not tried yet, `Some(None)` = this card cannot.
-    to_8_bits: Option<Option<hwdecode::To8Bits>>,
+    lighter: Option<Option<hwdecode::Lighter>>,
+    /// Whether `download` has the size and the format of the lighter images.
+    light: bool,
+    /// Height of the copies, if they are to be smaller than the images (see `fit`).
+    height: Option<u32>,
     pub(super) hint: ColorHint,
 }
 
@@ -51,25 +55,34 @@ impl Converter {
         Self { hint, ..Self::default() }
     }
 
+    pub(super) fn with_height(self, height: Option<u32>) -> Self {
+        Self { height, ..self }
+    }
+
     pub(super) fn convert(&mut self, f: &ffmpeg::frame::Video, time: f64) -> Result<Frame, String> {
         let hardware = hwdecode::on_card(f.format());
         let (full_range, bt709) = self.hint.of(f);
 
         let f = if hardware {
             let dst = self.download.get_or_insert_with(ffmpeg::frame::Video::empty);
-            let mut small = None;
-            if hwdecode::To8Bits::suits(f) {
-                let converter = self.to_8_bits.get_or_insert_with(|| hwdecode::To8Bits::new(f).map_err(not_on_card).ok());
-                small = converter.as_mut().and_then(|c| c.convert(f).map_err(not_on_card).ok());
-                if small.is_none() {
-                    self.to_8_bits = Some(None);
-                }
-                // the copy has the format of the first one: start again if it changes
-                if small.is_some() != (dst.format() == Pixel::NV12) {
-                    *dst = ffmpeg::frame::Video::empty();
+            let mut light = None;
+            if hwdecode::Lighter::suits(f, self.height) {
+                let converter = self.lighter.get_or_insert_with(|| hwdecode::Lighter::new(f, self.height).map_err(not_on_card).ok());
+                light = match converter.as_mut().map(|c| c.convert(f)) {
+                    // the other lens may still get smaller: they would no longer match
+                    Some(Err(e)) if self.light && self.height.is_some() => return Err(e),
+                    done => done.and_then(|image| image.map_err(not_on_card).ok()),
+                };
+                if light.is_none() {
+                    self.lighter = Some(None);
                 }
             }
-            hwdecode::download(small.as_ref().unwrap_or(f), dst)?;
+            // the copy has the size and the format of the first one: start again if they change
+            if light.is_some() != self.light {
+                *dst = ffmpeg::frame::Video::empty();
+                self.light = light.is_some();
+            }
+            hwdecode::download(light.as_ref().unwrap_or(f), dst)?;
             &*dst
         } else {
             f
@@ -117,7 +130,7 @@ impl Converter {
 }
 
 fn not_on_card(e: String) {
-    eprintln!("10-bit images converted on the CPU: {e}");
+    eprintln!("images copied from the graphics card as they are: {e}");
 }
 
 /// NV12 (Y plane + interleaved UV) to the planar `Frame`.

@@ -13,6 +13,7 @@ use ffmpeg_next as ffmpeg;
 use super::convert::Converter;
 #[cfg(test)]
 use super::faults;
+use super::fit;
 use super::frame::{CardPicture, Frame, Picture, compose};
 use super::layout::{SourceSpec, find_sources};
 use super::pace::Pace;
@@ -40,6 +41,8 @@ pub enum Next<T = Frame> {
 
 /// What a `VideoReader` delivers: `Frame`s in memory (export, measurements) or `Picture`s.
 pub trait Deliver: Sized + Send + 'static {
+    /// Only for the screen: images that would not be copied in time may be smaller.
+    const FOR_SCREEN: bool;
     fn time(&self) -> f64;
     /// From a decoded frame; `direct` = leave it on the GPU, if the type allows it.
     fn from_decoded(raw: ffmpeg::frame::Video, time: f64, conv: &mut Converter, direct: bool) -> Result<Self, String>;
@@ -48,6 +51,7 @@ pub trait Deliver: Sized + Send + 'static {
 }
 
 impl Deliver for Frame {
+    const FOR_SCREEN: bool = false;
     fn time(&self) -> f64 {
         self.time
     }
@@ -60,6 +64,7 @@ impl Deliver for Frame {
 }
 
 impl Deliver for Picture {
+    const FOR_SCREEN: bool = true;
     fn time(&self) -> f64 {
         self.time()
     }
@@ -87,6 +92,17 @@ impl Deliver for Picture {
     }
 }
 
+/// Who decodes a video, for the user to know when it is not as usual.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Decoding {
+    /// `None` = the CPU.
+    pub card: Option<DecodeOn>,
+    /// It takes the place of the chosen card, that cannot decode this video well.
+    pub replacement: bool,
+    /// The frames are smaller than the video.
+    pub reduced: bool,
+}
+
 /// Decodes a video in a separate thread and delivers its frames in order.
 /// Dropping it waits for its threads: a decoder still at work while the program ends can crash it.
 pub struct VideoReader<T = Frame> {
@@ -100,6 +116,9 @@ pub struct VideoReader<T = Frame> {
     pub pace: Arc<Pace>,
     /// The frames stay on the GPU.
     pub direct: bool,
+    /// Width, with the lenses side by side, and height of the video: the frames may be smaller.
+    pub size: [usize; 2],
+    pub decoding: Decoding,
     /// Duration in seconds (if known).
     pub duration: Option<f64>,
     /// Absolute time (s) of the video stream that corresponds to `time` 0 of the frames.
@@ -164,14 +183,15 @@ impl<T> Drop for VideoReader<T> {
 
 impl<T: Deliver> VideoReader<T> {
     fn start(specs: &[SourceSpec], from: f64, hw: Hardware, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
-        Self::start_at_pace(specs, from, hw, false, wake)
+        Self::start_at_pace(specs, from, hw, None, wake)
     }
 
+    /// `beside`: to read beside the player (see `SteadyReader::open_beside_the_player`).
     fn start_at_pace(
         specs: &[SourceSpec],
         from: f64,
         hw: Hardware,
-        fewer: bool,
+        beside: Option<f32>,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
         let mut sources = specs
@@ -184,6 +204,17 @@ impl<T: Deliver> VideoReader<T> {
         {
             return Err(tr!("error-image-sizes"));
         }
+        if T::FOR_SCREEN && !direct {
+            sources = fit::fit(sources)?;
+        }
+        if let Some(detail) = beside {
+            fit::fit_for_detail(&mut sources, detail);
+        }
+        let decoding = Decoding {
+            card: sources.iter().map(|s| s.card).reduce(|a, b| a.and(b)).flatten(),
+            replacement: sources.iter().any(Source::is_replacement),
+            reduced: sources.iter().any(|s| s.height.is_some()),
+        };
         if from > 0.0 {
             // jump to the previous keyframe; the frames before `from` are discarded by the thread
             for s in &mut sources {
@@ -192,6 +223,7 @@ impl<T: Deliver> VideoReader<T> {
         }
         // the primary source (the last one) gives duration, start and the reference clock
         let primary = sources.last().expect("at least one source");
+        let size = [sources.iter().map(|s| s.decoder.width() as usize).sum(), primary.decoder.height() as usize];
         let duration = primary.duration;
         let start_seconds = primary.start.map_or(0.0, |i| i as f64 * primary.time_base);
         let primary_period = primary.frame_period;
@@ -207,13 +239,13 @@ impl<T: Deliver> VideoReader<T> {
         let failed = Arc::new(AtomicBool::new(false));
         let error = Arc::clone(&failed);
         let pace = Pace::default();
-        if fewer {
+        if beside.is_some() {
             pace.thirty_a_second(primary_period, from);
         }
         let pace = Arc::new(pace);
         let shared = Arc::clone(&pace);
         // where the CPU decodes, it is decoding that takes long: skipping would show nothing
-        let skipping = fewer || (!direct && sources.iter().all(|s| s.card.is_some()));
+        let skipping = beside.is_some() || (!direct && sources.iter().all(|s| s.card.is_some()));
         // two threads for each source
         let mut watches = Vec::new();
         let mut watched = |s: &Source| {
@@ -246,7 +278,7 @@ impl<T: Deliver> VideoReader<T> {
             let left = channels.pop().unwrap();
             spawn("compose", Box::new(move || compose_loop(left, right, tolerance, sender, wake)))?;
         }
-        Ok(Self { receiver, failed, threads, watches, pace, direct, duration, start_seconds })
+        Ok(Self { receiver, failed, threads, watches, pace, direct, size, decoding, duration, start_seconds })
     }
 
     /// After `Next::End`: whether decoding stopped because of an error, or of a graphics card that
@@ -294,7 +326,7 @@ fn decode<T: Deliver>(
 ) -> Result<(), String> {
     #[cfg(test)]
     let on_card = source.card.is_some();
-    let Source { mut input, mut decoder, index, time_base, mut start, hint, frame_period, .. } = source;
+    let Source { mut input, mut decoder, index, time_base, mut start, hint, frame_period, height, .. } = source;
     let mut raw = ffmpeg::frame::Video::empty();
     let threshold = from - FROM_TOLERANCE;
     #[cfg(test)]
@@ -303,7 +335,7 @@ fn decode<T: Deliver>(
     thread::scope(|scope| {
         let (decoded, to_copy) = mpsc::sync_channel::<(ffmpeg::frame::Video, f64)>(hwdecode::FRAMES_AHEAD);
         let copier = scope.spawn(move || -> Result<(), String> {
-            let mut conv = Converter::new(hint);
+            let mut conv = Converter::new(hint).with_height(height);
             for (raw, time) in to_copy {
                 let frame = copying.during(|| {
                     #[cfg(test)]
@@ -406,29 +438,30 @@ pub struct SteadyReader {
     /// Whether a frame has arrived since the reader was opened.
     advanced: bool,
     hardware: Hardware,
-    /// About 30 frames a second.
-    fewer: bool,
+    /// About 30 frames a second, with at least these pixels per degree.
+    beside: Option<f32>,
 }
 
 impl SteadyReader {
     pub fn open(path: &Path, from: f64) -> Result<Self, String> {
-        Self::open_with(path, from, Hardware::ToMemory, false)
+        Self::open_with(path, from, Hardware::ToMemory, None)
     }
 
     /// To read while the player plays the same video: about 30 frames a second, whatever the video
     /// has. The player has the precedence for the memory of the graphics card, and what does not
-    /// fit is decoded by the CPU.
-    pub fn open_beside_the_player(path: &Path, from: f64) -> Result<Self, String> {
-        Self::open_with(path, from, Hardware::BesidePlayer, true)
+    /// fit is decoded by the CPU. `detail`: how many pixels per degree are enough; the graphics card
+    /// may make larger images smaller, because copying them takes long.
+    pub fn open_beside_the_player(path: &Path, from: f64, detail: f32) -> Result<Self, String> {
+        Self::open_with(path, from, Hardware::BesidePlayer, Some(detail))
     }
 
-    fn open_with(path: &Path, from: f64, hardware: Hardware, fewer: bool) -> Result<Self, String> {
-        let reader = Self::start(path, from, hardware, fewer)?;
-        Ok(Self { path: path.to_path_buf(), reader, from, last: None, advanced: false, hardware, fewer })
+    fn open_with(path: &Path, from: f64, hardware: Hardware, beside: Option<f32>) -> Result<Self, String> {
+        let reader = Self::start(path, from, hardware, beside)?;
+        Ok(Self { path: path.to_path_buf(), reader, from, last: None, advanced: false, hardware, beside })
     }
 
-    fn start(path: &Path, from: f64, hardware: Hardware, fewer: bool) -> Result<VideoReader, String> {
-        VideoReader::start_at_pace(&find_sources(path)?, from, hardware, fewer, || {})
+    fn start(path: &Path, from: f64, hardware: Hardware, beside: Option<f32>) -> Result<VideoReader, String> {
+        VideoReader::start_at_pace(&find_sources(path)?, from, hardware, beside, || {})
     }
 
     /// See `VideoReader::start_seconds`.
@@ -461,7 +494,7 @@ impl SteadyReader {
             }
             eprintln!("decoding starts again at {from:.2} s{}", if self.hardware == Hardware::Never { " on the CPU" } else { "" });
             self.advanced = false;
-            self.reader = Self::start(&self.path, from, self.hardware, self.fewer)?;
+            self.reader = Self::start(&self.path, from, self.hardware, self.beside)?;
         }
     }
 }

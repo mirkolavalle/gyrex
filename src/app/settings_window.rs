@@ -88,7 +88,7 @@ impl Gyrex {
                 ui.horizontal(|ui| {
                     ui.strong(tr!("settings-theme"));
                     egui::ComboBox::from_id_salt("theme").selected_text(edited.theme.label()).show_ui(ui, |ui| {
-                        for t in Theme::ALL {
+                        for t in Theme::all() {
                             ui.selectable_value(&mut edited.theme, t, t.label());
                         }
                     });

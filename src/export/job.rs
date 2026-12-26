@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -17,6 +18,8 @@ use super::spherical;
 use super::video_encoder::VideoEncoder;
 use crate::export::{Format, Job};
 use crate::gpu::render::YuvImage;
+use crate::media::hwdecode::DecodeOn;
+use crate::media::stuck::{self, Watch};
 use crate::tr;
 
 /// Frame rate when the video does not say (the X2's 29.97).
@@ -144,7 +147,7 @@ pub struct Exporter {
 
 impl Exporter {
     /// Starts exporting `job`. `wake` is called whenever the progress changes.
-    pub fn start(job: Job, device: wgpu::Device, queue: wgpu::Queue, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
+    pub fn start(job: Job, device: wgpu::Device, queue: wgpu::Queue, wake: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
         let progress = Arc::new(Mutex::new(Progress {
             frames_done: 0,
             frames_total: 0,
@@ -159,7 +162,8 @@ impl Exporter {
         let thread = thread::Builder::new()
             .name("export".into())
             .spawn(move || {
-                let outcome = export(&job, &device, &queue, &p, &c, &wake);
+                let wake = Arc::new(wake);
+                let outcome = export(job, device, queue, &p, &c, &wake);
                 {
                     let mut p = p.lock().unwrap();
                     p.finished = Some(p.started.elapsed());
@@ -190,24 +194,40 @@ impl Drop for Exporter {
     }
 }
 
-/// Runs the whole export and removes the `.part` file unless it succeeded.
+/// Runs the whole export and removes the `.part` file unless it succeeded. The work is done by a
+/// thread of its own, which is left behind if the encoder of the graphics card does not answer.
 fn export(
-    job: &Job,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    progress: &Mutex<Progress>,
-    cancel: &AtomicBool,
-    wake: &dyn Fn(),
+    job: Job,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    progress: &Arc<Mutex<Progress>>,
+    cancel: &Arc<AtomicBool>,
+    wake: &Arc<impl Fn() + Send + Sync + 'static>,
 ) -> Outcome {
-    let mut part = job.output.as_os_str().to_os_string();
+    let output = job.output.clone();
+    let mut part = output.as_os_str().to_os_string();
     part.push(".part");
     let part = PathBuf::from(part);
-    let result = encode(job, device, queue, &part, progress, cancel, wake).and_then(|done| {
-        if !done {
+    let watch = Arc::new(Watch::default());
+    let (send, done) = mpsc::sync_channel(1);
+    let work = {
+        let (part, progress, cancel, wake, watch) = (part.clone(), Arc::clone(progress), Arc::clone(cancel), Arc::clone(wake), Arc::clone(&watch));
+        move || {
+            // nobody listens any more if it was left behind
+            let shared = Shared { progress: &progress, cancel: &cancel, watch: &watch, wake: &*wake };
+            let _ = send.send(encode(&job, &device, &queue, &part, &shared));
+        }
+    };
+    let result = match thread::Builder::new().name("encode".into()).spawn(work) {
+        Ok(thread) => wait(&done, thread, &watch, cancel),
+        Err(e) => Err(tr!("error-export-thread", error = e.to_string())),
+    };
+    let result = result.and_then(|whole| {
+        if !whole {
             return Ok(None);
         }
-        std::fs::rename(&part, &job.output).map_err(|e| tr!("error-save-path", path = job.output.display().to_string(), error = e.to_string()))?;
-        Ok(Some(std::fs::metadata(&job.output).map(|m| m.len()).unwrap_or(0)))
+        std::fs::rename(&part, &output).map_err(|e| tr!("error-save-path", path = output.display().to_string(), error = e.to_string()))?;
+        Ok(Some(std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0)))
     });
     match result {
         Ok(Some(bytes)) => Outcome::Completed { bytes, elapsed: progress.lock().unwrap().started.elapsed() },
@@ -222,23 +242,50 @@ fn export(
     }
 }
 
-/// Draws and encodes the span into `part`. `Ok(false)` if cancelled.
-fn encode(
-    job: &Job,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    part: &Path,
-    progress: &Mutex<Progress>,
+/// Waits for the thread that encodes, as long as the graphics card answers.
+fn wait(
+    done: &mpsc::Receiver<Result<bool, String>>,
+    thread: JoinHandle<()>,
+    watch: &Watch,
     cancel: &AtomicBool,
-    wake: &dyn Fn(),
 ) -> Result<bool, String> {
+    loop {
+        match done.recv_timeout(Duration::from_millis(100)) {
+            Ok(result) => {
+                let _ = thread.join();
+                return result;
+            }
+            Err(RecvTimeoutError::Timeout) if watch.expired() => {
+                stuck::leave(DecodeOn::Chosen, vec![thread]);
+                // should the card answer after all, that thread must stop there
+                let asked = cancel.swap(true, Ordering::Relaxed);
+                return if asked { Ok(false) } else { Err(tr!("error-export-gpu-stuck")) };
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Err(tr!("error-export-thread", error = "panic")),
+        }
+    }
+}
+
+/// What the thread that encodes shares with the others.
+struct Shared<'a> {
+    progress: &'a Mutex<Progress>,
+    cancel: &'a AtomicBool,
+    /// Since when the graphics card has been encoding without an answer.
+    watch: &'a Arc<Watch>,
+    wake: &'a dyn Fn(),
+}
+
+/// Draws and encodes the span into `part`. `Ok(false)` if cancelled.
+fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, part: &Path, shared: &Shared) -> Result<bool, String> {
+    let Shared { progress, cancel, watch, wake } = *shared;
     let (a, b) = job.span;
     let rate = frame_rate(&job.video)?;
     progress.lock().unwrap().frames_total = ((b - a) * f64::from(rate)).ceil().max(1.0) as u64;
     wake();
 
     let mut output = ffmpeg::format::output_as(part, "mp4").map_err(|e| tr!("error-create-path", path = part.display().to_string(), error = e.to_string()))?;
-    let mut video = VideoEncoder::open(job, rate, &mut output)?;
+    let mut video = VideoEncoder::open(job, rate, &mut output, watch)?;
     let mut audio = AudioCopy::open(&job.video, a, &mut output)?;
     output.write_header().map_err(|e| tr!("error-export-header", error = e.to_string()))?;
 
@@ -285,6 +332,11 @@ fn encode(
     }
     output.write_trailer().map_err(|e| tr!("error-export-close", error = e.to_string()))?;
     drop(output);
+    // closing it takes the card too, and nothing may touch the file if this thread was left behind
+    drop(video);
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(false);
+    }
     if job.format == Format::Spherical {
         // mark it as a 360 video (YouTube, VLC, viewers)
         spherical::inject(part)?;
@@ -457,6 +509,19 @@ mod tests {
             assert!(!stopped.exists() && !stopped.with_file_name("stopped.mp4.part").exists());
             let (_, again) = run("again.mp4", Engine::Gpu, &[]);
             check(&again, Aspect::Landscape.pixels(false));
+            // it stops answering, without any error
+            faults::set_blocks(&[(FAULTY_ENCODER, 1.0)]);
+            let start = Instant::now();
+            for name in ["stuck.mp4", "still stuck.mp4"] {
+                let (outcome, output) = run(name, Engine::Gpu, &[]);
+                assert!(matches!(&outcome, Outcome::Failed(e) if *e == tr!("error-export-gpu-stuck")), "{outcome:?}");
+                assert!(!output.exists() && !output.with_file_name(format!("{name}.part")).exists());
+            }
+            println!("both ended in {:.1} s", start.elapsed().as_secs_f64());
+            assert!(stuck::any() && start.elapsed() < stuck::LIMIT + Duration::from_secs(5));
+            // the processor still can
+            let (_, slow) = run("slow.mp4", Engine::Cpu, &[]);
+            assert!(std::fs::read(&whole).unwrap() == std::fs::read(&slow).unwrap(), "different files");
         }
     }
 

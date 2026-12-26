@@ -79,6 +79,28 @@ pub fn file_in(folder: &Path, video: &Path) -> Result<PathBuf, String> {
     Ok(folder.join(format!("{name}-{size}.json")))
 }
 
+/// The file `old` is now `new`, perhaps with another name: its keyframes and color adjustments
+/// follow it. What `new` already has is not touched.
+pub fn follow_rename(old: &Path, new: &Path) {
+    let Some(root) = data_root() else { return };
+    for folder in ["reframe", "color"] {
+        if let Err(e) = follow_rename_in(&root.join(folder), old, new) {
+            eprintln!("edits of {}: {e}", new.display());
+        }
+    }
+}
+
+fn follow_rename_in(folder: &Path, old: &Path, new: &Path) -> Result<(), String> {
+    let old_name = old.file_name().ok_or("invalid video name")?.to_string_lossy();
+    // the size does not change with the name: another video finds nothing
+    let (_, size) = identity(new)?;
+    let (from, to) = (folder.join(format!("{old_name}-{size}.json")), file_in(folder, new)?);
+    if from == to || to.exists() || !from.is_file() {
+        return Ok(());
+    }
+    std::fs::copy(&from, &to).map(|_| ()).map_err(|e| format!("could not write {}: {e}", to.display()))
+}
+
 pub fn load(video: &Path) -> Keyframes {
     match data_dir() {
         Some(folder) => load_in(&folder, video),
@@ -147,6 +169,32 @@ pub fn save_in(folder: &Path, video: &Path, keyframes: &Keyframes) -> Result<(),
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn edits_follow_a_renamed_video() {
+        let base = std::env::temp_dir().join(format!("gyrex-rename-test-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let (old, new, other) = (base.join("VID_a.insv"), base.join("trip.insv"), base.join("other.insv"));
+        std::fs::write(&old, [0u8; 50]).unwrap();
+        let folder = base.join("data");
+        let mut k = Keyframes::new();
+        k.set(1.5, Framing { yaw: 20.0, pitch: 0.0, roll: 0.0, fov: 90.0 });
+        save_in(&folder, &old, &k).unwrap();
+        std::fs::rename(&old, &new).unwrap();
+        // a video of another size is another video
+        std::fs::write(&other, [0u8; 60]).unwrap();
+        follow_rename_in(&folder, &old, &other).unwrap();
+        assert!(load_in(&folder, &other).is_empty());
+        assert!(load_in(&folder, &new).is_empty());
+        follow_rename_in(&folder, &old, &new).unwrap();
+        assert_eq!(load_in(&folder, &new), k);
+        // what the video has by now stays
+        k.set(3.0, Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 90.0 });
+        save_in(&folder, &new, &k).unwrap();
+        follow_rename_in(&folder, &old, &new).unwrap();
+        assert_eq!(load_in(&folder, &new), k);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn round_trip_in_degrees() {

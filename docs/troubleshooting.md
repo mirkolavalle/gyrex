@@ -29,9 +29,12 @@ Gyrex never changes your original videos: whatever you see here, they are safe.
 
 ## Finding and opening videos
 
-- **A video is not in the list.** The list shows the `.insv` files of one folder, not those in its subfolders. Files
-  that start with `LRV_` are the camera's small copies and are left out on purpose. A file that is still being copied
-  appears when the copy ends.
+- **A video is not in the list.** Adding a folder adds the `.insv` files in it, not those in its subfolders. Files
+  that start with `LRV_` are the camera's small copies and are left out on purpose. Files that arrived in the folder
+  later are not added by themselves: add it again. An archived video stays in the
+  [archive](watching.md#the-video-list), at the bottom of the panel.
+- **A video is gray, with "file not found".** It was moved, renamed or deleted, or its disk is not connected. See
+  [The video list](watching.md#the-video-list).
 - **There are two files for one recording, but a single row.** It is right: the X3, and the ONE X2 in 5.7K, write one
   file per lens, `_00_` and `_10_`. Keep them together, with their original names. If one is missing, or was renamed,
   the picture comes out wrong.
@@ -52,6 +55,12 @@ Gyrex never changes your original videos: whatever you see here, they are safe.
   - With two graphics cards, try the other one in the [settings](settings.md#graphics-card).
   - 8K at 50 or 60 frames per second is heavy for a laptop's integrated graphics: some dropped frames are normal. The
     export is not affected.
+- **A notice says that a card does not decode the video well.** Gyrex compares the first image with the one the
+  processor gets, and leaves a card that damages it, or gives an error, for another one or for the processor. A newer
+  driver may solve it.
+- **A notice says that the image is reduced.** The frames have to be copied through the computer's memory, and at full
+  size they would not arrive in time. Only the player shows them smaller: exports keep the full resolution. If the
+  notice names another card, choose it in the [settings](settings.md#graphics-card) to see the video in full.
 - **It stops for a moment, then goes on.** The graphics driver interrupted the decoding and Gyrex started it again.
   It has been seen now and then with 8K videos on Intel graphics.
 - **"the video could not be read any further".** Starting again did not help. Press Play to try from there; if it
@@ -71,24 +80,26 @@ Gyrex never changes your original videos: whatever you see here, they are safe.
   data or of video while recording. From there on the two may no longer match, and there is no remedy yet.
 - **Close objects are broken or doubled on the seam.** Two lenses a few centimeters apart cannot agree on them. See
   [The seam](watching.md#the-seam).
-- **Even distant objects do not match on the seam.** This should not happen. Look at **View → Camera info…**: if it
-  says **default calibration**, Gyrex could not read the shape of the lenses from the file. A lens guard changes what
-  the lens sees and may have the same effect. Otherwise please [report it](#reporting-a-problem).
+- **Even distant objects do not match on the seam.** This should not happen. If the strip on the video says
+  **default calibration** next to the camera's name, Gyrex could not read the shape of the lenses from the file. A
+  lens guard changes what the lens sees and may have the same effect. Otherwise please
+  [report it](#reporting-a-problem).
 - **The colors look dull.** The camera may have recorded in a flat profile, made to be corrected later. Try
   **View → Color adjustments…**.
 - **The colors are wrong in a video recorded in HDR or Dolby Vision.** Gyrex does not support these formats yet.
 
 ## Keyframes and settings
 
-- **The keyframes are gone.** They belong to the name and size of the file: if you renamed it, give it back its old
-  name. On another computer, copy the [folder that holds them](settings.md#where-gyrex-keeps-its-files) too.
+- **The keyframes are gone.** They belong to the name and size of the file: if you renamed it, right click its gray
+  row in the list → **Find the file…**, or give it back its old name. On another computer, copy the
+  [folder that holds them](settings.md#where-gyrex-keeps-its-files) too.
 - **The view does not stay where you put it.** The video has keyframes, and they guide the view as soon as you press
   Play. Press <kbd>F</kbd> to save your framing as a keyframe, or remove the keyframes to move freely. See
   [Keyframes](keyframes.md#your-first-movement).
 - **The view follows the wrong thing, or loses the subject.** Go back to just before that point, press <kbd>T</kbd> and
   choose the subject again: what comes before stays. See [If it loses the subject](following.md#if-it-loses-the-subject).
 - **While following a subject the video stops by itself.** It waits for the search, which has to stay ahead, and then
-  goes on. It happens more with 5.7K and 8K videos.
+  goes on. It happens more with 8K videos at 50 or 60 frames per second.
 - **A followed subject is no longer in the middle.** The stabilization was probably changed afterwards: put it back as it
   was, or follow the subject again.
 - **A key does nothing.** A field may be waiting for text: click an empty area of the window.
@@ -113,7 +124,7 @@ gyrex
 or, with the AppImage, from the folder where it is:
 
 ```sh
-./gyrex-0.1.8-x86_64.AppImage
+./gyrex-0.1.9-x86_64.AppImage
 ```
 
 Some messages are harmless. These are the useful ones:
@@ -121,10 +132,11 @@ Some messages are harmless. These are the useful ones:
 | Message | What it means |
 |---|---|
 | `hardware decoding not available` | the graphics card cannot decode this video, and the processor does it |
-| `hardware decoding failed` | the card could not decode this video, and the processor took over |
+| `hardware decoding failed` | the card could not decode this video: the other card, if there is one, or the processor took over |
+| `a graphics card damages the … images` | its images differ from the right ones, and it is not used for videos of this kind until Gyrex is closed |
 | `frames through memory` | the card decodes, but its frames take a longer way to the screen: slower, not wrong |
 | `little memory left for the graphics card` | thumbnails, previews and the search for a subject are left to the other card, if there is one, or to the processor, to keep playback safe |
-| `the graphics card does not answer` | its driver is stuck: after 5 seconds the other card, or the processor, goes on in its place. If it happens often, restart the computer and update the driver |
+| `the graphics card does not answer` | its driver is stuck: after 5 seconds the other card, or the processor, goes on in its place. An export at the “Fast” speed stops with a message instead: choose “Slow”, or restart Gyrex. If it happens often, restart the computer and update the driver |
 | `decoding starts again at …` | the decoding was interrupted and started again |
 
 ## Reporting a problem

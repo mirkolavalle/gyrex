@@ -105,7 +105,9 @@ pub struct ImportWindow {
     /// The window was closed during the copy: asking whether to stop it.
     confirm_close: bool,
     /// "Show in the list" was clicked.
-    show_folder_request: bool,
+    show_request: bool,
+    /// Where the videos of the last copy are, or would be if it had not been stopped.
+    copies: Vec<PathBuf>,
 }
 
 /// What the main window should do after `ImportWindow::show`.
@@ -113,8 +115,8 @@ pub struct ImportWindow {
 pub struct Events {
     /// A preview has just started: the main player should pause.
     pub preview_started: bool,
-    /// Show this folder (the destination) in the library on the left.
-    pub show_folder: Option<PathBuf>,
+    /// Add these videos (those just imported) to the list of the main window.
+    pub show: Vec<PathBuf>,
 }
 
 /// The small 360 player of the window (in the `Preview` view, light mode).
@@ -179,8 +181,8 @@ impl ImportWindow {
         {
             self.start_copy(ctx, rs, &destination);
         }
-        if std::mem::take(&mut self.show_folder_request) {
-            events.show_folder = settings.import_destination.clone();
+        if std::mem::take(&mut self.show_request) {
+            events.show = self.copies.iter().filter(|p| p.is_file()).cloned().collect();
         }
         let copying = self.copier.is_some();
         if let Some(p) = &mut self.preview {
@@ -251,8 +253,10 @@ impl ImportWindow {
             self.copy_error = Some(tr!("import-same-folder"));
             return;
         }
-        let videos: Vec<Vec<(PathBuf, u64)>> =
-            self.entries().iter().filter(|e| self.selected.contains(&e.path)).map(|e| e.to_import(!self.without_small)).collect();
+        let selected: Vec<&library::Entry> = self.entries().iter().filter(|e| self.selected.contains(&e.path)).collect();
+        let copies = selected.iter().map(|e| destination.join(e.name())).collect();
+        let videos: Vec<Vec<(PathBuf, u64)>> = selected.iter().map(|e| e.to_import(!self.without_small)).collect();
+        self.copies = copies;
         let needed: u64 = videos
             .iter()
             .flatten()
@@ -573,7 +577,7 @@ impl ImportWindow {
                         if checkbox(ui, &mut on, "").on_hover_text(tr!("import-check-hint")).changed() {
                             toggle = Some(entry.path.clone());
                         }
-                        let row = library_row(ui, entry, on, note.as_deref(), EYE_SPACE).on_hover_text(tr!("import-row-hint"));
+                        let row = library_row(ui, entry, on, note.as_deref(), EYE_SPACE, 4.0).on_hover_text(tr!("import-row-hint"));
                         if row.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
@@ -692,7 +696,7 @@ impl ImportWindow {
                 if !matches!(outcome, Outcome::Failed(_) | Outcome::Cancelled { copied: 0 })
                     && ui.button(format!("{}  {}", icons::LIST, tr!("import-show-folder"))).clicked()
                 {
-                    self.show_folder_request = true;
+                    self.show_request = true;
                 }
             });
         }
@@ -771,9 +775,12 @@ mod test {
             files: vec![(root.join("card").join(name), bytes)],
             small: None,
             date: None,
+            recorded: None,
             bytes,
             duration: None,
             thumbnail: None,
+            missing: false,
+            archived: false,
         };
         std::fs::write(destination.join("VID_a.insv"), b"12345").unwrap();
         std::fs::write(destination.join("VID_b.insv"), b"12").unwrap();

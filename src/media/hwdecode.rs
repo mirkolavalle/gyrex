@@ -4,7 +4,7 @@
 use std::ffi::{CStr, CString};
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use ffmpeg::ffi::{AVBufferRef, AVCodecContext, AVHWDeviceContext, AVHWDeviceType, AVPixelFormat};
@@ -42,6 +42,17 @@ impl Candidate {
     /// What identifies the card in the settings.
     fn id(&self) -> Option<String> {
         self.card.clone().or_else(|| (self.api == Api::Nvidia).then(|| "nvidia".into()))
+    }
+
+    /// Its name for the user.
+    fn name(&self) -> Option<String> {
+        let id = self.id()?;
+        let known = NAMES.get().and_then(|names| names.iter().find(|(card, _)| *card == id));
+        Some(known.map(|(_, name)| short_name(name)).unwrap_or_else(|| match self.api {
+            Api::Nvidia => "NVIDIA".into(),
+            // no better name than its address
+            Api::Vaapi => id,
+        }))
     }
 }
 
@@ -82,13 +93,7 @@ pub struct Card {
 pub fn cards() -> Vec<Card> {
     let used = shared_device().and_then(|d| d.chosen.id());
     let describe = |c: Candidate| {
-        let id = c.id()?;
-        let known = NAMES.get().and_then(|names| names.iter().find(|(card, _)| *card == id));
-        let name = known.map(|(_, name)| short_name(name)).unwrap_or_else(|| match c.api {
-            Api::Nvidia => "NVIDIA".into(),
-            // no better name than its address
-            Api::Vaapi => id.clone(),
-        });
+        let (id, name) = (c.id()?, c.name()?);
         Some(Card { memory: memory::of(c.api, c.card.as_deref()), in_use: used.as_ref() == Some(&id), id, name })
     };
     // always in the same order, whichever is preferred
@@ -232,16 +237,34 @@ impl DecodeOn {
         }
     }
 
-    /// The first of `cards` that decodes well the images of this HEVC stream; with `spare`, only
+    /// The first of `cards` that can decode these images, as far as is known; with `spare`, only
     /// if it has memory to spare. `None` = leave it to the CPU.
-    pub fn for_images(cards: [Self; 2], width: u32, height: u32, ten_bits: bool, spare: bool) -> Option<Self> {
+    pub fn for_images(cards: &[Self], images: Images, spare: bool) -> Option<Self> {
         // the other is opened only if it is needed
-        cards.into_iter().find(|c| !stuck::is_stuck(*c) && c.is_reliable(width, height, ten_bits) && (!spare || c.has_room(width, height, ten_bits)))
+        cards.iter().copied().find(|c| {
+            !stuck::is_stuck(*c) && c.is_right(images) != Some(false) && c.device().is_some() && (!spare || c.has_room(images))
+        })
+    }
+
+    /// Its name for the user; `None` if there is no such card.
+    pub fn name(self) -> Option<String> {
+        self.device()?.chosen.name()
+    }
+
+    /// Whether it decodes these images well; `None` = not checked yet.
+    pub fn is_right(self, images: Images) -> Option<bool> {
+        let checked = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+        checked.iter().find(|(card, i, _)| (*card, *i) == (self, images)).map(|(_, _, right)| *right)
+    }
+
+    /// Remembers the outcome of a check, until the app is closed.
+    pub fn set_right(self, images: Images, right: bool) {
+        CHECKED.lock().unwrap_or_else(|e| e.into_inner()).push((self, images, right));
     }
 
     /// Whether it has room for one more decoder for the work in the background, which can also be
     /// done elsewhere. If its memory is unknown, it is tried. 10-bit images take twice as much.
-    fn has_room(self, width: u32, height: u32, ten_bits: bool) -> bool {
+    fn has_room(self, Images { width, height, ten_bits, .. }: Images) -> bool {
         let Some(chosen) = self.device().map(|d| &d.chosen) else { return false };
         let Some(memory) = memory::of(chosen.api, chosen.card.as_deref()) else { return true };
         let promised = if self == Self::Chosen { PROMISED.load(Ordering::Relaxed) } else { 0 };
@@ -252,13 +275,20 @@ impl DecodeOn {
         }
         fits
     }
-
-    /// Whether it decodes these HEVC images as they are. An NVIDIA T550 (driver 620) fills with
-    /// stripes the 10-bit ones of 4864 and 4912 pixels, without any error; 3840 are right.
-    fn is_reliable(self, width: u32, height: u32, ten_bits: bool) -> bool {
-        self.device().is_some_and(|d| !(ten_bits && width.max(height) > NVIDIA_10_BITS && d.chosen.api == Api::Nvidia))
-    }
 }
+
+/// A kind of images, that a card decodes well or not. An NVIDIA T550 (driver 620) fills with
+/// stripes the 10-bit HEVC ones of 4864 and 4912 pixels, without any error; 3840 are right.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Images {
+    pub codec: ffmpeg::codec::Id,
+    pub width: u32,
+    pub height: u32,
+    pub ten_bits: bool,
+}
+
+/// What has been found of the images decoded by each card (see `video/check.rs`).
+static CHECKED: Mutex<Vec<(DecodeOn, Images, bool)>> = Mutex::new(Vec::new());
 
 /// PCI address of the graphics card that decodes. Drawing on the same one, the frames never
 /// leave it: many laptops have two.
@@ -298,9 +328,6 @@ impl Drop for Promise {
         PROMISED.fetch_sub(self.0, Ordering::Relaxed);
     }
 }
-
-/// Largest side of the 10-bit images that are sent to an NVIDIA card.
-const NVIDIA_10_BITS: u32 = 4096;
 
 /// Whether the decoded images can be drawn without leaving the card: as DMA-BUFs with VAAPI,
 /// copied by CUDA into textures with NVIDIA.
@@ -372,31 +399,42 @@ pub fn download(src: &ffmpeg::frame::Video, dst: &mut ffmpeg::frame::Video) -> R
     Ok(())
 }
 
-/// Turns 10-bit images into 8-bit ones (NV12) on the card, before they are copied to memory: on
-/// an Intel card that copy then takes half the time. Only VAAPI: with NVIDIA it is slower.
-pub struct To8Bits {
+/// Makes images lighter on the card, before they are copied to memory: 8-bit (NV12) instead of
+/// 10-bit, and smaller if they would not be copied in time (see `video/fit.rs`). On an Intel card the copy
+/// of a 10-bit image then takes half the time. Only VAAPI: with NVIDIA it is slower.
+pub struct Lighter {
     /// Owns the two filters.
     _graph: ffmpeg::filter::Graph,
     input: *mut ffmpeg::ffi::AVFilterContext,
     output: *mut ffmpeg::ffi::AVFilterContext,
 }
 
-impl To8Bits {
-    /// Whether `f` is a 10-bit image that this can convert.
-    pub fn suits(f: &ffmpeg::frame::Video) -> bool {
+impl Lighter {
+    /// Whether the size of `f` can be changed on its card.
+    pub fn can_resize(f: &ffmpeg::frame::Video) -> bool {
+        f.format() == Pixel::VAAPI
+    }
+
+    /// Whether `f` is an image that this makes lighter; `height` = that of the copy, if smaller.
+    pub fn suits(f: &ffmpeg::frame::Video, height: Option<u32>) -> bool {
         // SAFETY: the pointers are checked; a hardware frame's `hw_frames_ctx` holds an
         // `AVHWFramesContext`.
         unsafe {
             let frames = (*f.as_ptr()).hw_frames_ctx;
             f.format() == Pixel::VAAPI
                 && !frames.is_null()
-                && (*(*frames).data.cast::<ffmpeg::ffi::AVHWFramesContext>()).sw_format == AVPixelFormat::AV_PIX_FMT_P010LE
+                && (height.is_some()
+                    || (*(*frames).data.cast::<ffmpeg::ffi::AVHWFramesContext>()).sw_format == AVPixelFormat::AV_PIX_FMT_P010LE)
         }
     }
 
     /// For images like `f`. Error text if the card cannot do it.
-    pub fn new(f: &ffmpeg::frame::Video) -> Result<Self, String> {
+    pub fn new(f: &ffmpeg::frame::Video, height: Option<u32>) -> Result<Self, String> {
         use ffmpeg::ffi::*;
+        let height = height.unwrap_or(f.height());
+        // even, for the chroma
+        let width = (f.width() * height / f.height()) & !1;
+        let arguments = CString::new(format!("w={width}:h={height}:format=nv12")).expect("no NUL in the arguments");
         let mut graph = ffmpeg::filter::Graph::new();
         let check = |r: i32| if r < 0 { Err(ffmpeg::Error::from(r).to_string()) } else { Ok(()) };
         // SAFETY: plain calls of ffmpeg on a valid graph, which owns the filters; the parameters
@@ -428,7 +466,7 @@ impl To8Bits {
                 check(avfilter_graph_create_filter(&mut made, kind, name.as_ptr(), arguments, std::ptr::null_mut(), g))?;
                 Ok(made)
             };
-            let scale = filter(c"scale_vaapi", c"to8", c"format=nv12".as_ptr())?;
+            let scale = filter(c"scale_vaapi", c"lighter", arguments.as_ptr())?;
             let output = filter(c"buffersink", c"out", std::ptr::null())?;
             check(avfilter_link(input, 0, scale, 0))?;
             check(avfilter_link(scale, 0, output, 0))?;
@@ -437,7 +475,7 @@ impl To8Bits {
         }
     }
 
-    /// The same image in 8 bits, still on the card.
+    /// The lighter image, still on the card.
     pub fn convert(&mut self, f: &ffmpeg::frame::Video) -> Result<ffmpeg::frame::Video, String> {
         let mut out = ffmpeg::frame::Video::empty();
         // SAFETY: the filters live as long as the graph; with KEEP_REF `f` is not touched.

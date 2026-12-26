@@ -23,7 +23,7 @@ It all happens on your computer, and the original video is not modified.
 1. Choose the [stabilization](watching.md#stabilization) and the
    [shape of the view](watching.md#the-shape-of-the-view) first. If you change the stabilization later, the view no
    longer points at the subject.
-2. Go to where you want to start, with the subject in view, and press <kbd>T</kbd> or **Follow subject** under the
+2. Go to where you want to start, with the subject in view, and press <kbd>T</kbd> or **Follow subject** above the
    timeline. The video stops and darkens.
 3. **Draw a box around the subject**: press the left button on one corner, drag to the opposite one and release.
    <kbd>Esc</kbd> cancels.
@@ -47,9 +47,9 @@ moments, when the subject is far away or changes quickly.
 **The zoom** is the one you have when you draw the box. If you change it with the wheel while Gyrex is following,
 it changes for the whole path, from its start.
 
-**The video may stop by itself** with "Looking for the subject…". Gyrex searches ahead of what you see, and when the
-video catches up it waits, then goes on. A second or two at the start is normal; 5.7K and 8K videos may wait more
-often.
+**The video may stop by itself** with "Please wait… looking for the subject" and a turning wheel. Gyrex searches ahead
+of what you see, and when the video catches up it waits, then goes on. A few seconds at the start are normal; 8K videos
+at 50 or 60 frames per second may wait again later.
 
 You can also right-click the timeline and choose **Follow subject from here…**, or use
 **Framing → Follow subject…**.
@@ -58,7 +58,7 @@ You can also right-click the timeline and choose **Follow subject from here…**
 
 | To stop | Do this |
 |---|---|
-| at the frame you are watching | <kbd>T</kbd>, <kbd>Esc</kbd> or **Stop following** under the timeline |
+| at the frame you are watching | <kbd>T</kbd>, <kbd>Esc</kbd> or **Stop following** above the timeline |
 | at an earlier point | right-click the timeline there, **Stop following here** |
 
 Otherwise it goes on to the end of the [range](exporting.md), if you started inside one, or of the video. Gyrex never
