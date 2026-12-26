@@ -63,6 +63,24 @@ menu-export-range = Export range…
 menu-export-range-disabled = mark a range first (I and O)
 menu-export-all = Export whole video…
 
+## Help menu and About window
+
+menu-help = Help
+menu-help-manual = Manual
+menu-help-report = Report a problem…
+menu-help-about = About Gyrex…
+
+about-title = About Gyrex
+about-version = Version { $version }
+about-description = 360 video player and exporter for Insta360 cameras.
+about-site = Website
+about-manual = Manual
+about-code = Source code
+about-report = Report a problem
+about-license = GPL-3.0-or-later license
+about-no-warranty = Free software, without any warranty.
+about-independent = Independent project, not affiliated with Insta360.
+
 ## Main window
 
 # Title of the file dialog

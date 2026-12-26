@@ -1,9 +1,9 @@
-//! Menu bar (File / View / Framing / Export), its commands and shortcuts.
+//! Menu bar (File / View / Framing / Export / Help), its commands and shortcuts.
 
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
-use super::{Asked, Gyrex};
+use super::{Asked, Gyrex, about_window};
 use crate::app::widgets::checkbox;
 use crate::gpu::view360;
 use crate::insta360::stabilization::{Mode, Stabilizer};
@@ -108,6 +108,7 @@ impl Gyrex {
                 });
                 ui.menu_button(tr!("menu-framing"), |ui| self.framing_menu(ui, asked));
                 ui.menu_button(tr!("menu-export"), |ui| self.export_menu(ui, asked));
+                ui.menu_button(tr!("menu-help"), |ui| self.help_menu(ui));
             });
         });
     }
@@ -206,6 +207,20 @@ impl Gyrex {
                 asked.command = Some(Command::ClearKeyframes);
             }
         });
+    }
+
+    /// Help menu: the pages on the web and the About window.
+    fn help_menu(&mut self, ui: &mut egui::Ui) {
+        if ui.add(item(icons::BOOK_OPEN, tr!("menu-help-manual"))).clicked() {
+            crate::system::open(about_window::MANUAL);
+        }
+        if ui.add(item(icons::BUG, tr!("menu-help-report"))).clicked() {
+            crate::system::open(about_window::ISSUES);
+        }
+        ui.separator();
+        if ui.add(item(icons::INFO, tr!("menu-help-about"))).clicked() {
+            self.about.open = true;
+        }
     }
 
     /// Export menu: the marked range and the Export window.

@@ -7,6 +7,13 @@ use crate::playback::format_time;
 use crate::media::thumbnail;
 use crate::tr;
 
+/// A link that opens a web page; the address shows under the pointer.
+pub fn web_link(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, address: &str) {
+    if ui.link(text).on_hover_text(address).clicked() {
+        crate::system::open(address);
+    }
+}
+
 /// Margin around the content of a library row.
 const ROW_PADDING: f32 = 6.0;
 

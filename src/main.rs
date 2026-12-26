@@ -11,6 +11,7 @@ mod media;
 mod playback;
 mod reframe;
 mod settings;
+mod system;
 mod theme;
 
 use eframe::egui;

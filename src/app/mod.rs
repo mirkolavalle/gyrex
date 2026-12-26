@@ -1,6 +1,7 @@
 //! The application: state of the window (`Gyrex`), what happens at every frame, opening of
 //! files and folders, settings.
 
+mod about_window;
 mod camera_info;
 mod color_window;
 mod commands;
@@ -121,6 +122,8 @@ pub struct Gyrex {
     confirm_clear_keyframes: bool,
     /// Photos of the camera models and the Camera information window.
     camera_photos: camera_info::CameraPhotos,
+    /// Help → About Gyrex… window.
+    about: about_window::About,
     /// Follow subject: choosing it, or following it.
     follow: Option<follow::Follow>,
     /// View → Color adjustments… window.
@@ -161,6 +164,7 @@ impl Gyrex {
             export: Default::default(),
             confirm_clear_keyframes: false,
             camera_photos: Default::default(),
+            about: Default::default(),
             follow: None,
             color_open: false,
             color_compare: false,
@@ -516,6 +520,7 @@ impl Gyrex {
         self.settings_window(ctx);
         self.color_window(ctx);
         self.camera_window(ctx);
+        self.about_window(ctx);
         self.import_window(ctx, frame);
         // the Export window belongs to the video it was opened for
         if self.export.open && self.video.is_none() {

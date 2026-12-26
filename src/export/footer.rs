@@ -1,8 +1,6 @@
 //! Lower part of the Export window: the progress of the export, how the last one ended, and
 //! the buttons.
 
-use std::path::Path;
-
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
@@ -88,7 +86,7 @@ impl ExportWindow {
                 let text = egui::RichText::new(format!("{}  {done}", icons::CHECK_CIRCLE)).color(crate::theme::colors().ok);
                 ui.add(egui::Label::new(text).truncate());
                 if ui.button(format!("{}  {}", icons::PLAY, tr!("export-open"))).clicked() {
-                    open_with_system(&self.output);
+                    crate::system::open(&self.output);
                 }
             }
             Some(Outcome::Cancelled) => {
@@ -138,14 +136,4 @@ fn progress_text(p: &Progress) -> String {
             t
         }
     }
-}
-
-/// Opens the exported file in the system's player.
-fn open_with_system(path: &Path) {
-    let mut open = std::process::Command::new("xdg-open");
-    if std::env::var_os("APPDIR").is_some() {
-        // the libraries of the AppImage are not for the player of the system
-        open.env_remove("LD_LIBRARY_PATH");
-    }
-    let _ = open.arg(path).spawn();
 }

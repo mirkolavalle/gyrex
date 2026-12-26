@@ -8,7 +8,7 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.1.9), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.1.10), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
@@ -88,18 +88,18 @@ and labwc, where only dragging a file onto the window does not work.
 **Ubuntu 24.04, Linux Mint 22**: download the `.deb` and, from the folder where you saved it, run
 
 ```sh
-sudo apt install ./gyrex_0.1.9-1_amd64.deb
+sudo apt install ./gyrex_0.1.10-1_amd64.deb
 ```
 
-**Debian 13** has a package of its own, installed in the same way: `gyrex_0.1.9-1+deb13_amd64.deb`.
+**Debian 13** has a package of its own, installed in the same way: `gyrex_0.1.10-1+deb13_amd64.deb`.
 
 With both, `apt` also installs the libraries that Gyrex needs.
 
 **Other distributions as recent as Ubuntu 24.04** (glibc 2.39 or newer): download the AppImage and run
 
 ```sh
-chmod +x gyrex-0.1.9-x86_64.AppImage
-./gyrex-0.1.9-x86_64.AppImage
+chmod +x gyrex-0.1.10-x86_64.AppImage
+./gyrex-0.1.10-x86_64.AppImage
 ```
 
 FFmpeg is inside. The few libraries it takes from the system are already there on most desktops. If one

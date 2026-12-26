@@ -8,6 +8,7 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::Gyrex;
+use crate::app::widgets::web_link;
 use crate::insta360::lenses::Source;
 use crate::tr;
 
@@ -292,7 +293,7 @@ impl Gyrex {
                 });
                 if let Some(photo) = CameraPhotos::photo(&camera.model) {
                     ui.add_space(4.0);
-                    ui.hyperlink_to(egui::RichText::new(photo.credit.text()).small().weak(), photo.link);
+                    web_link(ui, egui::RichText::new(photo.credit.text()).small().weak(), photo.link);
                 }
             });
         self.camera_photos.open = open;

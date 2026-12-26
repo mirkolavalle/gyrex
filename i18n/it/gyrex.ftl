@@ -56,6 +56,24 @@ menu-export-range = Esporta tratto…
 menu-export-range-disabled = prima segna un tratto (I e O)
 menu-export-all = Esporta video intero…
 
+## Help menu and About window
+
+menu-help = Aiuto
+menu-help-manual = Manuale (in inglese)
+menu-help-report = Segnala un problema…
+menu-help-about = Informazioni su Gyrex…
+
+about-title = Informazioni su Gyrex
+about-version = Versione { $version }
+about-description = Lettore ed esportatore di video 360 per le camere Insta360.
+about-site = Sito web
+about-manual = Manuale (in inglese)
+about-code = Codice sorgente
+about-report = Segnala un problema
+about-license = Licenza GPL-3.0-or-later
+about-no-warranty = Software libero, senza alcuna garanzia.
+about-independent = Progetto indipendente, non legato a Insta360.
+
 ## Main window
 
 app-open-video-title = Apri video 360

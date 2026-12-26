@@ -124,7 +124,7 @@ gyrex
 or, with the AppImage, from the folder where it is:
 
 ```sh
-./gyrex-0.1.9-x86_64.AppImage
+./gyrex-0.1.10-x86_64.AppImage
 ```
 
 Some messages are harmless. These are the useful ones:
@@ -144,7 +144,7 @@ Some messages are harmless. These are the useful ones:
 Look among the [Issues](https://github.com/mirkolavalle/gyrex/issues) to see whether it is already known; if not, open
 a new one. It helps to write:
 
-- the version of Gyrex: it is in the name of the file you downloaded, or `dpkg -s gyrex` shows it;
+- the version of Gyrex: **Help → About Gyrex…** shows it;
 - your distribution, whether the desktop uses X11 or Wayland (`echo $XDG_SESSION_TYPE`), and the graphics card;
 - the camera, with the resolution and frame rate of the video;
 - what you did, what you expected and what happened, with a picture if it can be seen;
