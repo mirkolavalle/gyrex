@@ -1,6 +1,54 @@
 ---
 layout: base
 ---
+{%- comment -%}
+The menu on the left: the chapters listed in _config.yml and, under the open one, its sections.
+The chapters start with links to the others and a list of their sections, for those who read them
+on GitHub: here the menu takes their place, so they are left out.
+{%- endcomment -%}
+{%- assign text = content -%}
+{%- assign parts = content | split: '<h2 id="' -%}
+{%- if site.chapters contains page.path -%}
+  {%- assign intro = parts[0] | split: '</h1>' | last -%}
+  {%- assign index_link = intro | split: '</p>' | first | append: '</p>' -%}
+  {%- assign text = text | remove_first: index_link -%}
+  {%- if intro contains '<ul>' -%}
+    {%- assign list = intro | split: '<ul>' | last | split: '</ul>' | first | prepend: '<ul>' | append: '</ul>' -%}
+    {%- assign text = text | remove_first: list -%}
+  {%- endif -%}
+{%- endif -%}
 <main class="manual">
-{{ content }}
+<details class="contents" open>
+  <summary>Contents</summary>
+  <nav aria-label="Manual">
+    <a class="index" href="{{ '/manual/' | relative_url }}"{% if page.path == 'README.md' %} aria-current="page"{% endif %}>Manual</a>
+    <ul>
+    {%- for path in site.chapters -%}
+      {%- assign chapter = site.pages | where: "path", path | first %}
+      <li><a href="{{ chapter.url | relative_url }}"{% if path == page.path %} aria-current="page"{% endif %}>{{ chapter.title }}</a>
+      {%- if path == page.path and parts.size > 1 %}
+        <ul>
+        {%- for part in parts offset: 1 %}
+          <li><a href="#{{ part | split: '"' | first }}">{{ part | split: '</h2>' | first | split: '">' | last }}</a></li>
+        {%- endfor %}
+        </ul>
+      {%- endif -%}
+      </li>
+    {%- endfor %}
+    </ul>
+  </nav>
+</details>
+<script>
+  // always open beside the text, closed at first where it sits above it
+  {
+    const contents = document.querySelector('.contents');
+    const narrow = matchMedia('(max-width: 900px)');
+    const fit = () => { contents.open = !narrow.matches; };
+    narrow.addEventListener('change', fit);
+    fit();
+  }
+</script>
+<article>
+{{ text }}
+</article>
 </main>

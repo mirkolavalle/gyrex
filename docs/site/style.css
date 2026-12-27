@@ -55,13 +55,36 @@ pre { background: var(--deep); border: 1px solid var(--line); border-radius: 6px
 pre code { background: none; padding: 0; overflow-wrap: normal; }
 
 /* Manual */
-.manual { max-width: 860px; padding-top: 24px; }
+.manual { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: 0 48px; align-items: start; padding-top: 24px; }
+.manual article > :first-child { margin-top: 0; }
 .manual h1 { font-size: 2.3rem; margin: 0 0 1rem; }
 .manual h2 { margin: 3rem 0 .8rem; font-size: 1.5rem; }
 .manual h3 { margin: 2rem 0 .5rem; }
 .manual li { margin-bottom: .3em; }
 .manual table { display: block; overflow-x: auto; margin: 1.2rem 0; }
 .manual img { display: block; border-radius: 6px; }
+
+/* The menu of the manual: beside the text, or above it in a narrow window */
+.contents { position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; font-size: .95rem; line-height: 1.4; }
+.contents summary { display: none; }
+.contents ul { list-style: none; margin: 0; padding: 0; }
+.contents li { margin: 0; }
+.contents a { display: block; padding: .35em .7em; border-left: 3px solid transparent; border-radius: 0 4px 4px 0; color: var(--text); text-decoration: none; }
+.contents a:hover { background: var(--panel); color: var(--strong); }
+.contents a:focus-visible { outline-offset: -2px; }
+.contents .index { font-weight: 600; }
+.contents [aria-current] { border-left-color: var(--mint); background: var(--panel); color: var(--strong); font-weight: 600; }
+.contents ul ul { margin: .2rem 0 .6rem; }
+.contents ul ul a { padding: .22em .7em .22em 1.6em; font-size: .92em; }
+@media (max-width: 900px) {
+  .manual { grid-template-columns: minmax(0, 1fr); }
+  .contents { position: static; max-height: none; margin-bottom: 28px; border: 1px solid var(--line); border-radius: 6px; }
+  .contents summary { display: list-item; padding: .7em 1em; color: var(--strong); font-weight: 600; cursor: pointer; }
+  .contents summary:focus-visible { outline: 2px solid var(--mint); outline-offset: -2px; border-radius: 6px; }
+  .contents nav { padding: 0 6px 10px; }
+  .contents a { padding-block: .55em; }
+  .contents ul ul a { padding-block: .45em; }
+}
 
 @media (max-width: 760px) {
   .hero { padding-top: 24px; }
