@@ -13,7 +13,7 @@ use eframe::egui_wgpu::wgpu;
 use ffmpeg_next as ffmpeg;
 
 use super::audio::AudioCopy;
-use super::pipeline::Pipeline;
+use super::pipeline::{Pipeline, Slower};
 use super::spherical;
 use super::video_encoder::VideoEncoder;
 use crate::export::{Format, Job};
@@ -104,6 +104,8 @@ pub struct Progress {
     pub frames_total: u64,
     pub started: Instant,
     pub state: State,
+    /// Why it is slow, if it is.
+    pub slower: Option<Slower>,
     /// Present when the export is over.
     pub outcome: Option<Outcome>,
     /// Time taken, fixed when the export is over.
@@ -153,6 +155,7 @@ impl Exporter {
             frames_total: 0,
             started: Instant::now(),
             state: State::Starting,
+            slower: None,
             outcome: None,
             finished: None,
             snapshot: None,
@@ -289,12 +292,13 @@ fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, part: &Path, sh
     let mut audio = AudioCopy::open(&job.video, a, &mut output)?;
     output.write_header().map_err(|e| tr!("error-export-header", error = e.to_string()))?;
 
-    let pipeline = Pipeline::open(job, cancel)?;
+    let slower = |slower| progress.lock().unwrap().slower = slower;
+    let pipeline = Pipeline::open(job, device, queue, cancel, &slower)?;
     let start_seconds = pipeline.start_seconds();
     progress.lock().unwrap().state = State::Encoding;
     let mut frames = 0u64;
     let mut snapshot_at: Option<Instant> = None;
-    let whole = pipeline.run(device, queue, |time, image| {
+    let whole = pipeline.run(|time, image| {
         let absolute = time + start_seconds;
         #[cfg(test)]
         if crate::media::video::faults::hit(super::video_encoder::FAULTY_ENCODER, time) {
@@ -358,18 +362,8 @@ mod tests {
     use super::super::video_encoder::{FAULTY_ENCODER, encoding_error, gpu_encoding};
     use super::*;
     use crate::export::{Aspect, Codec, Engine, Framing, Quality, SPHERICAL_SIZE};
+    use crate::gpu::intake::FAULTY_INTAKE;
     use crate::insta360::stabilization::Mode;
-
-    fn block_on<F: std::future::Future>(f: F) -> F::Output {
-        let mut f = std::pin::pin!(f);
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        loop {
-            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
-                return v;
-            }
-            thread::yield_now();
-        }
-    }
 
     /// Checks an exported file: video of `size`, audio, ~3 s, ~90 frames.
     fn check(path: &Path, size: [u32; 2]) {
@@ -410,9 +404,7 @@ mod tests {
         let from: f64 = std::env::var("GYREX_FROM").map_or(10.0, |s| s.parse().unwrap());
         std::fs::create_dir_all(&out).unwrap();
         crate::media::video::init().unwrap();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
+        let (device, queue) = crate::gpu::direct::without_window();
         let job = Job {
             video,
             span: (from, from + seconds),
@@ -443,7 +435,7 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         };
         let p = exporter.progress();
-        eprintln!("{outcome:?}, {} frames, {:.1} fps", p.frames_done, p.fps());
+        eprintln!("{outcome:?}, {} frames, {:.1} fps, slower: {:?}", p.frames_done, p.fps(), p.slower);
         // the last snapshot for the window, as a PPM image to look at
         let s = p.snapshot.expect("snapshot");
         let mut ppm = format!("P6 {} {} 255\n", s.width, s.height).into_bytes();
@@ -462,9 +454,7 @@ mod tests {
         let video = PathBuf::from(std::env::var("GYREX_VIDEO").expect("GYREX_VIDEO"));
         let out = PathBuf::from(std::env::var("GYREX_OUT").expect("GYREX_OUT"));
         crate::media::video::init().unwrap();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
+        let (device, queue) = crate::gpu::direct::without_window();
         let run = |name: &str, engine: Engine, broken: &[(usize, f64, u32)]| {
             faults::set(broken);
             let job = Job {
@@ -498,6 +488,11 @@ mod tests {
         check(&whole, Aspect::Landscape.pixels(false));
         let (_, resumed) = run("resumed.mp4", Engine::Cpu, &[(0, 3.8, 1), (0, 5.0, 2)]);
         assert!(std::fs::read(&whole).unwrap() == std::fs::read(&resumed).unwrap(), "different files");
+        // the card cannot take a frame any more: from there on they pass through memory
+        let (_, elsewhere) = run("elsewhere.mp4", Engine::Cpu, &[(FAULTY_INTAKE, 3.0, 1)]);
+        assert!(std::fs::read(&whole).unwrap() == std::fs::read(&elsewhere).unwrap(), "different files");
+        let (_, elsewhere) = run("elsewhere.mp4", Engine::Cpu, &[(FAULTY_INTAKE, 4.5, 1), (0, 5.0, 1)]);
+        assert!(std::fs::read(&whole).unwrap() == std::fs::read(&elsewhere).unwrap(), "different files");
         let (outcome, broken) = run("broken.mp4", Engine::Cpu, &[(0, 4.5, 100)]);
         assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
         assert!(!broken.exists() && !broken.with_file_name("broken.mp4.part").exists());
@@ -536,9 +531,7 @@ mod tests {
         let out = PathBuf::from(std::env::var("GYREX_OUT").expect("GYREX_OUT"));
         std::fs::create_dir_all(&out).unwrap();
         crate::media::video::init().unwrap();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
+        let (device, queue) = crate::gpu::direct::without_window();
         let stem = video.file_stem().unwrap().to_string_lossy().into_owned();
         let start = number("GYREX_SPAN", 10.0);
         for (name, rolling_shutter) in [("without", false), ("with", true)] {
@@ -580,9 +573,7 @@ mod tests {
         let out = PathBuf::from(std::env::var("GYREX_OUT").expect("GYREX_OUT"));
         std::fs::create_dir_all(&out).unwrap();
         crate::media::video::init().unwrap();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
+        let (device, queue) = crate::gpu::direct::without_window();
         let stem = video.file_stem().unwrap().to_string_lossy().into_owned();
         let mut engines = vec![("", Engine::Cpu)];
         if gpu_encoding().is_some() {
@@ -688,9 +679,7 @@ mod tests {
         let span = (found[0].time, found[found.len() - 1].time);
         eprintln!("{} keyframes in {:.0} s", few.len(), span.1 - span.0);
         crate::media::video::init().unwrap();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
+        let (device, queue) = crate::gpu::direct::without_window();
         for (name, keyframes) in [("every", every.collect()), ("few", few)] {
             let job = Job {
                 video: PathBuf::from(variable("GYREX_VIDEO")),

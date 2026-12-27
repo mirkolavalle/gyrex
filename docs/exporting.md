@@ -120,14 +120,24 @@ you get.
 ## During the export
 
 The bar shows the frames done, the speed and the time left. The player stops, to leave the graphics card to the
-export, and the preview shows the last frames written.
+export, and the preview shows the last frames written. Until the end the timeline does not move the video; then the
+player is ready again on the same frame.
 
 - **Cancel** stops the export and leaves no file.
 - **Closing the window** asks first whether to stop.
 - The file has a name ending in `.part` until it is complete.
 
-How long it takes depends on the length, the recording and the computer. 8K recordings take longer than 4K ones,
-and the 10-bit ones of the X6 much longer.
+How long it takes depends on the length, the recording and the computer: 8K recordings take longer than 4K ones.
+If the graphics card cannot do all the work, the export goes on in a slower way, and a line under the bar says why:
+
+| The line says that | What happens |
+|---|---|
+| the graphics card cannot keep the frames | they pass through the computer's memory |
+| the graphics card cannot decode, and another one does it | the video is too heavy for the chosen card, or its memory is full |
+| the graphics card cannot decode, and the processor does it | no card can decode the video: this is the slowest way |
+
+The exported video is complete all the same, and just as good. Closing other programs that use the graphics card
+may help.
 
 ## Which settings to use
 
@@ -150,6 +160,8 @@ day.
 
 - **"the graphics card could not encode the video".** Try again; if it happens again, choose the **Slow** speed,
   which does not depend on the card.
+- **"the graphics card does not have enough memory to export this video".** Close the other programs that use it. If
+  that is not enough, the video is too heavy for this computer.
 - **"the graphics card no longer answers".** Its driver is stuck, and after 5 seconds Gyrex stops the export without
   leaving a file. Choose the **Slow** speed, or restart Gyrex to use **Fast** again.
 - **"the video cannot be read at…".** The original is probably damaged at that point. Compare it with the one on the
@@ -157,4 +169,5 @@ day.
 - **The 360° video appears flat and stretched.** The player does not support 360° video. VLC does; on YouTube, wait
   for the processing to finish.
 - **The export is slow.** Choose the **Fast** speed. If it cannot be selected, see
-  [Checking that they work](installation.md#checking-that-they-work).
+  [Checking that they work](installation.md#checking-that-they-work). If a line under the bar says that it may take
+  longer, see [During the export](#during-the-export).

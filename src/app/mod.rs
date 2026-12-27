@@ -84,6 +84,8 @@ pub struct Gyrex {
     muted: bool,
     /// Videos being worked on; it stays, empty, when the last one is taken off.
     library: Option<Library>,
+    /// Videos left out of the list because they are copies of others: since when it is said, how many.
+    copies_notice: Option<(Instant, usize)>,
     /// No video was listed or opened since the start: the start screen is shown.
     start_screen: bool,
     /// Stabilization from the gyroscope (stays the same when changing video).
@@ -148,6 +150,7 @@ impl Gyrex {
             volume: 1.0,
             muted: false,
             library: None,
+            copies_notice: None,
             start_screen: true,
             stabilize: Mode::Horizon,
             rolling_shutter: true,
@@ -256,7 +259,7 @@ impl Gyrex {
             // closed before the first frame: the list is still the one in the settings
             return self.settings.clone();
         }
-        let part = |archived| -> Vec<PathBuf> { self.library.iter().flat_map(|l| l.part(archived)).map(|e| e.path.clone()).collect() };
+        let part = |archived| self.library.as_ref().map(|l| l.paths(archived)).unwrap_or_default();
         Settings {
             videos: part(false),
             archived: part(true),
@@ -480,6 +483,17 @@ impl Gyrex {
                 l.check();
             }
             l.update(ctx);
+            let copies = l.take_copies();
+            for (old, new) in copies.replaced {
+                // the open video is the same, in the file that stays in the list
+                if let Some(v) = self.video.as_mut().filter(|v| v.path == old) {
+                    v.path = new.clone();
+                    l.reveal = Some(new);
+                }
+            }
+            if copies.left_out > 0 {
+                self.copies_notice = Some((Instant::now(), copies.left_out));
+            }
         }
         if let Some(f) = self.video.as_mut().and_then(|v| v.filmstrip.as_mut()) {
             f.update(ctx);
@@ -526,7 +540,15 @@ impl Gyrex {
         if self.export.open && self.video.is_none() {
             self.export.open = false;
         }
-        self.export.show(ctx, &self.view, frame.wgpu_render_state(), self.video.as_ref());
+        let rs = frame.wgpu_render_state();
+        self.export.show(ctx, &self.view, rs, self.video.as_mut());
+        // it rests during an export
+        if !self.export.is_running()
+            && let (Some(v), Some(rs)) = (&mut self.video, rs)
+            && let Err(e) = v.wake(ctx, rs)
+        {
+            self.error = Some(e);
+        }
     }
 }
 

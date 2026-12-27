@@ -203,7 +203,7 @@ impl ExportWindow {
         ctx: &egui::Context,
         player_view: &View,
         rs: Option<&egui_wgpu::RenderState>,
-        player: Option<&crate::playback::Playback>,
+        mut player: Option<&mut crate::playback::Playback>,
     ) {
         if !self.open {
             return;
@@ -233,10 +233,14 @@ impl ExportWindow {
                         pressed = self.buttons(ui, rs.is_some());
                     });
                     ui.separator();
-                    self.preview(ui, player, column.response.rect.height());
+                    self.preview(ui, player.as_deref(), column.response.rect.height());
                 });
             });
         if pressed == Some(Pressed::Export) && let Some(rs) = rs {
+            // the graphics card is all for the export
+            if let Some(player) = &mut player {
+                player.rest();
+            }
             self.start(ctx, rs);
         }
         // the suggested name follows the choices, until a file is chosen by hand

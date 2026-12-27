@@ -301,6 +301,13 @@ pub fn api() -> Option<Api> {
     Some(shared_device()?.chosen.api)
 }
 
+/// Whether the chosen card can give `bytes` and still have some for the rest. One that uses the computer's
+/// memory always can: elsewhere the same images would take that memory anyway.
+pub fn has_spare(bytes: u64) -> bool {
+    let Some(chosen) = shared_device().map(|d| &d.chosen) else { return false };
+    memory::of(chosen.api, chosen.card.as_deref()).is_none_or(|m| m.shared || m.has_room(bytes))
+}
+
 /// Images in the memory of an open decoder, about: with the X5 (3840×3840, 22 MB each) an Intel
 /// card takes 456 MB and an NVIDIA 440.
 const DECODER_IMAGES: u64 = 20;

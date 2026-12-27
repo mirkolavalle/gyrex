@@ -46,12 +46,16 @@ impl Gyrex {
         if let Some(command) = asked.command.take() {
             self.run(command, &mut asked.seek_to, ctx, frame);
         }
+        // during an export the player rests
         if let Some(t) = asked.scrub_to
+            && !exporting
             && let Some(v) = &mut self.video
         {
             v.scrub(t);
         }
-        if let Some(t) = asked.seek_to {
+        if let Some(t) = asked.seek_to
+            && !exporting
+        {
             self.seek(t, ctx, frame);
         }
         if asked.toggle_play && !exporting && !self.stop_waiting() {

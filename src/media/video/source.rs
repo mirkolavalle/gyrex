@@ -103,8 +103,11 @@ impl Source {
         let mut packets = Vec::new();
         let raw = self.first_image((!known).then_some(&mut packets))?;
         Converter::new(self.hint).convert(&raw, 0.0)?;
-        // (a decoder may also choose by itself to work on the CPU)
-        let first = if known || !hwdecode::on_card(raw.format()) {
+        // without enough memory on the card, for example, the decoder goes on with the CPU by itself
+        if self.card.is_some() && !hwdecode::on_card(raw.format()) {
+            return Err("the card leaves it to the CPU".into());
+        }
+        let first = if known {
             None
         } else {
             let mut image = ffmpeg::frame::Video::empty();

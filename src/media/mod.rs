@@ -2,6 +2,7 @@
 
 pub(crate) mod audio;
 pub(crate) mod background;
+mod copies;
 pub(crate) mod hwdecode;
 pub(crate) mod library;
 pub(crate) mod list_order;

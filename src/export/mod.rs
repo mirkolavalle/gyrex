@@ -20,6 +20,8 @@ mod video_encoder;
 mod window;
 
 pub use window::ExportWindow;
+#[cfg(test)]
+pub use job::{Exporter, Outcome};
 
 /// Output kind.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -240,6 +242,7 @@ mod tests {
     use ffmpeg_next as ffmpeg;
 
     use crate::insta360::lenses::Lenses;
+    use crate::gpu::intake::Input;
     use crate::gpu::render::{Params, Projection, Renderer, YuvImage};
     use crate::insta360::seam::{SECTORS, SeamTracker, Shift};
     use crate::insta360::stabilization::{Correction, Stabilizer};
@@ -284,7 +287,7 @@ mod tests {
                     color: job.color,
                 },
             };
-            let image = renderer.render(&frame, &params)?;
+            let image = renderer.render(&Input::Memory(std::sync::Arc::new(frame)), &params)?;
             let path = job.output.with_file_name(format!("{stem}_prova{}.png", k + 1));
             write_png(&image, &path)?;
             saved.push(path);
@@ -337,31 +340,18 @@ mod tests {
         std::fs::write(path, packet.data().unwrap_or_default()).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    /// Waits for a future (wgpu's native ones are ready almost immediately).
-    fn block_on<F: std::future::Future>(f: F) -> F::Output {
-        let mut f = std::pin::pin!(f);
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        loop {
-            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
-                return v;
-            }
-            std::thread::yield_now();
-        }
-    }
-
     /// GPU time per frame at different zooms (upload and readback included: compare with fov 100):
     /// `GYREX_VIDEO=… cargo test --release view_speed -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn view_speed() {
         let video = PathBuf::from(std::env::var("GYREX_VIDEO").expect("GYREX_VIDEO"));
-        let instance = wgpu::Instance::default();
-        let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
+        let (device, queue) = crate::gpu::direct::without_window();
         let trailer = Trailer::read(&video).unwrap_or(None);
         let frame = StillReader::open(&video).unwrap().keyframe(5.0).unwrap().unwrap();
         let lenses = Lenses::from_trailer(trailer.as_ref(), frame.width as f32, frame.height as f32);
         let size = [1600, 900];
+        let input = Input::Memory(std::sync::Arc::new(frame));
         let mut renderer = Renderer::new(&device, &queue, size, lenses);
         for (fov, pitch) in [(100.0, 0.0), (100.0, 0.0), (180.0, 0.0), (250.0, -90.0), (330.0, -90.0), (330.0, 90.0), (420.0, -90.0)] {
             let params = Params {
@@ -375,7 +365,7 @@ mod tests {
             };
             let start = std::time::Instant::now();
             for _ in 0..20 {
-                renderer.render(&frame, &params).unwrap();
+                renderer.render(&input, &params).unwrap();
             }
             println!("fov {fov} pitch {pitch}: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0 / 20.0);
         }
@@ -389,9 +379,7 @@ mod tests {
         use crate::media::video::{Next, VideoReader};
         let video = PathBuf::from(std::env::var("GYREX_VIDEO").expect("GYREX_VIDEO"));
         crate::media::video::init().unwrap();
-        let instance = wgpu::Instance::default();
-        let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
+        let (device, queue) = crate::gpu::direct::without_window();
         let trailer = Trailer::read(&video).unwrap_or(None);
         let size = [1680, 944];
         for (fov, pitch) in [(100.0, 0.0), (330.0, -90.0)] {
@@ -423,7 +411,7 @@ mod tests {
                     color: Default::default(),
                 };
                 let one = std::time::Instant::now();
-                r.render(&frame, &params).unwrap();
+                r.render(&Input::Memory(std::sync::Arc::new(frame)), &params).unwrap();
                 if frames > 5 {
                     slowest = slowest.max(one.elapsed().as_secs_f64() * 1000.0);
                 }
@@ -441,9 +429,7 @@ mod tests {
         let video = PathBuf::from(std::env::var("GYREX_VIDEO").expect("GYREX_VIDEO"));
         let out = PathBuf::from(std::env::var("GYREX_OUT").expect("GYREX_OUT"));
         crate::media::video::init().unwrap();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&Default::default())).expect("GPU");
-        let (device, queue) = block_on(adapter.request_device(&crate::gpu::direct::without_window(&adapter))).expect("GPU");
+        let (device, queue) = crate::gpu::direct::without_window();
         let stem = video.file_stem().unwrap().to_string_lossy().into_owned();
         // optional span "a,b" in seconds (default 10–30)
         let span = std::env::var("GYREX_SPAN").ok().and_then(|s| {

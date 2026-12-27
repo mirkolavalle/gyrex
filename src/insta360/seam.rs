@@ -11,6 +11,7 @@
 //! by half the shift each, only near the seam.
 
 use std::f32::consts::{FRAC_PI_2, PI};
+use std::sync::{Arc, OnceLock};
 
 use crate::insta360::lenses::Lenses;
 use glam::{Vec2, Vec3};
@@ -33,6 +34,8 @@ const WINDOW_ALONG: i32 = 30;
 /// Samples of the strips: window + room for the largest shift on both sides.
 const ACROSS: usize = (2 * (MAX_HALF_ACROSS + WINDOW_ACROSS) + 1) as usize;
 const ALONG: usize = (WINDOW_ALONG + 2 * MAX_HALF_ALONG) as usize;
+/// Points where one lens is read, for each sector.
+pub const POINTS_PER_SECTOR: usize = ALONG * ACROSS;
 /// Below this correlation the measurement is not trusted.
 const MIN_CORRELATION: f32 = 0.6;
 /// Below this standard deviation (grey levels) the patch has too little texture (sky, asphalt).
@@ -59,6 +62,13 @@ pub struct Shift {
 /// `None`: the frame was too small to measure, so it must be ignored).
 pub struct Measurement(Option<[Option<Shift>; SECTORS]>);
 
+#[cfg(test)]
+impl Measurement {
+    pub fn into_sectors(self) -> Option<[Option<Shift>; SECTORS]> {
+        self.0
+    }
+}
+
 /// Measures the seam of single frames. It does not depend on previous frames, so
 /// measurements of different frames can run in parallel (then `SeamTracker::apply` them in
 /// frame order).
@@ -67,6 +77,8 @@ pub struct SeamProbe {
     lenses: Lenses,
     width: usize,
     height: usize,
+    /// See `places`.
+    places: OnceLock<Arc<Vec<Vec2>>>,
 }
 
 /// Keeps the shifts of the seam between frames.
@@ -79,12 +91,14 @@ pub struct SeamTracker {
 
 impl SeamTracker {
     pub fn new(lenses: Lenses, width: usize, height: usize) -> Self {
-        Self { probe: SeamProbe { lenses, width, height }, shifts: [Shift::default(); SECTORS], fresh: true }
+        Self { probe: SeamProbe::new(lenses, width, height), shifts: [Shift::default(); SECTORS], fresh: true }
     }
 
     /// The next frames have another size (the small copy of the video, shown while dragging).
     pub fn set_size(&mut self, [width, height]: [usize; 2]) {
-        (self.probe.width, self.probe.height) = (width, height);
+        if [self.probe.width, self.probe.height] != [width, height] {
+            self.probe = SeamProbe::new(self.probe.lenses, width, height);
+        }
     }
 
     /// After a jump in the video the old values are no longer meaningful.
@@ -146,7 +160,31 @@ impl SeamTracker {
 
 impl SeamProbe {
     pub fn new(lenses: Lenses, width: usize, height: usize) -> Self {
-        Self { lenses, width, height }
+        Self { lenses, width, height, places: OnceLock::new() }
+    }
+
+    /// Where the frame is read, in pixels of its luma plane: they are the same for every frame. First
+    /// the front lens, then the back one; for each, the points of a sector after those of the one
+    /// before (rows along the seam, columns across). Negative = outside that lens' half.
+    pub fn places(&self) -> &[Vec2] {
+        self.places.get_or_init(|| {
+            let step_across = STEP_ACROSS_DEG.to_radians();
+            let step_along = STEP_ALONG_DEG.to_radians();
+            let first_a = FRAC_PI_2 - (ACROSS / 2) as f32 * step_across;
+            let mut places = Vec::with_capacity(2 * SECTORS * POINTS_PER_SECTOR);
+            for front in [true, false] {
+                for k in 0..SECTORS {
+                    let center_psi = k as f32 * 2.0 * PI / SECTORS as f32;
+                    let first_psi = center_psi - (ALONG as f32 - 1.0) / 2.0 * step_along;
+                    for i in 0..ALONG {
+                        let psi = first_psi + i as f32 * step_along;
+                        let across = (0..ACROSS).map(|j| direction(first_a + j as f32 * step_across, psi));
+                        places.extend(across.map(|d| self.place(d, front).unwrap_or(Vec2::NEG_ONE)));
+                    }
+                }
+            }
+            Arc::new(places)
+        })
     }
 
     /// Measures the seam on the luma plane of a frame with `threads` threads (the sectors
@@ -155,18 +193,35 @@ impl SeamProbe {
         if y.len() < self.width * self.height {
             return Measurement(None);
         }
+        let places = self.places();
+        self.measure_with(threads, |point| self.sample(y, places[point]))
+    }
+
+    /// The same from the pixels already read around the `places` (see `gpu/seam_strips.rs`), in the
+    /// order that `blend` wants.
+    pub fn measure_strips(&self, pixels: &[[u8; 4]], threads: usize) -> Measurement {
+        let places = self.places();
+        if pixels.len() != places.len() {
+            return Measurement(None);
+        }
+        self.measure_with(threads, |point| blend(pixels[point], places[point]))
+    }
+
+    /// `value`: luma (0–255) at one of the `places`.
+    fn measure_with(&self, threads: usize, value: impl Fn(usize) -> f32 + Sync) -> Measurement {
         let threads = threads.max(1);
         let mut measured = vec![None; SECTORS];
         if threads == 1 {
             for (k, m) in measured.iter_mut().enumerate() {
-                *m = self.measure_sector(y, k);
+                *m = self.measure_sector(k, &value);
             }
         } else {
+            let value = &value;
             std::thread::scope(|scope| {
                 let workers: Vec<_> = (0..threads)
                     .map(|t| {
                         scope.spawn(move || {
-                            (t..SECTORS).step_by(threads).map(|k| (k, self.measure_sector(y, k))).collect::<Vec<_>>()
+                            (t..SECTORS).step_by(threads).map(|k| (k, self.measure_sector(k, value))).collect::<Vec<_>>()
                         })
                     })
                     .collect();
@@ -183,28 +238,20 @@ impl SeamProbe {
     }
 
     /// Shift of one sector, if the patch is reliable.
-    fn measure_sector(&self, y: &[u8], k: usize) -> Option<Shift> {
-        let step_across = STEP_ACROSS_DEG.to_radians();
-        let step_along = STEP_ALONG_DEG.to_radians();
-        let first_a = FRAC_PI_2 - (ACROSS / 2) as f32 * step_across;
-        let center_psi = k as f32 * 2.0 * PI / SECTORS as f32;
-        let first_psi = center_psi - (ALONG as f32 - 1.0) / 2.0 * step_along;
-
+    fn measure_sector(&self, k: usize, value: &impl Fn(usize) -> f32) -> Option<Shift> {
+        let places = self.places();
         // two strips (front and back): rows along the seam, columns across
-        let mut front = vec![0.0f32; ALONG * ACROSS];
-        let mut back = vec![0.0f32; ALONG * ACROSS];
+        let mut front = vec![0.0f32; POINTS_PER_SECTOR];
+        let mut back = vec![0.0f32; POINTS_PER_SECTOR];
         let mut valid = [true; ALONG];
-        for (i, ok) in valid.iter_mut().enumerate() {
-            let psi = first_psi + i as f32 * step_along;
-            for j in 0..ACROSS {
-                let d = direction(first_a + j as f32 * step_across, psi);
-                match (self.sample(y, d, true), self.sample(y, d, false)) {
-                    (Some(f), Some(b)) => {
-                        front[i * ACROSS + j] = f;
-                        back[i * ACROSS + j] = b;
-                    }
-                    _ => *ok = false,
-                }
+        let (first_front, first_back) = (k * POINTS_PER_SECTOR, (SECTORS + k) * POINTS_PER_SECTOR);
+        for point in 0..POINTS_PER_SECTOR {
+            let (f, b) = (first_front + point, first_back + point);
+            if places[f].x >= 0.0 && places[b].x >= 0.0 {
+                front[point] = value(f);
+                back[point] = value(b);
+            } else {
+                valid[point / ACROSS] = false;
             }
         }
 
@@ -267,27 +314,35 @@ impl SeamProbe {
         // a maximum on the edge of the search is not a real match
         let across = refine(m, MAX_HALF_ACROSS, |m| correlation(m, n))?;
         let along = refine(n, MAX_HALF_ALONG, |n| correlation(m, n))?;
-        Some(Shift { across: 2.0 * across * step_across, along: 2.0 * along * step_along })
+        Some(Shift { across: 2.0 * across * STEP_ACROSS_DEG.to_radians(), along: 2.0 * along * STEP_ALONG_DEG.to_radians() })
     }
 
-    /// Luma (0–255) seen by one lens in direction `d`, as the shader reads it;
-    /// `None` outside that lens' half of the frame.
-    fn sample(&self, y: &[u8], d: Vec3, front: bool) -> Option<f32> {
+    /// Where one lens sees direction `d`, in pixels of the frame; `None` outside that lens' half.
+    fn place(&self, d: Vec3, front: bool) -> Option<Vec2> {
         let Vec2 { x: u, y: v } = self.lenses.uv(d, front);
         let (w, h) = (self.width as f32, self.height as f32);
         // texel centers are at (i + 0.5) / size, as in the shader's linear filter
-        let (x, yy) = (u * w - 0.5, v * h - 0.5);
+        let (x, y) = (u * w - 0.5, v * h - 0.5);
         let (half_min, half_max) = if front { (w / 2.0, w - 1.0) } else { (0.0, w / 2.0 - 1.0) };
-        if x < half_min || x >= half_max || yy < 0.0 || yy >= h - 1.0 {
-            return None;
-        }
-        let (x0, y0) = (x.floor() as usize, yy.floor() as usize);
-        let (fx, fy) = (x - x0 as f32, yy - y0 as f32);
-        let at = |xx: usize, yy: usize| f32::from(y[yy * self.width + xx]);
-        let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1, y0) * fx;
-        let bottom = at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx;
-        Some(top * (1.0 - fy) + bottom * fy)
+        (x >= half_min && x < half_max && y >= 0.0 && y < h - 1.0).then_some(Vec2::new(x, y))
     }
+
+    /// Luma (0–255) at one of the `places`, between the four nearest pixels.
+    fn sample(&self, y: &[u8], place: Vec2) -> f32 {
+        let (x0, y0) = (place.x.floor() as usize, place.y.floor() as usize);
+        let first = y0 * self.width + x0;
+        let below = first + self.width;
+        blend([y[first], y[first + 1], y[below], y[below + 1]], place)
+    }
+}
+
+/// Value at `place` from the four pixels around it: the two above, then the two below.
+fn blend(pixels: [u8; 4], place: Vec2) -> f32 {
+    let [a, b, c, d] = pixels.map(f32::from);
+    let (fx, fy) = (place.x - place.x.floor(), place.y - place.y.floor());
+    let top = a * (1.0 - fx) + b * fx;
+    let bottom = c * (1.0 - fx) + d * fx;
+    top * (1.0 - fy) + bottom * fy
 }
 
 /// Value of `range` with the highest score (ignoring the ones without a score).

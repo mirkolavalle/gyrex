@@ -243,6 +243,10 @@ library-missing = file not found
 library-find = Find the file…
 library-find-title = Where is { $name } now?
 library-drop = Drop to add
+library-copies = { $count ->
+    [one] One video was already in the list, from another folder: only one row stays.
+   *[other] { $count } videos were already in the list, from another folder: only one row stays for each.
+}
 library-nothing = Open a video or a folder from the File menu, or drag them here.
 sort-hint = sort the list
 sort-name = Name
@@ -312,6 +316,9 @@ export-choose-output = choose the output file
 export-starting = Preparing…
 export-finishing = Closing the file…
 export-frame = Frame { $done } of { $total }
+export-slower-memory = It may take longer: the graphics card cannot keep the frames.
+export-slower-other = It may take longer. The graphics card cannot decode: { $other } does it.
+export-slower-cpu = It may take much longer. The graphics card cannot decode: the processor does it.
 export-stop-question = Stop the export?
 export-done = Exported: { $name } · { $size } · in { $time }
 export-open = Open in the system player
@@ -525,6 +532,7 @@ error-export-encode = encoding: { $error }
 error-export-read = the video cannot be read at { $time }: the file may be damaged
 error-export-gpu-encode = the graphics card could not encode the video ({ $error }). Try again; if it happens again, choose the “Slow” speed, which uses the processor
 error-export-gpu-stuck = the graphics card no longer answers, so the export was stopped. Choose the “Slow” speed, which uses the processor, or restart Gyrex and try again
+error-export-gpu-memory = the graphics card does not have enough memory to export this video. Close the other programs that use it; if that is not enough, the video is too heavy for this computer: use a more powerful one, or record at a lower resolution
 error-export-no-frames = no frames to export in this range
 error-export-close = could not close the file: { $error }
 error-export-video-write = writing the video: { $error }

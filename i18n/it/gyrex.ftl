@@ -219,6 +219,10 @@ library-missing = file non trovato
 library-find = Trova il file…
 library-find-title = Dov'è adesso { $name }?
 library-drop = Rilascia per aggiungere
+library-copies = { $count ->
+    [one] Un video era già nell'elenco, da un'altra cartella: resta una riga sola.
+   *[other] { $count } video erano già nell'elenco, da un'altra cartella: resta una riga sola per ciascuno.
+}
 library-nothing = Apri un video o una cartella dal menu File, oppure trascinali qui.
 sort-hint = ordina l'elenco
 sort-name = Nome
@@ -285,6 +289,9 @@ export-choose-output = scegli il file di uscita
 export-starting = Preparazione…
 export-finishing = Chiusura del file…
 export-frame = Fotogramma { $done } di { $total }
+export-slower-memory = Potrebbe richiedere più tempo: la scheda video non tiene i fotogrammi.
+export-slower-other = Potrebbe richiedere più tempo. La scheda video non riesce a decodificare: decodifica { $other }.
+export-slower-cpu = Potrebbe richiedere molto più tempo. La scheda video non riesce a decodificare: decodifica il processore.
 export-stop-question = Interrompere l'esportazione?
 export-done = Esportato: { $name } · { $size } · in { $time }
 export-open = Apri nel lettore di sistema
@@ -487,6 +494,7 @@ error-export-encode = codifica: { $error }
 error-export-read = impossibile leggere il video a { $time }: il file potrebbe essere rovinato
 error-export-gpu-encode = la scheda video non è riuscita a codificare il video ({ $error }). Riprova; se succede ancora, scegli la velocità «Lenta», che usa il processore
 error-export-gpu-stuck = la scheda video non risponde più, quindi l'esportazione si è fermata. Scegli la velocità «Lenta», che usa il processore, oppure riavvia Gyrex e riprova
+error-export-gpu-memory = la memoria della scheda video non basta per esportare questo video. Chiudi gli altri programmi che la usano; se non basta, il video è troppo pesante per questo computer: serve un computer più potente, oppure riprese a risoluzione più bassa
 error-export-no-frames = nessun fotogramma da esportare in questo tratto
 error-export-close = impossibile chiudere il file: { $error }
 error-export-video-write = scrittura del video: { $error }

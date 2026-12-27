@@ -351,7 +351,8 @@ pub fn show_picture(rs: &egui_wgpu::RenderState, slot: Slot, picture: &Picture) 
 
 fn create_planes(rs: &egui_wgpu::RenderState, r: &mut Resources, slot: Slot, size: [usize; 2]) -> Planes {
     let uniforms = r.slot(&rs.device, slot).uniforms.clone();
-    let (y, u, v, bind_group) = create_plane_textures(&rs.device, &r.layout, &r.sampler, &uniforms, size);
+    let [y, u, v] = create_plane_textures(&rs.device, size);
+    let bind_group = bind_planes(&rs.device, &r.layout, &r.sampler, &uniforms, [&y, &u, &v]);
     static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     Planes {
         size,
@@ -366,15 +367,8 @@ fn create_planes(rs: &egui_wgpu::RenderState, r: &mut Resources, slot: Slot, siz
     }
 }
 
-/// Textures for the Y, U, V planes of frames like `f`, and the bind group drawing them
-/// with `uniforms`.
-pub(crate) fn create_plane_textures(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    sampler: &wgpu::Sampler,
-    uniforms: &wgpu::Buffer,
-    [width, height]: [usize; 2],
-) -> (wgpu::Texture, wgpu::Texture, wgpu::Texture, wgpu::BindGroup) {
+/// Textures for the Y, U, V planes of frames of this size.
+pub(crate) fn create_plane_textures(device: &wgpu::Device, [width, height]: [usize; 2]) -> [wgpu::Texture; 3] {
     let create = |name, w: usize, h: usize| {
         device.create_texture(&wgpu::TextureDescriptor {
             label: Some(name),
@@ -387,12 +381,20 @@ pub(crate) fn create_plane_textures(
             view_formats: &[],
         })
     };
-    let y = create("Y plane", width, height);
-    let u = create("U plane", width.div_ceil(2), height.div_ceil(2));
-    let v = create("V plane", width.div_ceil(2), height.div_ceil(2));
+    let (half_width, half_height) = (width.div_ceil(2), height.div_ceil(2));
+    [create("Y plane", width, height), create("U plane", half_width, half_height), create("V plane", half_width, half_height)]
+}
 
-    let views = [&y, &u, &v].map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+/// What draws `planes` with `uniforms`.
+pub(crate) fn bind_planes(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    uniforms: &wgpu::Buffer,
+    planes: [&wgpu::Texture; 3],
+) -> wgpu::BindGroup {
+    let views = planes.map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("view360"),
         layout,
         entries: &[
@@ -402,8 +404,7 @@ pub(crate) fn create_plane_textures(
             wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&views[2]) },
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(sampler) },
         ],
-    });
-    (y, u, v, bind_group)
+    })
 }
 
 /// Uploads the three planes of `f` into textures made by `create_plane_textures`.

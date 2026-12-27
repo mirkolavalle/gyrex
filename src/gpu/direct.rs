@@ -27,12 +27,38 @@ fn allow_big_frames(device: &mut wgpu::DeviceDescriptor, adapter: &wgpu::Adapter
     *side = adapter.limits().max_texture_dimension_2d.max(*side);
 }
 
-/// What to ask of the GPU without a window.
+/// The GPU as the app opens it, but without a window. `GYREX_CARD`: PCI address of the card, as in the settings;
+/// with `GYREX_MEMORY` the frames cannot stay there, and pass through memory.
 #[cfg(test)]
-pub fn without_window(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
-    let mut device = wgpu::DeviceDescriptor::default();
-    allow_big_frames(&mut device, adapter);
-    device
+pub fn without_window() -> (wgpu::Device, wgpu::Queue) {
+    use eframe::egui_wgpu::{RenderState, WgpuConfiguration};
+    fn block_on<T>(f: impl Future<Output = T>) -> T {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                return v;
+            }
+            std::thread::yield_now();
+        }
+    }
+    if let Ok(card) = std::env::var("GYREX_CARD") {
+        hwdecode::prefer(&card);
+    }
+    let mut setup = setup();
+    if std::env::var("GYREX_MEMORY").is_ok() {
+        let usual = setup.device_descriptor.clone();
+        setup.device_descriptor = Arc::new(move |adapter| {
+            let mut device = usual(adapter);
+            device.required_features.remove(FEATURE);
+            device
+        });
+    }
+    let config = WgpuConfiguration { wgpu_setup: setup.into(), ..Default::default() };
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let rs = block_on(RenderState::create(&config, &instance, None, Default::default())).expect("GPU");
+    println!("draws on {}", rs.adapter.get_info().name);
+    (rs.device.clone(), rs.queue.clone())
 }
 
 /// How to open the GPU for the window: on the graphics card that decodes the videos, with what
@@ -273,18 +299,6 @@ fn import(device: &wgpu::Device, plane: CardPlane, format: wgpu::TextureFormat) 
 mod test {
     use super::*;
     use crate::media::video::{self, Hardware, Picture, VideoReader};
-    use eframe::egui_wgpu;
-
-    fn block_on<T>(f: impl Future<Output = T>) -> T {
-        let mut f = std::pin::pin!(f);
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        loop {
-            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
-                return v;
-            }
-            std::thread::yield_now();
-        }
-    }
 
     /// The planes drawn from frames that stay on the card are the same as through memory.
     /// `GYREX_VIDEO=… cargo test --release same_planes -- --ignored --nocapture`
@@ -292,12 +306,8 @@ mod test {
     #[ignore]
     fn same_planes() {
         video::init().unwrap();
-        crate::media::hwdecode::prefer(&std::env::var("GYREX_CARD").unwrap_or_default());
         let path = std::path::PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
-        let config = egui_wgpu::WgpuConfiguration { wgpu_setup: setup().into(), ..Default::default() };
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
-        let (device, queue) = (&rs.device, &rs.queue);
+        let (device, queue) = &without_window();
         let direct = Direct::new(device);
         // one after the other: a card with 4 GB has no room for both with 8K
         let in_memory = VideoReader::open(&path, 1.0, || {}).unwrap();

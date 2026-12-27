@@ -4,11 +4,11 @@
 
 use eframe::egui_wgpu::wgpu;
 
+use super::intake::Input;
 use super::mips::Mips;
 use crate::insta360::lenses::Lenses;
 use crate::insta360::seam::{SECTORS, Shift};
 use crate::insta360::stabilization::Correction;
-use crate::media::video::Frame;
 use crate::gpu::view360;
 use crate::tr;
 
@@ -52,13 +52,6 @@ pub struct YuvImage {
     pub v: Vec<u8>,
 }
 
-/// Input frame textures (recreated if the video size changes).
-struct Input {
-    size: [usize; 2],
-    textures: [wgpu::Texture; 3],
-    bind_group: wgpu::BindGroup,
-}
-
 /// One YUV plane: target texture and the buffer it is read back through.
 struct Plane {
     texture: wgpu::Texture,
@@ -79,7 +72,8 @@ pub struct Renderer {
     sampler: wgpu::Sampler,
     mips: Mips,
     uniforms: wgpu::Buffer,
-    input: Option<Input>,
+    /// For the frames that come from memory, and their size.
+    from_memory: Option<([usize; 2], [wgpu::Texture; 3])>,
     /// The frame drawn in RGB (gamma encoded).
     image: wgpu::Texture,
     yuv_bind_group: wgpu::BindGroup,
@@ -212,7 +206,7 @@ impl Renderer {
             sampler,
             mips: Mips::new(device),
             uniforms,
-            input: None,
+            from_memory: None,
             image,
             yuv_bind_group,
             luma_pipeline,
@@ -221,17 +215,27 @@ impl Renderer {
         }
     }
 
-    /// Draws `frame` as `params` says and returns it in YUV (waits for the GPU).
-    pub fn render(&mut self, frame: &Frame, params: &Params) -> Result<YuvImage, String> {
-        // input planes
-        if self.input.as_ref().is_none_or(|i| i.size != [frame.width, frame.height]) {
-            let (y, u, v, bind_group) =
-                view360::create_plane_textures(&self.device, &self.view_layout, &self.sampler, &self.uniforms, [frame.width, frame.height]);
-            self.input = Some(Input { size: [frame.width, frame.height], textures: [y, u, v], bind_group });
+    /// Takes now the memory for frames of this size that come from memory.
+    pub fn expect_frames(&mut self, size: [usize; 2]) {
+        if self.from_memory.as_ref().is_none_or(|(s, _)| *s != size) {
+            self.from_memory = Some((size, view360::create_plane_textures(&self.device, size)));
         }
-        let input = self.input.as_ref().unwrap();
-        let [ty, tu, tv] = &input.textures;
-        view360::write_planes(&self.queue, [ty, tu, tv], frame);
+    }
+
+    /// Draws `input` as `params` says and returns it in YUV (waits for the GPU).
+    pub fn render(&mut self, input: &Input, params: &Params) -> Result<YuvImage, String> {
+        // input planes
+        let planes = match input {
+            Input::Card(frame) => frame.planes(),
+            Input::Memory(frame) => {
+                self.expect_frames(input.size());
+                let planes = self.from_memory.as_ref().expect("just created").1.each_ref();
+                view360::write_planes(&self.queue, planes, frame);
+                planes
+            }
+        };
+        let bind_group = view360::bind_planes(&self.device, &self.view_layout, &self.sampler, &self.uniforms, planes);
+        let (full_range, bt709) = input.colors();
 
         // parameters
         let (w, h) = (self.size[0] as f32, self.size[1] as f32);
@@ -250,8 +254,8 @@ impl Renderer {
                 params.roll.to_radians(),
                 view360::blend(),
             ],
-            full_range: frame.full_range,
-            bt709: frame.bt709,
+            full_range,
+            bt709,
             srgb: false,
             tint_seam: false,
             correction: params.correction,
@@ -263,7 +267,7 @@ impl Renderer {
 
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("export") });
         if projection > 0.0 {
-            self.mips.fill(&self.device, &mut encoder, [ty, tu, tv]);
+            self.mips.fill(&self.device, &mut encoder, planes);
         }
         let attachment = |view| {
             Some(wgpu::RenderPassColorAttachment {
@@ -290,7 +294,7 @@ impl Renderer {
             pass.draw(0..3, 0..1);
         };
         let image_view = self.image.create_view(&Default::default());
-        pass(&mut encoder, &[attachment(&image_view)], &self.view_pipeline, &input.bind_group);
+        pass(&mut encoder, &[attachment(&image_view)], &self.view_pipeline, &bind_group);
         let plane_views = self.planes.each_ref().map(|p| p.texture.create_view(&Default::default()));
         pass(&mut encoder, &[attachment(&plane_views[0])], &self.luma_pipeline, &self.yuv_bind_group);
         pass(

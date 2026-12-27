@@ -67,6 +67,8 @@ pub struct Playback {
     restarted: Option<(Instant, u32)>,
     /// Decoding stopped and could not be started again (see `take_interrupted`).
     interrupted: bool,
+    /// The decoder is closed, to leave the graphics card to an export (see `rest`).
+    resting: bool,
     /// Already decoded, waiting for its moment to come.
     next: Option<Picture>,
     /// Shifts of the dynamic stitching for the frame shown (latest measurement).
@@ -185,6 +187,7 @@ impl Playback {
             start: Instant::now(),
             restarted: None,
             interrupted: false,
+            resting: false,
             next: None,
             seam_shifts: [Shift::default(); SECTORS],
             camera,
@@ -240,11 +243,33 @@ impl Playback {
     }
 
     fn set_reader(&mut self, reader: VideoReader<Picture>) {
+        self.resting = false;
         if reader.decoding != self.decoding {
             self.decoding = reader.decoding;
             self.decoding_notice = Some(Instant::now());
         }
         self.reader = reader;
+    }
+
+    /// Pauses and closes the decoder, which takes a good part of the memory of a small graphics card. The
+    /// frame shown stays there.
+    pub fn rest(&mut self) {
+        self.pause();
+        self.next = None;
+        self.reader.close();
+        self.resting = true;
+    }
+
+    /// After `rest`: ready to play again from the same frame.
+    pub fn wake(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> Result<(), String> {
+        // at the end of the video Play starts again from the beginning, with a new decoder
+        if !std::mem::take(&mut self.resting) || self.finished {
+            return Ok(());
+        }
+        let free_view = self.free_view;
+        let result = self.seek(self.position, ctx, rs);
+        self.free_view = free_view;
+        result
     }
 
     /// Keeps for the player the memory of its decoder, while it is closed and opened again.
@@ -279,7 +304,7 @@ impl Playback {
                 // the GPU is still being reset, and the frames would take the slow way
                 Ok((reader, _)) if hw == Hardware::Direct && !reader.direct && !stuck::is_stuck(DecodeOn::Chosen) => {
                     drop(reader);
-                    thread::sleep(GPU_RESET);
+                    thread::sleep(stuck::RESET);
                 }
                 Ok((reader, first)) => {
                     self.set_reader(reader);
@@ -630,7 +655,7 @@ fn start_reader(
     if was_direct && answers && !first_try.as_ref().is_ok_and(|(reader, _)| reader.direct) {
         // the GPU is being reset: in a moment it works again
         drop(first_try);
-        thread::sleep(GPU_RESET);
+        thread::sleep(stuck::RESET);
         return start(Hardware::Direct).or_else(|_| start(Hardware::ToMemory));
     }
     first_try.or_else(|e| {
@@ -643,9 +668,6 @@ fn start_reader(
         Ok(r)
     })
 }
-
-/// How long to leave to a GPU that has just failed.
-const GPU_RESET: std::time::Duration = std::time::Duration::from_millis(200);
 
 fn start_reader_with(
     hw: Hardware,
@@ -736,6 +758,67 @@ mod test {
         v.resume();
         run(&mut v, stopped + 1.5);
         assert!(v.is_playing() && v.position < stopped + 4.0 && v.reader.direct == direct);
+    }
+
+    /// An export of the video open in the player, which rests and then goes on from the same frame:
+    /// `GYREX_VIDEO=… GYREX_OUT=/dir cargo test --release rests_during_an_export -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn rests_during_an_export() {
+        use crate::export::{Codec, Engine, Exporter, Format, Framing, Job, Outcome, Quality, SPHERICAL_SIZE};
+        video::init().unwrap();
+        crate::media::hwdecode::prefer(&std::env::var("GYREX_CARD").unwrap_or_default());
+        let path = PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
+        let output = PathBuf::from(std::env::var("GYREX_OUT").expect("missing GYREX_OUT")).join("resting.mp4");
+        let config = egui_wgpu::WgpuConfiguration { wgpu_setup: crate::gpu::direct::setup().into(), ..Default::default() };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
+        view360::init(&rs);
+        let ctx = egui::Context::default();
+        let mut v = Playback::open(&path, Slot::Main, &ctx, &rs).unwrap();
+        let run = |v: &mut Playback, until: f64| {
+            let start = Instant::now();
+            while v.position < until && start.elapsed().as_secs() < 25 {
+                v.update(&rs, 0.0);
+                thread::sleep(std::time::Duration::from_millis(8));
+            }
+            println!("at {:.2} s after {:.1} s", v.position, start.elapsed().as_secs_f64());
+            assert!(v.is_playing() && v.position >= until, "stopped at {}", v.position);
+        };
+        run(&mut v, 5.0);
+        v.free_view = true;
+        let (position, direct) = (v.position, v.reader.direct);
+        v.rest();
+        let job = Job {
+            video: path,
+            span: (2.0, 4.0),
+            format: Format::Spherical,
+            size: SPHERICAL_SIZE,
+            framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
+            keyframes: None,
+            codec: Codec::H264,
+            quality: Quality::High,
+            engine: Engine::Gpu,
+            stabilization: Mode::Horizon,
+            rolling_shutter: true,
+            dynamic_seam: true,
+            color: Default::default(),
+            output,
+        };
+        let exporter = Exporter::start(job, rs.device.clone(), rs.queue.clone(), || {}).unwrap();
+        let outcome = loop {
+            v.update(&rs, 0.0);
+            if let Some(outcome) = exporter.progress().outcome {
+                break outcome;
+            }
+            thread::sleep(std::time::Duration::from_millis(50));
+        };
+        println!("{outcome:?}, player at {position:.2} s, on the GPU {direct}");
+        assert!(matches!(outcome, Outcome::Completed { .. }) && !v.is_playing());
+        v.wake(&ctx, &rs).unwrap();
+        assert!((v.position - position).abs() < 1e-6 && v.free_view && !v.is_playing() && v.reader.direct == direct);
+        v.resume();
+        run(&mut v, position + 1.0);
     }
 
     /// How far behind the clock the video is while it plays, and how many frames are shown.

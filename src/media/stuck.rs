@@ -13,6 +13,9 @@ use super::hwdecode::DecodeOn;
 /// A call that takes longer will not end (the usual ones take some milliseconds).
 pub const LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 5 });
 
+/// How long to leave to a card that has just failed: the system may be starting it again.
+pub const RESET: Duration = Duration::from_millis(200);
+
 /// How many times each card is stuck.
 static STUCK: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 

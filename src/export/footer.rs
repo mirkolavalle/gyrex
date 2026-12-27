@@ -6,13 +6,15 @@ use egui_phosphor::regular as icons;
 
 use super::SETTINGS_WIDTH;
 use super::job::{Outcome, Progress, State};
+use super::pipeline::Slower;
 use super::window::ExportWindow;
+use crate::media::hwdecode::DecodeOn;
 use crate::media::library::format_size;
 use crate::playback::format_time;
 use crate::tr;
 
-/// Rows of the part above the buttons (progress bar, text, confirmation).
-const FOOTER_ROWS: f32 = 3.0;
+/// Rows of the part above the buttons (progress bar, text, confirmation or a notice of two lines).
+const FOOTER_ROWS: f32 = 4.0;
 
 /// The buttons at the bottom: which one was pressed.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +56,9 @@ impl ExportWindow {
         });
         if self.confirm_close {
             self.stop_question(ui);
+        } else if let Some(slower) = p.slower {
+            let text = format!("{}  {}", icons::WARNING, slower_text(slower));
+            ui.add(egui::Label::new(egui::RichText::new(text).color(crate::theme::colors().warning)).wrap());
         }
     }
 
@@ -118,6 +123,17 @@ impl ExportWindow {
             });
         });
         pressed
+    }
+}
+
+fn slower_text(slower: Slower) -> String {
+    match slower {
+        Slower::Memory => tr!("export-slower-memory"),
+        Slower::OtherCard => match DecodeOn::Other.name() {
+            Some(other) => tr!("export-slower-other", other = other),
+            None => tr!("export-slower-cpu"),
+        },
+        Slower::Cpu => tr!("export-slower-cpu"),
     }
 }
 

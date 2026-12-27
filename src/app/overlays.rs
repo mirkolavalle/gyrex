@@ -62,27 +62,28 @@ impl Gyrex {
             return;
         };
         ui.ctx().request_repaint_after(left);
-        let colors = crate::theme::colors();
-        egui::Area::new(egui::Id::unique("decoding notice"))
-            .order(egui::Order::Middle)
-            .fixed_pos(rect.left_top() + egui::vec2(12.0, 12.0))
-            .show(ui.ctx(), |ui| {
-                let frame = egui::Frame::new().fill(colors.window.gamma_multiply(0.94)).stroke(egui::Stroke::new(1.0, colors.line));
-                frame.corner_radius(10.0).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
-                    ui.horizontal_top(|ui| {
-                        ui.label(icons::INFO);
-                        ui.vertical(|ui| {
-                            // beside the settings panel
-                            ui.set_width((rect.width() - 360.0).clamp(160.0, 420.0));
-                            ui.label(text);
-                        });
-                        let close = ui.add(egui::Button::new(egui::RichText::new(icons::X).size(15.0)).frame(false));
-                        if close.on_hover_text(tr!("player-notice-close")).clicked() {
-                            v.decoding_notice = None;
-                        }
-                    });
-                });
-            });
+        // beside the settings panel
+        let width = (rect.width() - 360.0).clamp(160.0, 420.0);
+        let area = egui::Area::new(egui::Id::unique("decoding notice")).fixed_pos(rect.left_top() + egui::vec2(12.0, 12.0));
+        if notice(ui, area, width, text) {
+            v.decoding_notice = None;
+        }
+    }
+
+    /// Says for a while, at the bottom of the list, that some videos were already in it.
+    pub(super) fn copies_notice(&mut self, ui: &egui::Ui, list: egui::Rect) {
+        let Some((since, count)) = self.copies_notice else { return };
+        let Some(left) = NOTICE_TIME.checked_sub(since.elapsed()) else {
+            self.copies_notice = None;
+            return;
+        };
+        ui.ctx().request_repaint_after(left);
+        let area = egui::Area::new(egui::Id::unique("copies notice")).pivot(egui::Align2::LEFT_BOTTOM);
+        let area = area.fixed_pos(list.left_bottom() + egui::vec2(12.0, -12.0));
+        // the icon, the × and the margins
+        if notice(ui, area, (list.width() - 100.0).clamp(120.0, 420.0), tr!("library-copies", count = count)) {
+            self.copies_notice = None;
+        }
     }
 
     /// Small floating panel at the top right: stabilization, shape of the view, stitching.
@@ -139,7 +140,24 @@ impl Gyrex {
     }
 }
 
-/// How long the notice about the decoding stays.
+/// A notice with its ×: `true` if that was clicked.
+fn notice(ui: &egui::Ui, area: egui::Area, width: f32, text: String) -> bool {
+    let colors = crate::theme::colors();
+    let frame = egui::Frame::new().fill(colors.window.gamma_multiply(0.94)).stroke(egui::Stroke::new(1.0, colors.line));
+    let frame = frame.corner_radius(10.0).inner_margin(egui::Margin::symmetric(12, 10));
+    let row = |ui: &mut egui::Ui| {
+        ui.label(icons::INFO);
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            ui.label(text);
+        });
+        let close = ui.add(egui::Button::new(egui::RichText::new(icons::X).size(15.0)).frame(false));
+        close.on_hover_text(tr!("player-notice-close")).clicked()
+    };
+    area.order(egui::Order::Middle).show(ui.ctx(), |ui| frame.show(ui, |ui| ui.horizontal_top(row).inner).inner).inner
+}
+
+/// How long a notice stays.
 const NOTICE_TIME: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// What there is to say about who decodes a video, if it is not as usual. The names of the cards

@@ -82,10 +82,12 @@ impl Gyrex {
             if count == 0 {
                 empty_note(ui, list);
             }
+            list
         });
         if hovering {
             drop_hint(ui, panel.response.rect);
         }
+        self.copies_notice(ui, panel.inner);
     }
 }
 

@@ -8,13 +8,14 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eframe::egui;
 use ffmpeg_next as ffmpeg;
 
+use crate::media::copies::{self, Outcome};
 use crate::media::list_order::{SortBy, Sorting};
 use crate::media::thumbnail;
 use crate::tr;
@@ -195,6 +196,23 @@ pub struct Library {
     present: Option<Receiver<Vec<(bool, PathBuf)>>>,
     /// Entry to bring into sight, when the list is drawn.
     pub reveal: Option<PathBuf>,
+    /// Videos with the name and size of a listed one: they go in only if they are not its copies.
+    waiting: Vec<Entry>,
+    compared: (Sender<Compared>, Receiver<Compared>),
+    /// What the comparison found, until it is taken.
+    copies: Copies,
+}
+
+/// A video, the listed one it was compared with, and what came out.
+type Compared = (PathBuf, PathBuf, Outcome);
+
+/// What changed in the list because of videos that are copies of others.
+#[derive(Debug, Default, PartialEq)]
+pub struct Copies {
+    /// How many copies were left out.
+    pub left_out: usize,
+    /// The file that stood for a video, and the one that does now.
+    pub replaced: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Library {
@@ -209,6 +227,9 @@ impl Library {
             wake: Arc::new(wake),
             present: None,
             reveal: None,
+            waiting: Vec::new(),
+            compared: mpsc::channel(),
+            copies: Copies::default(),
         }
     }
 
@@ -222,10 +243,12 @@ impl Library {
     }
 
     /// Adds files, and the videos of folders. Those already listed are not added twice, but what
-    /// has changed in them is read again; an archived video stays in the archive. A file that does not exist is listed as missing.
+    /// has changed in them is read again; an archived video stays in the archive. Neither are the
+    /// copies of listed videos (`Copies`). A file that does not exist is listed as missing.
     /// Returns how many videos there were, new or not. An unreadable folder does not stop the others.
     pub fn add(&mut self, paths: &[PathBuf]) -> Result<usize, String> {
         let (mut videos, mut changed, mut first_error) = (0, false, None);
+        let mut to_compare = Vec::new();
         for path in paths {
             let path = std::path::absolute(path).unwrap_or_else(|_| path.clone());
             let files = if path.is_dir() {
@@ -239,15 +262,96 @@ impl Library {
             };
             for entry in make_entries(files) {
                 videos += 1;
+                if self.waiting.iter().any(|w| w.path == entry.path) {
+                    continue;
+                }
+                let listed = self.index_of(&entry.path).map(|i| &self.entries[i]);
+                // one that was missing may be back when a copy has already been added
+                if listed.is_none_or(|e| e.missing)
+                    && let Some(twin) = self.twin(&entry)
+                {
+                    to_compare.push((entry.files.clone(), entry.path.clone(), twin.files.clone(), twin.path.clone()));
+                    if listed.is_none() {
+                        self.waiting.push(entry);
+                        continue;
+                    }
+                }
                 changed |= self.insert(entry);
             }
         }
         if changed {
-            self.sorting.sort(&mut self.entries);
-            // the previous thread stops at its next result: this one goes on with what is missing
-            self.found = read_in_background(&self.entries, self.order, &self.given, &self.wake)?;
+            self.entries_changed()?;
+        }
+        if !to_compare.is_empty() {
+            let (sender, wake) = (self.compared.0.clone(), Arc::clone(&self.wake));
+            thread::Builder::new()
+                .name("library-copies".into())
+                .spawn(move || {
+                    for (files, path, twin_files, twin) in to_compare {
+                        if sender.send((path, twin, copies::compare(&files, &twin_files))).is_err() {
+                            return; // library closed
+                        }
+                        wake();
+                    }
+                })
+                .map_err(|e| tr!("error-durations-thread", error = e.to_string()))?;
         }
         first_error.map_or(Ok(videos), Err)
+    }
+
+    /// Puts the entries in order and reads what is not known of them.
+    fn entries_changed(&mut self) -> Result<(), String> {
+        self.sorting.sort(&mut self.entries);
+        // the previous thread stops at its next result: this one goes on with what is missing
+        self.found = read_in_background(&self.entries, self.order, &self.given, &self.wake)?;
+        Ok(())
+    }
+
+    /// The first listed video with the same name and size as another, in a different folder.
+    fn twin(&self, entry: &Entry) -> Option<&Entry> {
+        let sizes = |e: &Entry| e.files.iter().map(|(_, bytes)| *bytes).collect::<Vec<_>>();
+        let same = |e: &&Entry| e.path != entry.path && e.path.file_name() == entry.path.file_name() && sizes(e) == sizes(entry);
+        // without a size nothing is known of it
+        self.entries.iter().filter(|_| entry.bytes > 0).find(same)
+    }
+
+    /// Leaves out the videos that are copies of listed ones, and adds the others.
+    fn take_compared(&mut self) {
+        let mut changed = false;
+        while let Ok((path, twin, outcome)) = self.compared.1.try_recv() {
+            let waiting = self.waiting.iter().position(|w| w.path == path).map(|i| self.waiting.remove(i));
+            let listed = self.index_of(&twin);
+            match (waiting, outcome, listed) {
+                (Some(_), Outcome::Copy, Some(_)) => {
+                    self.copies.left_out += 1;
+                    self.copies.replaced.push((path, twin));
+                }
+                // back after its copy was added
+                (None, Outcome::Copy, Some(_)) if self.index_of(&path).is_some() => {
+                    self.remove(&path);
+                    self.copies.left_out += 1;
+                    self.copies.replaced.push((path, twin));
+                }
+                // the place, the archive and what is known stay
+                (Some(new), Outcome::OtherGone, Some(i)) => {
+                    let old = &mut self.entries[i];
+                    (old.path, old.files, old.small, old.missing) = (new.path, new.files, new.small, false);
+                    self.given.lock().unwrap().remove(&path);
+                    self.copies.replaced.push((twin, path));
+                    changed = true;
+                }
+                (Some(new), ..) => changed |= self.insert(new),
+                (None, ..) => {}
+            }
+        }
+        if changed && let Err(e) = self.entries_changed() {
+            eprintln!("{e}");
+        }
+    }
+
+    /// What the last comparisons changed.
+    pub fn take_copies(&mut self) -> Copies {
+        std::mem::take(&mut self.copies)
     }
 
     pub fn sorting(&self) -> Sorting {
@@ -293,18 +397,25 @@ impl Library {
     /// Takes a video off the list. Its files are not touched.
     pub fn remove(&mut self, path: &Path) {
         self.entries.retain(|e| e.path != path);
+        self.waiting.retain(|e| e.path != path);
     }
 
     /// Takes off all the videos but the archived ones.
     pub fn empty(&mut self) {
         self.entries.retain(|e| e.archived);
+        self.waiting.retain(|e| e.archived);
     }
 
     /// Puts a video aside, or brings it back among those being worked on.
     pub fn set_archived(&mut self, path: &Path, archived: bool) {
-        if let Some(i) = self.index_of(path) {
-            self.entries[i].archived = archived;
+        if let Some(entry) = self.entries.iter_mut().chain(&mut self.waiting).find(|e| e.path == path) {
+            entry.archived = archived;
         }
+    }
+
+    /// The files to remember of the archive, or of the list: also those still being compared.
+    pub fn paths(&self, archived: bool) -> Vec<PathBuf> {
+        self.entries.iter().chain(&self.waiting).filter(|e| e.archived == archived).map(|e| e.path.clone()).collect()
     }
 
     /// The archived videos, or the others.
@@ -399,6 +510,7 @@ impl Library {
     /// Collects the durations and thumbnails that arrived in the meantime, and which files are gone.
     pub fn update(&mut self, ctx: &egui::Context) {
         self.take_present();
+        self.take_compared();
         let mut headers = false;
         while let Ok(found) = self.found.try_recv() {
             match found {
@@ -946,6 +1058,74 @@ mod test_folder {
         assert_eq!(check(&mut l), [false, false]);
         assert_eq!(l.entries[0].duration, Some(7.0));
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Copies in other folders are left out; other videos with the same name and size are not.
+    #[test]
+    fn copies_are_left_out() {
+        let root = test_folder("same");
+        let path = |folder: &str, name: &str| root.join(folder).join(name);
+        let write = |folder: &str, name: &str, content: &str| {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+            std::fs::write(path(folder, name), content).unwrap();
+        };
+        for folder in ["a", "b"] {
+            write(folder, "VID_1.insv", "first");
+            write(folder, "VID_2.insv", "second");
+            write(folder, "flat.mp4", folder);
+            write(folder, "VID_20250304_153759_00_011.insv", "back");
+            // only the second file of the pair differs
+            write(folder, "VID_20250304_153759_10_011.insv", folder);
+        }
+        write("b", "VID_1 again.insv", "first");
+        let (send, woken) = mpsc::channel();
+        let ctx = egui::Context::default();
+        let mut l = Library::new(Order::OldestFirst, move || {
+            let _ = send.send(());
+        });
+        let settle = |l: &mut Library| {
+            while !l.waiting.is_empty() {
+                woken.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                l.update(&ctx);
+            }
+            l.take_copies()
+        };
+        l.add(&[root.join("a"), path("a", "flat.mp4")]).unwrap();
+        l.set_archived(&path("a", "VID_2.insv"), true);
+        assert!(l.waiting.is_empty());
+        assert_eq!(l.add(&[root.join("b"), path("b", "flat.mp4"), path("b", "VID_1.insv")]), Ok(6));
+        assert_eq!(l.entries.len(), 5);
+        // remembered, if the app is closed now
+        assert_eq!(l.paths(false).len() + l.paths(true).len(), 9);
+        let copies = settle(&mut l);
+        assert_eq!(copies.left_out, 2);
+        assert_eq!(copies.replaced, ["VID_1.insv", "VID_2.insv"].map(|n| (path("b", n), path("a", n))));
+        let of = |l: &Library, folder: &str| l.entries.iter().filter(|e| e.path.starts_with(root.join(folder))).count();
+        assert_eq!((of(&l, "a"), of(&l, "b")), (4, 3));
+        assert_eq!(l.take_copies(), Copies::default());
+
+        // the listed file is gone: its copy takes its place, in the archive
+        std::fs::remove_file(path("a", "VID_2.insv")).unwrap();
+        l.add(&[path("b", "VID_2.insv")]).unwrap();
+        let copies = settle(&mut l);
+        assert_eq!(copies, Copies { left_out: 0, replaced: vec![(path("a", "VID_2.insv"), path("b", "VID_2.insv"))] });
+        let archived: Vec<_> = l.part(true).map(|e| (e.path.clone(), e.missing)).collect();
+        assert_eq!(archived, [(path("b", "VID_2.insv"), false)]);
+
+        // missing since the start, so of unknown size; back after its copy was added
+        std::fs::remove_file(path("a", "VID_1.insv")).unwrap();
+        l.empty();
+        l.add(&[path("a", "VID_1.insv"), path("b", "VID_1.insv")]).unwrap();
+        assert_eq!((l.part(false).count(), l.waiting.len()), (2, 0));
+        write("a", "VID_1.insv", "first");
+        l.check();
+        while l.part(false).count() > 1 {
+            woken.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            l.update(&ctx);
+        }
+        assert_eq!(l.paths(false), [path("b", "VID_1.insv")]);
+        assert_eq!(l.take_copies().left_out, 1);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

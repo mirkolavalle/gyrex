@@ -41,8 +41,6 @@ pub enum Next<T = Frame> {
 
 /// What a `VideoReader` delivers: `Frame`s in memory (export, measurements) or `Picture`s.
 pub trait Deliver: Sized + Send + 'static {
-    /// Only for the screen: images that would not be copied in time may be smaller.
-    const FOR_SCREEN: bool;
     fn time(&self) -> f64;
     /// From a decoded frame; `direct` = leave it on the GPU, if the type allows it.
     fn from_decoded(raw: ffmpeg::frame::Video, time: f64, conv: &mut Converter, direct: bool) -> Result<Self, String>;
@@ -51,7 +49,6 @@ pub trait Deliver: Sized + Send + 'static {
 }
 
 impl Deliver for Frame {
-    const FOR_SCREEN: bool = false;
     fn time(&self) -> f64 {
         self.time
     }
@@ -64,7 +61,6 @@ impl Deliver for Frame {
 }
 
 impl Deliver for Picture {
-    const FOR_SCREEN: bool = true;
     fn time(&self) -> f64 {
         self.time()
     }
@@ -90,6 +86,18 @@ impl Deliver for Picture {
             _ => None,
         }
     }
+}
+
+/// What the frames are for.
+#[derive(Clone, Copy, PartialEq)]
+enum Purpose {
+    /// The images that would not be copied from the card in time may be smaller.
+    Screen,
+    /// All of them, as they are.
+    Export,
+    /// To read while the player plays: about 30 frames a second, with at least these pixels per
+    /// degree (see `SteadyReader::open_beside_the_player`).
+    BesidePlayer(f32),
 }
 
 /// Who decodes a video, for the user to know when it is not as usual.
@@ -130,7 +138,7 @@ impl VideoReader {
     /// frames in memory. `wake` is called for every ready frame.
     #[cfg(test)]
     pub fn open(path: &Path, from: f64, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
-        Self::start(&find_sources(path)?, from, Hardware::ToMemory, wake)
+        Self::start(&find_sources(path)?, from, Hardware::ToMemory, Purpose::Export, wake)
     }
 }
 
@@ -139,7 +147,7 @@ impl VideoReader<Picture> {
     /// GPU, if it can decode this video (see `direct`).
     pub fn open_for_screen(path: &Path, from: f64, hw: Hardware, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
         let hw = if hw == Hardware::Direct && !hwdecode::shares_images() { Hardware::ToMemory } else { hw };
-        Self::start(&find_sources(path)?, from, hw, wake)
+        Self::start(&find_sources(path)?, from, hw, Purpose::Screen, wake)
     }
 }
 
@@ -182,16 +190,11 @@ impl<T> Drop for VideoReader<T> {
 }
 
 impl<T: Deliver> VideoReader<T> {
-    fn start(specs: &[SourceSpec], from: f64, hw: Hardware, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
-        Self::start_at_pace(specs, from, hw, None, wake)
-    }
-
-    /// `beside`: to read beside the player (see `SteadyReader::open_beside_the_player`).
-    fn start_at_pace(
+    fn start(
         specs: &[SourceSpec],
         from: f64,
         hw: Hardware,
-        beside: Option<f32>,
+        purpose: Purpose,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
         let mut sources = specs
@@ -204,12 +207,12 @@ impl<T: Deliver> VideoReader<T> {
         {
             return Err(tr!("error-image-sizes"));
         }
-        if T::FOR_SCREEN && !direct {
-            sources = fit::fit(sources)?;
+        match purpose {
+            Purpose::Screen if !direct => sources = fit::fit(sources)?,
+            Purpose::BesidePlayer(detail) => fit::fit_for_detail(&mut sources, detail),
+            _ => {}
         }
-        if let Some(detail) = beside {
-            fit::fit_for_detail(&mut sources, detail);
-        }
+        let beside = matches!(purpose, Purpose::BesidePlayer(_));
         let decoding = Decoding {
             card: sources.iter().map(|s| s.card).reduce(|a, b| a.and(b)).flatten(),
             replacement: sources.iter().any(Source::is_replacement),
@@ -239,13 +242,13 @@ impl<T: Deliver> VideoReader<T> {
         let failed = Arc::new(AtomicBool::new(false));
         let error = Arc::clone(&failed);
         let pace = Pace::default();
-        if beside.is_some() {
+        if beside {
             pace.thirty_a_second(primary_period, from);
         }
         let pace = Arc::new(pace);
         let shared = Arc::clone(&pace);
         // where the CPU decodes, it is decoding that takes long: skipping would show nothing
-        let skipping = beside.is_some() || (!direct && sources.iter().all(|s| s.card.is_some()));
+        let skipping = beside || (!direct && sources.iter().all(|s| s.card.is_some()));
         // two threads for each source
         let mut watches = Vec::new();
         let mut watched = |s: &Source| {
@@ -429,22 +432,22 @@ fn compose_loop<T: Deliver>(
 /// Reads a video for the export, where no frame may be missing: when decoding stops because of an
 /// error (some GPUs now and then hang and are reset by the system) it starts again from the next
 /// frame. If it stops again in the same place, it goes on with the CPU.
-pub struct SteadyReader {
+pub struct SteadyReader<T = Frame> {
     path: PathBuf,
-    reader: VideoReader,
+    reader: VideoReader<T>,
     /// Where the reading starts, then the time of the last frame delivered.
     from: f64,
     last: Option<f64>,
     /// Whether a frame has arrived since the reader was opened.
     advanced: bool,
     hardware: Hardware,
-    /// About 30 frames a second, with at least these pixels per degree.
-    beside: Option<f32>,
+    purpose: Purpose,
 }
 
 impl SteadyReader {
+    #[cfg(test)]
     pub fn open(path: &Path, from: f64) -> Result<Self, String> {
-        Self::open_with(path, from, Hardware::ToMemory, None)
+        Self::open_with(path, from, Hardware::ToMemory, Purpose::Export)
     }
 
     /// To read while the player plays the same video: about 30 frames a second, whatever the video
@@ -452,16 +455,55 @@ impl SteadyReader {
     /// fit is decoded by the CPU. `detail`: how many pixels per degree are enough; the graphics card
     /// may make larger images smaller, because copying them takes long.
     pub fn open_beside_the_player(path: &Path, from: f64, detail: f32) -> Result<Self, String> {
-        Self::open_with(path, from, Hardware::BesidePlayer, Some(detail))
+        Self::open_with(path, from, Hardware::BesidePlayer, Purpose::BesidePlayer(detail))
+    }
+}
+
+impl SteadyReader<Picture> {
+    /// For the export. `on_card`: the frames stay on the graphics card, if it can decode this video.
+    pub fn open_for_export(path: &Path, from: f64, on_card: bool) -> Result<Self, String> {
+        let hardware = if on_card && hwdecode::shares_images() { Hardware::Direct } else { Hardware::ToMemory };
+        Self::open_with(path, from, hardware, Purpose::Export)
     }
 
-    fn open_with(path: &Path, from: f64, hardware: Hardware, beside: Option<f32>) -> Result<Self, String> {
-        let reader = Self::start(path, from, hardware, beside)?;
-        Ok(Self { path: path.to_path_buf(), reader, from, last: None, advanced: false, hardware, beside })
+    /// The frame just delivered, of second `time`, could not be used on the card: gives it again, and
+    /// from then on they all pass through memory.
+    pub fn pass_through_memory(&mut self, time: f64) -> Result<(), String> {
+        self.hardware = Hardware::ToMemory;
+        self.last = Some(time - 1e-4);
+        self.advanced = false;
+        self.restart(time)
+    }
+}
+
+impl<T: Deliver> SteadyReader<T> {
+    /// Width, with the lenses side by side, and height of the frames.
+    pub fn size(&self) -> [usize; 2] {
+        self.reader.size
     }
 
-    fn start(path: &Path, from: f64, hardware: Hardware, beside: Option<f32>) -> Result<VideoReader, String> {
-        VideoReader::start_at_pace(&find_sources(path)?, from, hardware, beside, || {})
+    /// Who decodes now.
+    pub fn decoding(&self) -> Decoding {
+        self.reader.decoding
+    }
+
+    /// Starts again with the CPU, leaving the memory of the graphics card free.
+    pub fn leave_the_card(&mut self) -> Result<(), String> {
+        self.hardware = Hardware::Never;
+        self.advanced = false;
+        self.restart(self.last.map_or(self.from, |l| l + FROM_TOLERANCE))
+    }
+
+    fn open_with(path: &Path, from: f64, hardware: Hardware, purpose: Purpose) -> Result<Self, String> {
+        let reader = VideoReader::start(&find_sources(path)?, from, hardware, purpose, || {})?;
+        Ok(Self { path: path.to_path_buf(), reader, from, last: None, advanced: false, hardware, purpose })
+    }
+
+    fn restart(&mut self, from: f64) -> Result<(), String> {
+        // the decoder in use is closed first: there may be no memory for two
+        self.reader.close();
+        self.reader = VideoReader::start(&find_sources(&self.path)?, from, self.hardware, self.purpose, || {})?;
+        Ok(())
     }
 
     /// See `VideoReader::start_seconds`.
@@ -470,14 +512,14 @@ impl SteadyReader {
     }
 
     /// The next frame, `None` at the end of the video. Error if it cannot be read in any way.
-    pub fn next_blocking(&mut self) -> Result<Option<Frame>, String> {
+    pub fn next_blocking(&mut self) -> Result<Option<T>, String> {
         loop {
             if let Some(f) = self.reader.next_blocking() {
                 // after starting again: only what is still missing
-                if self.last.is_some_and(|l| f.time <= l + 1e-6) {
+                if self.last.is_some_and(|l| f.time() <= l + 1e-6) {
                     continue;
                 }
-                self.last = Some(f.time);
+                self.last = Some(f.time());
                 self.advanced = true;
                 return Ok(Some(f));
             }
@@ -494,7 +536,11 @@ impl SteadyReader {
             }
             eprintln!("decoding starts again at {from:.2} s{}", if self.hardware == Hardware::Never { " on the CPU" } else { "" });
             self.advanced = false;
-            self.reader = Self::start(&self.path, from, self.hardware, self.beside)?;
+            if self.hardware == Hardware::Direct {
+                // the card may be starting again: in a moment it works, and the frames can stay there
+                thread::sleep(stuck::RESET);
+            }
+            self.restart(from)?;
         }
     }
 }

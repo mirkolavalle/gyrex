@@ -72,7 +72,7 @@ and color adjustments are kept too.
 
 | To | Do this |
 |---|---|
-| Add videos | open or drag them, as explained [above](#opening-videos); those already there are not added twice |
+| Add videos | open or drag them, as explained [above](#opening-videos); those already there are not added twice, even from [another folder](#copies) |
 | Sort them | press the first button at the top and choose by what, and if ascending or descending |
 | Arrange them by hand | drag a row to its new place |
 | Take one off the list | select it and press the trash can at the top, or right click → **Remove from the list** |
@@ -80,6 +80,12 @@ and color adjustments are kept too.
 | Put one aside when you are done | select it and press the box at the top, or right click → **Archive** |
 
 A folder is read only when you add it. If new videos arrive there later, add it again: only the missing ones go in.
+
+<a id="copies"></a>
+**Copies of the same video** in different folders take one row, the one already there, and a notice says so. Gyrex
+looks for videos with the same name and size, then compares pieces of the two files: different videos both stay in the
+list. A copy with another name also has its own row, for example to try another framing. If the file of the row is gone,
+the copy takes its place.
 
 **The order** is by file name until you choose another one: for the names given by the camera, that is the order of
 recording. The recording date is read from the name or, if you renamed the file, from inside it. When you drag a row,
