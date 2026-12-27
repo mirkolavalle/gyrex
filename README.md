@@ -85,15 +85,49 @@ The files are in the [latest release](https://github.com/mirkolavalle/gyrex/rele
 x86_64. Gyrex works on X11 and Wayland. The author uses it on X11; on Wayland it has been tried on GNOME
 and labwc, where only dragging a file onto the window does not work.
 
-**Ubuntu 24.04, Linux Mint 22**: download the `.deb` and, from the folder where you saved it, run
+Download the file for your system and, from the folder where you saved it, run its command.
+
+**Ubuntu 24.04, Linux Mint 22**
 
 ```sh
 sudo apt install ./gyrex_0.2.0-1_amd64.deb
 ```
 
-**Debian 13** has a package of its own, installed in the same way: `gyrex_0.2.0-1+deb13_amd64.deb`.
+**Ubuntu 26.04**
 
-With both, `apt` also installs the libraries that Gyrex needs.
+```sh
+sudo apt install ./gyrex_0.2.0-1+ubuntu26.04_amd64.deb
+```
+
+**Debian 13**
+
+```sh
+sudo apt install ./gyrex_0.2.0-1+deb13_amd64.deb
+```
+
+**Fedora 45**
+
+Gyrex needs [RPM Fusion](https://rpmfusion.org), a well-known community repository with the software that
+Fedora does not include, often because of patents. The FFmpeg in Fedora is one of those cases: it is a
+reduced version, which cannot read H.265 on the processor, the format of the X4, X5, X6 and of the ONE X2
+in 5.7K, and cannot export with x264 and x265. RPM Fusion has the missing part, and `dnf` adds it beside
+Fedora's FFmpeg, without replacing it.
+
+Enable its *free* repository, only once (skip this if you already have it):
+
+```sh
+sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+```
+
+Then install Gyrex:
+
+```sh
+sudo dnf install ./gyrex-0.2.0-1.fc45.x86_64.rpm
+```
+
+If `dnf` says `nothing provides libavcodec-freeworld`, RPM Fusion is not enabled yet: run the first command.
+
+`apt` and `dnf` also install the libraries that Gyrex needs.
 
 **Other distributions as recent as Ubuntu 24.04** (glibc 2.39 or newer): download the AppImage and run
 
@@ -123,8 +157,8 @@ something goes wrong.
 
 ## Building
 
-Gyrex needs Rust, FFmpeg and ALSA. It builds on Ubuntu 24.04, Debian 13, Fedora 45 and Arch Linux; on
-Ubuntu, with Rust from [rustup](https://rustup.rs):
+Gyrex needs Rust, FFmpeg and ALSA. It builds on Ubuntu 24.04 and 26.04, Debian 13, Fedora 45 and Arch Linux;
+on Ubuntu, with Rust from [rustup](https://rustup.rs):
 
 ```sh
 sudo apt install git curl gcc pkg-config clang libavcodec-dev libavformat-dev libavutil-dev \
@@ -134,7 +168,7 @@ cd gyrex
 cargo run --release
 ```
 
-The commands for the other distributions, and how to build a `.deb` or an AppImage, are in
+The commands for the other distributions, and how to build a `.deb`, an `.rpm` or an AppImage, are in
 [Building from source](docs/installation.md#building-from-source).
 
 ## Controls

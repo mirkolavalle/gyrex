@@ -3,8 +3,8 @@
 #
 #   packaging/build-deb.sh
 #
-# The package needs the FFmpeg version of the system it is built on: the one for Debian has it in
-# its name. To build that one from another system: packaging/build-deb-debian.sh
+# The package needs the FFmpeg version of the system it is built on, which is in its name except for
+# Ubuntu 24.04. To build it for another system: packaging/build-container.sh
 # Needs cargo-deb: cargo install cargo-deb
 set -euo pipefail
 
@@ -23,7 +23,12 @@ export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$repo=/gyrex --remap-path-p
 out=$CARGO_TARGET_DIR/debian
 rm -f "$out"/gyrex_*.deb "$out/SHA256SUMS"
 # shellcheck source=/dev/null
-revision=$(. /etc/os-release; [ "$ID" = debian ] && echo "1+deb$VERSION_ID" || echo 1)
+revision=$(. /etc/os-release
+    case $ID$VERSION_ID in
+        debian*) echo "1+deb$VERSION_ID" ;;
+        ubuntu26.04) echo "1+ubuntu$VERSION_ID" ;;
+        *) echo 1 ;;
+    esac)
 cargo deb --locked --deb-revision "$revision"
 
 cd "$out"

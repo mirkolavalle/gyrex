@@ -27,6 +27,8 @@ jobs:
         include:
           - { name: ubuntu, image: "ubuntu:24.04" }
           - { name: debian, image: "debian:13" }
+          - { name: ubuntu26, image: "ubuntu:26.04" }
+          - { name: fedora, image: "fedora:45" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,7 +40,11 @@ jobs:
       - name: Tests
         run: cargo test --release --locked
       - name: Package .deb
+        if: matrix.name != 'fedora'
         run: packaging/build-deb.sh
+      - name: Package .rpm
+        if: matrix.name == 'fedora'
+        run: packaging/build-rpm.sh
       - name: AppImage
         if: matrix.name == 'ubuntu'
         run: packaging/build-appimage.sh
@@ -47,6 +53,7 @@ jobs:
           name: ${{ matrix.name }}
           path: |
             target/package/debian/*.deb
+            target/package/rpm/*.rpm
             target/package/appimage/*.AppImage
             target/package/appimage/*.zsync
           if-no-files-found: error
@@ -62,6 +69,8 @@ jobs:
         include:
           - { name: ubuntu, image: "ubuntu:24.04" }
           - { name: debian, image: "debian:13" }
+          - { name: ubuntu26, image: "ubuntu:26.04" }
+          - { name: fedora, image: "fedora:45" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

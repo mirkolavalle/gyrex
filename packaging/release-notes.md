@@ -9,9 +9,18 @@
 
     sudo apt install ./gyrex_0.2.0-1_amd64.deb
 
+**Ubuntu 26.04** (x86_64): it has a package of its own
+
+    sudo apt install ./gyrex_0.2.0-1+ubuntu26.04_amd64.deb
+
 **Debian 13** (x86_64): it has a package of its own
 
     sudo apt install ./gyrex_0.2.0-1+deb13_amd64.deb
+
+**Fedora 45** (x86_64): the first command enables the *free* repository of RPM Fusion, needed for the video formats of these cameras; skip it if you already have it
+
+    sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+    sudo dnf install ./gyrex-0.2.0-1.fc45.x86_64.rpm
 
 **Other recent distributions** (x86_64, glibc 2.39 or newer): download the AppImage and run
 

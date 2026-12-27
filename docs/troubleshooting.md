@@ -108,7 +108,8 @@ Gyrex never changes your original videos: whatever you see here, they are safe.
 
 These pages have their own list:
 
-- [the `.deb` packages](installation.md#if-something-goes-wrong) and
+- [the `.deb` packages](installation.md#if-something-goes-wrong),
+  [the `.rpm` package](installation.md#fedora-the-rpm-package) and
   [the AppImage](installation.md#if-something-goes-wrong-1);
 - [importing from the camera](importing.md#if-something-goes-wrong);
 - [exporting](exporting.md#if-something-goes-wrong).

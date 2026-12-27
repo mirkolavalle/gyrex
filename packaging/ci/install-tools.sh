@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs what is needed to build the packages in a clean container of Ubuntu 24.04 or Debian 13.
+# Installs what is needed to build the packages in a clean container of Ubuntu, Debian or Fedora.
 # With "appimage" as argument, also what the AppImage needs. Fixed versions, with their checksums.
 set -euo pipefail
 
@@ -14,14 +14,18 @@ if [ "${1:-}" = appimage ]; then
     packages+=(binutils file libvulkan1 libgl1 libegl1 libgbm1 libxkbcommon0 libxkbcommon-x11-0
         libwayland-client0 libwayland-egl1 libx11-xcb1 libxcursor1 libxi6)
 fi
-apt-get update -qq
-apt-get install -y -qq --no-install-recommends "${packages[@]}" > /dev/null
+if command -v dnf > /dev/null; then
+    dnf install -y -q gcc pkgconf-pkg-config clang rpm-build ffmpeg-free-devel alsa-lib-devel > /dev/null
+else
+    apt-get update -qq
+    apt-get install -y -qq --no-install-recommends "${packages[@]}" > /dev/null
+fi
 
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --profile minimal --default-toolchain "$rust" --no-modify-path
 bin=${CARGO_HOME:-$HOME/.cargo}/bin
 export PATH=$bin:$PATH
-cargo install cargo-deb --version "$cargo_deb" --locked --quiet
+command -v dnf > /dev/null || cargo install cargo-deb --version "$cargo_deb" --locked --quiet
 
 # for the next steps of the workflow
 say() { if [ -n "${GITHUB_ENV:-}" ]; then echo "$1" >> "$GITHUB_ENV"; else echo "export $1"; fi; }

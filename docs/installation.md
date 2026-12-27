@@ -4,7 +4,8 @@
 
 - [What you need](#what-you-need)
 - [Which file to download](#which-file-to-download)
-- [Ubuntu 24.04, Linux Mint 22, Debian 13: the .deb packages](#ubuntu-2404-linux-mint-22-debian-13-the-deb-packages)
+- [Ubuntu, Linux Mint, Debian: the .deb packages](#ubuntu-linux-mint-debian-the-deb-packages)
+- [Fedora: the .rpm package](#fedora-the-rpm-package)
 - [Other distributions: the AppImage](#other-distributions-the-appimage)
 - [Graphics drivers](#graphics-drivers)
 - [Checking the download](#checking-the-download)
@@ -28,27 +29,35 @@ Everything is on the [latest release](https://github.com/mirkolavalle/gyrex/rele
 | File | For |
 |---|---|
 | `gyrex_0.2.0-1_amd64.deb` | Ubuntu 24.04, Linux Mint 22 and others based on Ubuntu 24.04 |
+| `gyrex_0.2.0-1+ubuntu26.04_amd64.deb` | Ubuntu 26.04 and others based on it |
 | `gyrex_0.2.0-1+deb13_amd64.deb` | Debian 13 and others based on it |
-| `gyrex-0.2.0-x86_64.AppImage` | any other distribution that is recent enough, such as Fedora and Arch Linux |
+| `gyrex-0.2.0-1.fc45.x86_64.rpm` | Fedora 45 |
+| `gyrex-0.2.0-x86_64.AppImage` | any other distribution that is recent enough, such as Arch Linux |
 | `SHA256SUMS` | [checking the download](#checking-the-download), optional |
 | `gyrex-0.2.0-x86_64.AppImage.zsync` | used by programs that update AppImages; you do not need to download it |
 
 The commands on this page use version 0.2.0: with a newer one, change the number.
 
-They all do the same things. The `.deb` packages are much smaller (6 MB instead of 100) because they use
-the libraries of your system, and they add Gyrex to the applications menu. The AppImage brings most
-libraries with it, so it does not depend on the versions your distribution has.
+They all do the same things. The `.deb` and `.rpm` packages are much smaller (6 or 7 MB instead of
+100) because they use the libraries of your system, and they add Gyrex to the applications menu. The
+AppImage brings most libraries with it, so it does not depend on the versions your distribution has.
 
-## Ubuntu 24.04, Linux Mint 22, Debian 13: the .deb packages
+## Ubuntu, Linux Mint, Debian: the .deb packages
 
-There are two, because each one works only with the FFmpeg version of its system: 6.1 in Ubuntu 24.04 and
-Linux Mint 22, 7.1 in Debian 13. Download the right one and open a terminal in the folder where you saved
-it.
+There are three, because each one works only with the FFmpeg version of its system: 6.1 in Ubuntu 24.04
+and Linux Mint 22, 8.0 in Ubuntu 26.04, 7.1 in Debian 13. Download the right one and open a terminal in
+the folder where you saved it.
 
 **Ubuntu 24.04, Linux Mint 22**
 
 ```sh
 sudo apt install ./gyrex_0.2.0-1_amd64.deb
+```
+
+**Ubuntu 26.04**
+
+```sh
+sudo apt install ./gyrex_0.2.0-1+ubuntu26.04_amd64.deb
 ```
 
 **Debian 13**
@@ -72,7 +81,7 @@ Most desktop systems already have nearly all of these.
 
 | Packages | What Gyrex uses them for |
 |---|---|
-| Ubuntu: `libavcodec60` `libavformat60` `libavutil58` `libavdevice60` `libswscale7` `libswresample4`<br>Debian: `libavcodec61` `libavformat61` `libavutil59` `libavdevice61` `libswscale8` `libswresample5` | FFmpeg: reading, decoding and encoding video and audio. It brings in x264 and x265, used to export on the processor |
+| Ubuntu 24.04: `libavcodec60` `libavformat60` `libavutil58` `libavdevice60` `libswscale7` `libswresample4`<br>Ubuntu 26.04: `libavcodec62` `libavformat62` `libavutil60` `libavdevice62` `libswscale9` `libswresample6`<br>Debian: `libavcodec61` `libavformat61` `libavutil59` `libavdevice61` `libswscale8` `libswresample5` | FFmpeg: reading, decoding and encoding video and audio. It brings in x264 and x265, used to export on the processor |
 | `libasound2t64` | sound |
 | `libvulkan1` | reaching the graphics card through its Vulkan driver |
 | `libegl1` | OpenGL, the fallback when there is no Vulkan |
@@ -92,15 +101,46 @@ If you usually install with `--no-install-recommends`, add the ones you need you
 
 ### If something goes wrong
 
-- **Some dependencies cannot be installed, such as `libavcodec60` or `libavcodec61`.** The package is
-  for another system. If you have Ubuntu 24.04 or Linux Mint 22, check that the file name has no
-  `+deb13`; on Debian 13, that it has it. On any other system use the AppImage. On Ubuntu 24.04 the
-  *universe* repository, where FFmpeg is, may also be turned off: `sudo add-apt-repository universe`
-  turns it on.
+- **Some dependencies cannot be installed, such as `libavcodec60`, `libavcodec61` or `libavcodec62`.**
+  The package is for another system. The file name should have `+ubuntu26.04` on Ubuntu 26.04, `+deb13`
+  on Debian 13, and neither on Ubuntu 24.04 and Linux Mint 22. On any other system use the AppImage. On
+  Ubuntu the *universe* repository, where FFmpeg is, may also be turned off:
+  `sudo add-apt-repository universe` turns it on.
+- **You moved from Ubuntu 24.04 to 26.04.** Install the package for 26.04: the old one asks for an FFmpeg
+  that is no longer there.
 - **"Download is performed unsandboxed as root".** Harmless: it only means that the file is in your
   home folder.
 - **You used `dpkg -i` and it complains about dependencies.** `sudo apt install -f` downloads them and
   completes the installation.
+
+## Fedora: the .rpm package
+
+It is for Fedora 45, with FFmpeg 9.0. The FFmpeg in Fedora's own repositories cannot read H.265 on the
+processor, nor export with x264 and x265, so Gyrex also asks for a part that is in
+[RPM Fusion](https://rpmfusion.org/Configuration). If you do not have it yet, enable its *free*
+repository, once:
+
+```sh
+sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+```
+
+Then, from the folder where you saved the package:
+
+```sh
+sudo dnf install ./gyrex-0.2.0-1.fc45.x86_64.rpm
+```
+
+`dnf` downloads the libraries that are missing. Start **Gyrex** from the applications menu, or
+double-click an `.insv` file.
+
+- **Update:** download the new package and install it with the same command.
+- **Remove:** `sudo dnf remove gyrex`.
+- **"nothing provides libavcodec-freeworld".** RPM Fusion is not enabled: run the first command.
+- **It asks for another version of `libavcodec.so`.** The package is for another Fedora: use the AppImage.
+- **Graphics card:** the drivers are in [the table below](#graphics-drivers).
+
+The package was tried in a clean container, by playing and exporting a video on the processor: not yet on
+a computer with Fedora.
 
 ## Other distributions: the AppImage
 
@@ -240,12 +280,12 @@ Every file you downloaded should be followed by `OK`. If one says `FAILED`, down
 ## Building from source
 
 Useful if there is no package for your system, or to try changes that are not released yet. Gyrex builds
-and passes its tests on Ubuntu 24.04 (FFmpeg 6.1), Debian 13 (FFmpeg 7.1), Fedora 45 (FFmpeg 9.0) and
-Arch Linux (FFmpeg 9.1). It is developed and used on the first.
+and passes its tests on Ubuntu 24.04 (FFmpeg 6.1) and 26.04 (FFmpeg 8.0), Debian 13 (FFmpeg 7.1), Fedora
+45 (FFmpeg 9.0) and Arch Linux (FFmpeg 9.1). It is developed and used on the first.
 
 ### 1. Libraries and tools
 
-**Ubuntu 24.04, Linux Mint 22, Debian 13**
+**Ubuntu, Linux Mint 22, Debian 13**
 
 ```sh
 sudo apt install git curl gcc pkg-config clang libavcodec-dev libavformat-dev libavutil-dev \
@@ -313,9 +353,9 @@ To run the tests: `cargo test --release`.
 
 **To update**, from the same folder: `git pull`, then `cargo run --release`.
 
-### A .deb package
+### A .deb or .rpm package
 
-On Ubuntu 24.04 and Debian 13 you can build a package for your own system, with the menu entry and the
+On Ubuntu and Debian you can build a package for your own system, with the menu entry and the
 double click on `.insv` files:
 
 ```sh
@@ -324,9 +364,18 @@ packaging/build-deb.sh
 sudo apt install ./target/package/debian/gyrex_*.deb
 ```
 
-The package is tied to the FFmpeg version of the system that built it, which is why there are two. To build
-the one for Debian 13 from another system, use `packaging/build-deb-debian.sh`: it needs Docker and leaves
-the package in `target/debian13/package`.
+On Fedora:
+
+```sh
+sudo dnf install rpm-build
+packaging/build-rpm.sh
+sudo dnf install ./target/package/rpm/gyrex-*.rpm
+```
+
+The package is tied to the FFmpeg version of the system that built it, which is why there are several. To
+build one for another system use `packaging/build-container.sh` with `ubuntu26.04`, `debian13` or
+`fedora45`: it needs Docker, and leaves the package in `target/`, for example in
+`target/fedora45/package`.
 
 ### An AppImage
 

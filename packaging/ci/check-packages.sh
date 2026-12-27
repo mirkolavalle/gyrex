@@ -1,19 +1,28 @@
 #!/usr/bin/env bash
-# Installs the .deb in this clean system and starts Gyrex on a fake screen; then the same with the
-# AppImage, if there is one.
+# Installs the .deb or the .rpm in this clean system and starts Gyrex on a fake screen; then the same
+# with the AppImage, if there is one.
 #
 #   packaging/ci/check-packages.sh FOLDER
 set -euo pipefail
 folder=$(cd "$1" && pwd)
 export DEBIAN_FRONTEND=noninteractive
 
-deb=$(find "$folder" -name '*.deb')
+package=$(find "$folder" -name '*.deb' -o -name '*.rpm')
 image=$(find "$folder" -name '*.AppImage')
-apt-get update -qq
+if command -v dnf > /dev/null; then
+    # FFmpeg with the formats of the cameras is there
+    dnf install -y -q "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" > /dev/null
+    get() { dnf install -y -q --setopt=install_weak_deps=False "$@" > /dev/null; }
+    screen_tools=(xorg-x11-server-Xvfb xdotool mesa-vulkan-drivers)
+else
+    apt-get update -qq
+    get() { apt-get install -y -qq --no-install-recommends "$@" > /dev/null; }
+    screen_tools=(xvfb xdotool mesa-vulkan-drivers)
+fi
 # the package alone first, so that a missing dependency shows
-apt-get install -y -qq --no-install-recommends "$deb" > /dev/null
-if ldd /usr/bin/gyrex | grep "not found"; then echo "libraries missing after installing $deb" >&2; exit 1; fi
-apt-get install -y -qq --no-install-recommends xvfb xdotool mesa-vulkan-drivers > /dev/null
+get "$package"
+if ldd /usr/bin/gyrex | grep "not found"; then echo "libraries missing after installing $package" >&2; exit 1; fi
+get "${screen_tools[@]}"
 
 export DISPLAY=:9 XDG_RUNTIME_DIR=/tmp/run
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
