@@ -67,7 +67,7 @@ What has been tried on each camera, on real files:
 
 | Camera | Tried on | Notes |
 |---|---|---|
-| **ONE X2** | 76 videos in 4K from a motorcycle, one short 5.7K clip | The author's camera, the only one used every day and the only one whose import over USB has been tried. |
+| **ONE X2** | 76 videos in 4K from a motorcycle, one short 5.7K clip | The camera Gyrex was born for: the only one used every day, and the only one whose import over USB has been tried. |
 | **X3** | 2 clips, one recorded while moving | |
 | **X4** | 1 clip, recorded while moving | |
 | **X5** | 1 clip, recorded on a motorcycle | |
@@ -82,7 +82,7 @@ same folder. If you have a camera or a mode that is not in the table, reports ar
 ## Install
 
 The files are in the [latest release](https://github.com/mirkolavalle/gyrex/releases/latest), for
-x86_64. Gyrex works on X11 and Wayland. The author uses it on X11; on Wayland it has been tried on GNOME
+x86_64. Gyrex works on X11 and Wayland. It is used every day on X11; on Wayland it has been tried on GNOME
 and labwc, where only dragging a file onto the window does not work.
 
 Download the file for your system and, from the folder where you saved it, run its command.
@@ -203,7 +203,7 @@ The commands for the other distributions, and how to build a `.deb`, an `.rpm` o
 
 ## How it was made
 
-Gyrex is developed with the help of AI: the author decides what it does and tries it on real ONE X2
+Gyrex is developed with the help of AI: a person makes the decisions, and every version is tried on real
 footage. Keep this in mind when judging how mature it is.
 
 It is written from scratch in Rust, with [egui](https://github.com/emilk/egui),
