@@ -377,8 +377,19 @@ fn decode<T: Deliver>(
             true
         };
         let mut read_all = || -> Result<(), String> {
-            for (stream, packet) in input.packets() {
-                if stream.index() != index {
+            loop {
+                // a new one each time: reading into the one before would leave its bytes in memory
+                let mut packet = ffmpeg::Packet::empty();
+                // not `packets()`, which ends in the same way at the end of the file and when the
+                // disk goes away: the export would be cut short without a word
+                match packet.read(&mut input) {
+                    Ok(()) => {}
+                    Err(ffmpeg::Error::Eof) => break,
+                    // a damaged packet: the next ones may be good
+                    Err(ffmpeg::Error::InvalidData) => continue,
+                    Err(e) => return Err(tr!("error-read", error = e.to_string())),
+                }
+                if packet.stream() != index {
                     continue;
                 }
                 reading.during(|| decoder.send_packet(&packet)).map_err(|e| format!("decoding error: {e}"))?;
