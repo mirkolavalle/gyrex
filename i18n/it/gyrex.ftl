@@ -481,6 +481,7 @@ error-audio-config = audio: configurazione non disponibile: { $error }
 error-audio-output-open = audio: impossibile aprire l'uscita: { $error }
 error-audio-output-start = audio: impossibile avviare l'uscita: { $error }
 error-audio-thread = audio: impossibile avviare il thread: { $error }
+error-audio-interrupted = la lettura dell'audio si è interrotta: spostati in un altro punto per riprovare
 
 ## Errors: camera data and measurements
 

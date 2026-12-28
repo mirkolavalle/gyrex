@@ -66,6 +66,8 @@ pub struct Playback {
     direct: bool,
     /// When decoding was last started again after an error, and how many times in a row.
     restarted: Option<(Instant, u32)>,
+    /// When the audio was last opened again after an error.
+    audio_reopened: Option<Instant>,
     /// Decoding stopped and could not be started again (see `take_interrupted`).
     interrupted: bool,
     /// The decoder is closed, to leave the graphics card to an export (see `rest`).
@@ -191,6 +193,7 @@ impl Playback {
             base: position,
             start: Instant::now(),
             restarted: None,
+            audio_reopened: None,
             interrupted: false,
             resting: false,
             next: None,
@@ -324,6 +327,19 @@ impl Playback {
             }
         }
         false
+    }
+
+    /// The audio stopped because of an error: tries again from where it was. If it has just been
+    /// tried, the video goes on without, and `audio_warning` says so.
+    fn reopen_audio(&mut self, volume: f32) {
+        if self.audio_reopened.replace(Instant::now()).is_some_and(|last| last.elapsed() < SAME_FAULT) {
+            self.audio_warning = Some(tr!("error-audio-interrupted"));
+            return;
+        }
+        (self.audio, self.audio_warning) = open_audio(&self.path, self.base, &self.reader);
+        if let Some(a) = &self.audio {
+            a.set_volume(volume);
+        }
     }
 
     /// Whether playback has just been paused because the video could not be decoded any more
@@ -521,7 +537,11 @@ impl Playback {
         if self.audio.as_ref().is_some_and(Audio::is_exhausted) {
             self.base = self.clock();
             self.start = Instant::now();
-            self.audio = None;
+            // (an error in the last instants is the same as the end)
+            let failed = self.audio.take().is_some_and(|a| a.failed()) && self.duration.is_none_or(|d| self.base < d - 0.5);
+            if failed {
+                self.reopen_audio(volume);
+            }
         }
         let t = self.clock();
         let mut to_show: Option<Picture> = None;
@@ -755,6 +775,46 @@ mod test {
         v.resume();
         run(&mut v, stopped + 1.5);
         assert!(v.is_playing() && v.position < stopped + 4.0 && v.reader.direct == direct);
+    }
+
+    /// With an audio that stops, the sound must come back by itself; if it cannot, the video must go
+    /// on without it and say so, until a jump finds it again.
+    /// `GYREX_VIDEO=… cargo test --release playback_with_audio_faults -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn playback_with_audio_faults() {
+        use crate::media::audio::FAULTY_AUDIO;
+        video::init().unwrap();
+        let path = PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
+        let config = egui_wgpu::WgpuConfiguration { wgpu_setup: crate::gpu::direct::setup().into(), ..Default::default() };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
+        view360::init(&rs);
+        let ctx = egui::Context::default();
+        let mut v = Playback::open(&path, Slot::Preview, &ctx, &rs).unwrap();
+        assert!(v.audio.is_some(), "no audio: {:?}", v.audio_warning);
+        let run = |v: &mut Playback, until: f64| {
+            let (start, from) = (Instant::now(), v.position);
+            while v.position < until && start.elapsed().as_secs() < 15 {
+                v.update(&rs, 0.0);
+                thread::sleep(std::time::Duration::from_millis(8));
+            }
+            let late = start.elapsed().as_secs_f64() - (v.position - from);
+            println!("at {:.2} s, {late:.2} s late, audio {}, warning {:?}", v.position, v.audio.is_some(), v.audio_warning);
+            assert!(v.is_playing() && v.position >= until && late < 1.0);
+        };
+        // once
+        faults::set(&[(FAULTY_AUDIO, 1.5, 1)]);
+        run(&mut v, 5.0);
+        assert!(v.audio.as_ref().is_some_and(|a| !a.failed()) && v.audio_warning.is_none());
+        // for good
+        faults::set(&[(FAULTY_AUDIO, 6.0, 1000)]);
+        run(&mut v, 8.0);
+        assert!(v.audio.is_none() && v.audio_warning.is_some());
+        faults::set(&[]);
+        v.seek(3.0, &ctx, &rs).unwrap();
+        run(&mut v, 4.0);
+        assert!(v.audio.is_some() && v.audio_warning.is_none());
     }
 
     /// An export of the video open in the player, which rests and then goes on from the same frame:

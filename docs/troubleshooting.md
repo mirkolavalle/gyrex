@@ -66,8 +66,8 @@ Gyrex never changes your original videos: whatever you see here, they are safe.
 - **"the video could not be read any further".** Starting again did not help. Press Play to try from there; if it
   always stops at the same point, the file is probably damaged there.
 - **"no audio".** Hold the mouse over the warning to read why. Usually no output device is available: check the sound
-  settings of the desktop, then open the video again. If there is no warning, look at the volume and at mute
-  (<kbd>M</kbd>).
+  settings of the desktop, then open the video again. If it says that the sound could not be read any further, jump to
+  another point of the video to try again. If there is no warning, look at the volume and at mute (<kbd>M</kbd>).
 
 ## The picture
 
@@ -125,7 +125,7 @@ gyrex
 or, with the AppImage, from the folder where it is:
 
 ```sh
-./gyrex-0.3.0-x86_64.AppImage
+./gyrex-0.3.1-x86_64.AppImage
 ```
 
 Some messages are harmless. These are the useful ones:

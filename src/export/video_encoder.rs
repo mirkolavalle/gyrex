@@ -154,6 +154,8 @@ impl VideoEncoder {
             match self.call(|encoder| encoder.receive_packet(&mut packet)) {
                 Ok(()) => {
                     packet.set_stream(self.stream);
+                    // the encoders do not all tell: without it the file would end where the last frame begins
+                    packet.set_duration(1);
                     packet.rescale_ts(self.base, file_base);
                     packet.write_interleaved(output).map_err(|e| tr!("error-export-video-write", error = e.to_string()))?;
                 }
@@ -396,3 +398,76 @@ fn block(index: i64, frame: ffmpeg::Rational) {
 /// In place of the stream, for a fault of the encoder in the tests.
 #[cfg(test)]
 pub const FAULTY_ENCODER: usize = usize::MAX;
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::export::{Format, Framing, Quality};
+    use crate::insta360::stabilization::Mode;
+
+    /// The last frame lasts as long as the others: if the file ended one frame early, players would
+    /// not show it.
+    #[test]
+    fn last_frame_is_shown() {
+        const FRAMES: i64 = 10;
+        crate::media::video::init().unwrap();
+        let [width, height] = [320, 240];
+        for (codec, rate) in [(Codec::H264, (30000, 1001)), (Codec::H265, (25, 1))] {
+            let name = codec_name(codec, None);
+            if ffmpeg::encoder::find_by_name(name).is_none() {
+                eprintln!("no {name} here: not tested");
+                continue;
+            }
+            let path = std::env::temp_dir().join(format!("gyrex_{name}_{}.mp4", std::process::id()));
+            let job = Job {
+                video: Default::default(),
+                spans: Vec::new(),
+                format: Format::Flat,
+                size: [width, height],
+                framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 90.0 },
+                keyframes: None,
+                codec,
+                quality: Quality::Medium,
+                engine: Engine::Cpu,
+                stabilization: Mode::Off,
+                rolling_shutter: false,
+                dynamic_seam: false,
+                color: Default::default(),
+                output: path.clone(),
+            };
+            let rate = ffmpeg::Rational::new(rate.0, rate.1);
+            let mut output = ffmpeg::format::output(&path).unwrap();
+            let mut video = VideoEncoder::open(&job, rate, &mut output, &Default::default()).unwrap();
+            output.write_header().unwrap();
+            let chroma = vec![128; (width * height / 4) as usize];
+            for n in 0..FRAMES {
+                let y = vec![16 + 20 * n as u8; (width * height) as usize];
+                video.send(&YuvImage { width, height, y, u: chroma.clone(), v: chroma.clone() }, n, &mut output).unwrap();
+            }
+            video.finish(&mut output).unwrap();
+            output.write_trailer().unwrap();
+            drop(output);
+
+            let mut input = ffmpeg::format::input(&path).unwrap();
+            let stream = input.stream(0).unwrap();
+            let lasts = stream.duration() as f64 * f64::from(stream.time_base());
+            let mut decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters()).unwrap().decoder().video().unwrap();
+            let mut frame = ffmpeg::frame::Video::empty();
+            let mut shown = 0;
+            for (_, packet) in input.packets() {
+                decoder.send_packet(&packet).unwrap();
+                while decoder.receive_frame(&mut frame).is_ok() {
+                    shown += 1;
+                }
+            }
+            decoder.send_eof().unwrap();
+            while decoder.receive_frame(&mut frame).is_ok() {
+                shown += 1;
+            }
+            std::fs::remove_file(&path).unwrap();
+            let expected = FRAMES as f64 / f64::from(rate);
+            assert!((lasts - expected).abs() < 0.001, "{name}: {lasts} s instead of {expected}");
+            assert_eq!(shown, FRAMES, "{name}");
+        }
+    }
+}

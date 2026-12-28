@@ -36,6 +36,8 @@ struct Shared {
     volume: AtomicU32,
     /// Decoding has finished (end of file or error).
     decoding_done: AtomicBool,
+    /// It finished because of an error.
+    failed: AtomicBool,
     /// Asks the decoding thread to stop.
     stop: AtomicBool,
 }
@@ -96,6 +98,7 @@ impl Audio {
             paused: AtomicBool::new(false),
             volume: AtomicU32::new(1.0f32.to_bits()),
             decoding_done: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         });
 
@@ -117,6 +120,7 @@ impl Audio {
                 let timing = (time_base, video_start, from);
                 if let Err(e) = decode(input, decoder, index, timing, &cd) {
                     eprintln!("audio: decoding stopped: {e}");
+                    cd.failed.store(true, Ordering::Relaxed);
                 }
                 cd.decoding_done.store(true, Ordering::Relaxed);
             })
@@ -147,6 +151,11 @@ impl Audio {
     /// The audio is over: decoding finished and queue empty.
     pub fn is_exhausted(&self) -> bool {
         self.c.decoding_done.load(Ordering::Relaxed) && self.c.queue.lock().unwrap().is_empty()
+    }
+
+    /// Decoding stopped before the end, because of an error.
+    pub fn failed(&self) -> bool {
+        self.c.failed.load(Ordering::Relaxed)
     }
 }
 
@@ -243,9 +252,22 @@ fn decode(
         Ok(true)
     };
 
-    for (stream, packet) in input.packets() {
-        if stream.index() != index {
+    loop {
+        let mut packet = ffmpeg::Packet::empty();
+        // not `packets()`, which ends in the same way at the end of the file and when the disk goes away
+        match packet.read(&mut input) {
+            Ok(()) => {}
+            Err(ffmpeg::Error::Eof) => break,
+            // a damaged packet: the next ones may be good
+            Err(ffmpeg::Error::InvalidData) => continue,
+            Err(e) => return Err(tr!("error-read", error = e.to_string())),
+        }
+        if packet.stream() != index {
             continue;
+        }
+        #[cfg(test)]
+        if crate::media::video::faults::hit(FAULTY_AUDIO, packet.pts().unwrap_or(0) as f64 * time_base - video_start) {
+            return Err("fault of the test".into());
         }
         decoder.send_packet(&packet).map_err(|e| format!("decoding error: {e}"))?;
         if !drain(&mut decoder)? {
@@ -256,6 +278,10 @@ fn decode(
     drain(&mut decoder)?;
     Ok(())
 }
+
+/// In place of the stream, for a fault of the audio in the tests.
+#[cfg(test)]
+pub const FAULTY_AUDIO: usize = usize::MAX - 1;
 
 #[cfg(test)]
 mod test {

@@ -8,7 +8,7 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.3.0), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.3.1), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
@@ -90,19 +90,19 @@ Download the file for your system and, from the folder where you saved it, run i
 **Ubuntu 24.04, Linux Mint 22**
 
 ```sh
-sudo apt install ./gyrex_0.3.0-1_amd64.deb
+sudo apt install ./gyrex_0.3.1-1_amd64.deb
 ```
 
 **Ubuntu 26.04**
 
 ```sh
-sudo apt install ./gyrex_0.3.0-1+ubuntu26.04_amd64.deb
+sudo apt install ./gyrex_0.3.1-1+ubuntu26.04_amd64.deb
 ```
 
 **Debian 13**
 
 ```sh
-sudo apt install ./gyrex_0.3.0-1+deb13_amd64.deb
+sudo apt install ./gyrex_0.3.1-1+deb13_amd64.deb
 ```
 
 **Fedora 45**
@@ -122,7 +122,7 @@ sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-releas
 Then install Gyrex:
 
 ```sh
-sudo dnf install ./gyrex-0.3.0-1.fc45.x86_64.rpm
+sudo dnf install ./gyrex-0.3.1-1.fc45.x86_64.rpm
 ```
 
 If `dnf` says `nothing provides libavcodec-freeworld`, RPM Fusion is not enabled yet: run the first command.
@@ -132,8 +132,8 @@ If `dnf` says `nothing provides libavcodec-freeworld`, RPM Fusion is not enabled
 **Other distributions as recent as Ubuntu 24.04** (glibc 2.39 or newer): download the AppImage and run
 
 ```sh
-chmod +x gyrex-0.3.0-x86_64.AppImage
-./gyrex-0.3.0-x86_64.AppImage
+chmod +x gyrex-0.3.1-x86_64.AppImage
+./gyrex-0.3.1-x86_64.AppImage
 ```
 
 FFmpeg is inside. The few libraries it takes from the system are already there on most desktops. If one
@@ -211,6 +211,14 @@ It is written from scratch in Rust, with [egui](https://github.com/emilk/egui),
 [wgpu](https://wgpu.rs) and [FFmpeg](https://ffmpeg.org). The file format was worked out from
 recorded files, public documentation and open source projects, without reverse engineering
 Insta360's software.
+
+## Contributors
+
+Thanks to everyone who helps make Gyrex better:
+
+- [Patrice Bringuier](https://github.com/pbringuier): steadier video with the X3 and X4
+  ([#1](https://github.com/mirkolavalle/gyrex/pull/1)), and exports that are no longer cut short by a read error
+  ([#2](https://github.com/mirkolavalle/gyrex/pull/2)).
 
 ## License
 
