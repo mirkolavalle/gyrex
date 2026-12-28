@@ -122,8 +122,8 @@ impl Source {
     /// Decodes the first frame, from the start of the file; its packets are added to `used`.
     pub(super) fn first_image(&mut self, mut used: Option<&mut Vec<ffmpeg::Packet>>) -> Result<ffmpeg::frame::Video, String> {
         let mut raw = ffmpeg::frame::Video::empty();
-        let mut packet = ffmpeg::Packet::empty();
         loop {
+            let mut packet = ffmpeg::Packet::empty();
             packet.read(&mut self.input).map_err(|e| format!("read: {e}"))?;
             if packet.stream() != self.index {
                 continue;
@@ -225,17 +225,18 @@ impl Source {
             super::faults::block(self.index, t);
         }
 
-        let mut packet = ffmpeg::Packet::empty();
-        loop {
+        // a new one for each reading: reading into the one before would leave its bytes in memory
+        let packet = loop {
+            let mut packet = ffmpeg::Packet::empty();
             match packet.read(&mut self.input) {
                 Ok(()) => {}
                 Err(ffmpeg::Error::Eof) => return Ok(None),
                 Err(e) => return Err(tr!("error-read", error = e.to_string())),
             }
             if packet.stream() == self.index {
-                break;
+                break packet;
             }
-        }
+        };
         // one packet, then end of stream: the decoder hands over the frame immediately
         self.decoder.send_packet(&packet).map_err(|e| tr!("error-decode", error = e.to_string()))?;
         self.decoder.send_eof().map_err(|e| tr!("error-decode", error = e.to_string()))?;
@@ -259,9 +260,9 @@ impl Source {
         self.decoder.flush();
         let mut conv = Converter::new(self.hint).with_height(self.height);
         let mut raw = ffmpeg::frame::Video::empty();
-        let mut packet = ffmpeg::Packet::empty();
         let mut result = None;
         'read: loop {
+            let mut packet = ffmpeg::Packet::empty();
             match packet.read(&mut self.input) {
                 Ok(()) => {}
                 Err(ffmpeg::Error::Eof) => break,
