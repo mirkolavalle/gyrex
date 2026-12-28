@@ -46,9 +46,9 @@ const HEADING_SMOOTHING: f64 = 0.6;
 
 /// Camera orientation over time, computed once when the file is opened.
 pub struct Stabilizer {
-    /// Milliseconds of the first sample and step between samples.
-    ms0: f64,
-    step_ms: f64,
+    /// When each IMU sample was taken (ms). The steps are not all the same: taking them for equal
+    /// put the gyroscope up to 30 ms away from the image in a long video of an X3.
+    times: Vec<f64>,
     /// Camera → world orientation (world: y up), one per IMU sample.
     orientations: Vec<DQuat>,
     /// Horizontal heading of the camera, already smoothed (radians, "unwrapped").
@@ -57,6 +57,8 @@ pub struct Stabilizer {
     initial_heading: f64,
     /// IMU milliseconds corresponding to video time 0.
     ms_video0: f64,
+    /// IMU milliseconds in a millisecond of the video ([`Trailer::clock_scale`]).
+    clock_scale: f64,
     /// How long the sensor takes to read a frame (ms), if known.
     readout_ms: Option<f64>,
 }
@@ -81,17 +83,16 @@ impl Correction {
     pub const NONE: Self = Self { rotation: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], readout: None };
 }
 
-/// Complementary filter (Mahony type) over `samples` from orientation `q`, with time step `dt`
-/// (negative to run backwards in time). `each` receives the orientation at the time of every
+/// Complementary filter (Mahony type) over `samples`, each with its time step in seconds
+/// (negative to run backwards in time), from orientation `q`. `each` receives the orientation at the time of every
 /// sample, that is halfway through its step; the orientation after the last one is returned.
 fn run_filter<'a>(
-    samples: impl Iterator<Item = &'a ImuSample>,
+    samples: impl Iterator<Item = (&'a ImuSample, f64)>,
     mut q: DQuat,
-    dt: f64,
     mut each: impl FnMut(DQuat),
 ) -> DQuat {
     let mut bias = DVec3::ZERO;
-    for c in samples {
+    for (c, dt) in samples {
         let mut w = sensor_to_view(c.gyro) - bias;
         let a = -sensor_to_view(c.acc); // pointing up
         let na = a.length();
@@ -122,7 +123,11 @@ impl Stabilizer {
         }
         let ms_video0 = t.first_frame_ms()?;
         let known = imu[0].ms..=imu[imu.len() - 1].ms;
-        known.contains(&ms_video0).then(|| Self { readout_ms: t.readout_ms(), ..Self::from_samples(&imu, ms_video0) })
+        known.contains(&ms_video0).then(|| Self {
+            readout_ms: t.readout_ms(),
+            clock_scale: t.clock_scale(),
+            ..Self::from_samples(&imu, ms_video0)
+        })
     }
 
     /// Whether the rolling shutter can be corrected.
@@ -131,9 +136,13 @@ impl Stabilizer {
     }
 
     fn from_samples(imu: &[ImuSample], ms_video0: f64) -> Self {
-        let ms0 = imu[0].ms;
-        let step_ms = (imu[imu.len() - 1].ms - ms0) / (imu.len() - 1) as f64;
-        let dt = step_ms / 1000.0;
+        let last = imu.len() - 1;
+        let step_ms = (imu[last].ms - imu[0].ms) / last as f64;
+        // the time each sample stands for: from halfway to the one before to halfway to the next
+        let dt = |i: usize| {
+            let (a, b) = (i.saturating_sub(1), (i + 1).min(last));
+            ((imu[b].ms - imu[a].ms) / (b - a) as f64).max(0.0) / 1000.0
+        };
 
         // Two passes. The filter needs a while to straighten a wrong start, and the start is often
         // wrong: it comes from the mean accelerometer of half a second, which in a corner or while
@@ -147,9 +156,9 @@ impl Stabilizer {
             DQuat::from_rotation_arc(up.normalize(), DVec3::Y)
         };
         let end = start(&imu[imu.len() - n0..]);
-        let q0 = run_filter(imu.iter().rev(), end, -dt, |_| {});
+        let q0 = run_filter(imu.iter().enumerate().rev().map(|(i, c)| (c, -dt(i))), end, |_| {});
         let mut orientations = Vec::with_capacity(imu.len());
-        run_filter(imu.iter(), q0, dt, |q| orientations.push(q));
+        run_filter(imu.iter().enumerate().map(|(i, c)| (c, dt(i))), q0, |q| orientations.push(q));
 
         // horizontal heading of the front lens axis, unwrapped and smoothed
         let mut raw: Vec<f64> = Vec::with_capacity(orientations.len());
@@ -164,18 +173,23 @@ impl Stabilizer {
         }
         let r = ((HEADING_SMOOTHING * 1000.0 / step_ms) as usize).max(1);
         let heading = moving_average(&raw, r);
-        let i0 = (((ms_video0 - ms0) / step_ms).max(0.0) as usize).min(raw.len() - 1);
+        let mut times: Vec<f64> = imu.iter().map(|c| c.ms).collect();
+        // a clock that steps back for an instant: the search needs them in order
+        for i in 1..times.len() {
+            times[i] = times[i].max(times[i - 1]);
+        }
+        let i0 = times.partition_point(|ms| *ms <= ms_video0).saturating_sub(1);
         let initial_heading = raw[i0];
 
-        Self { ms0, step_ms, orientations, heading, initial_heading, ms_video0, readout_ms: None }
+        Self { times, orientations, heading, initial_heading, ms_video0, clock_scale: 1.0, readout_ms: None }
     }
 
     /// The two samples around the IMU time `ms`: index of the first, and how far towards the
     /// second (0..1).
     fn samples_at(&self, ms: f64) -> (usize, f64) {
-        let x = ((ms - self.ms0) / self.step_ms).clamp(0.0, (self.orientations.len() - 1) as f64);
-        let i = (x.floor() as usize).min(self.orientations.len() - 2);
-        (i, x - i as f64)
+        let i = self.times.partition_point(|t| *t <= ms).saturating_sub(1).min(self.times.len() - 2);
+        let (a, b) = (self.times[i], self.times[i + 1]);
+        (i, if b > a { ((ms - a) / (b - a)).clamp(0.0, 1.0) } else { 0.0 })
     }
 
     /// Camera → world orientation at the IMU time `ms`.
@@ -191,7 +205,7 @@ impl Stabilizer {
         if mode == Mode::Off {
             return Correction::NONE;
         }
-        let ms = self.ms_video0 + t * 1000.0;
+        let ms = self.ms_video0 + t * 1000.0 * self.clock_scale;
         let (i, f) = self.samples_at(ms);
         let q = self.orientation(ms);
         let psi = match mode {
@@ -369,11 +383,11 @@ mod real_file_test {
         let start = std::time::Instant::now();
         let s = Stabilizer::from_trailer(&t).unwrap();
         println!("calcolo in {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
-        let duration = s.orientations.len() as f64 * s.step_ms / 1000.0;
+        let duration = s.orientations.len() as f64 * (s.times[1] - s.times[0]) / 1000.0;
         let mut pairs = Vec::new();
         let mut tt = 1.0;
         while tt < duration - 2.0 {
-            let i = ((s.ms_video0 + tt * 1000.0 - s.ms0) / s.step_ms) as usize;
+            let i = ((s.ms_video0 + tt * 1000.0 - s.times[0]) / (s.times[1] - s.times[0])) as usize;
             let q = s.orientations[i];
             // lean: sideways tilt = how much the camera's right axis rises or falls
             let right = q * DVec3::X;
@@ -381,7 +395,7 @@ mod real_file_test {
             let forward = q * DVec3::Z;
             let pitch = forward.y.asin().to_degrees();
             // turn rate (degrees/s) from the smoothed heading
-            let j = i + (0.5 * 1000.0 / s.step_ms) as usize;
+            let j = i + (0.5 * 1000.0 / (s.times[1] - s.times[0])) as usize;
             let turn = (s.heading[j] - s.heading[i]).to_degrees() / 0.5;
             pairs.push((lean, turn));
             if (tt as usize) % 5 == 0 && tt.fract() == 0.0 {
@@ -395,5 +409,34 @@ mod real_file_test {
         let vl: f64 = pairs.iter().map(|c| (c.0 - ml).powi(2)).sum();
         let vt: f64 = pairs.iter().map(|c| (c.1 - mt).powi(2)).sum();
         println!("correlazione piega ↔ virata: {:+.2}", cov / (vl * vt).sqrt());
+    }
+
+    /// Samples taken at uneven times: the orientation must be the one of the moment asked for.
+    #[test]
+    fn uneven_steps() {
+        // half a turn per second around up, for 60 s; every other second has fewer samples
+        let turn = std::f64::consts::PI;
+        let mut ms = 1000.0;
+        let mut imu = Vec::new();
+        while ms < 61_000.0 {
+            // up is -acc, and sensor_to_view turns -z into y
+            imu.push(ImuSample { ms, acc: [0.0, 0.0, 1.0], gyro: [0.0, 0.0, -turn] });
+            ms += if (ms / 1000.0) as u64 % 2 == 0 { 1.0 } else { 1.7 };
+        }
+        let s = Stabilizer::from_samples(&imu, 1000.0);
+        let heading = |ms: f64| {
+            let f = s.orientation(ms) * DVec3::Z;
+            f.x.atan2(f.z)
+        };
+        let h0 = heading(1000.0);
+        for t in [500.0, 7_300.0, 20_100.0, 31_900.0, 58_000.0] {
+            let turned = (heading(1000.0 + t) - h0 - turn * t / 1000.0 + turn).rem_euclid(2.0 * turn) - turn;
+            assert!(turned.abs() < 0.004, "{t} ms: {turned}");
+        }
+        // and a video that runs a little slower than the clock of the gyroscope
+        let slow = Stabilizer { clock_scale: 1.001, ..s };
+        let (a, b) = (slow.correction(10.0, Mode::Locked, false), slow.orientation(1000.0 + 10_010.0));
+        let expected = DMat3::from_quat(b.conjugate() * DQuat::from_rotation_y(slow.initial_heading)).as_mat3().to_cols_array_2d();
+        assert_eq!(a.rotation, expected);
     }
 }

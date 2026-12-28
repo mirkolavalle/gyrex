@@ -13,6 +13,8 @@ const FIXED_TAIL: usize = 32 + 4 + 4 + 32;
 pub const ID_INFO: u16 = 0x101;
 pub const ID_THUMBNAIL: u16 = 0x200;
 pub const ID_IMU: u16 = 0x300;
+/// When each frame was taken and for how long it was exposed.
+pub const ID_FRAMES: u16 = 0x400;
 
 /// The camera that recorded the file (info record: protobuf with field 1 = serial number,
 /// 2 = model, 3 = firmware).
@@ -316,6 +318,35 @@ impl Trailer {
         let shift = if self.camera().is_some_and(|c| c.model.ends_with(" X5")) { X5_SHIFT_MS } else { 0.0 };
         let (time, correction) = parse_first_frame(self.record(ID_INFO)?)?;
         Some(time / unit + correction + shift)
+    }
+
+    /// How much longer the time between two frames is on the clock of the IMU samples than in the
+    /// video, whose frame rate is a round number: some 0.003 % on an X3. It looks like nothing, but
+    /// after ten minutes the gyroscope is 20 ms away from the image, and the view shakes. From the
+    /// times of the frames (record `0x400`: microseconds and exposure in seconds, 16 bytes each, with
+    /// a few frames from before the recording); 1 if they are missing or do not make sense.
+    pub fn clock_scale(&self) -> f64 {
+        const RATES: [f64; 12] =
+            [24000.0 / 1001.0, 24.0, 25.0, 30000.0 / 1001.0, 30.0, 48.0, 50.0, 60000.0 / 1001.0, 60.0, 100.0, 120000.0 / 1001.0, 120.0];
+        let (Some(first), Some(data)) = (self.first_frame_ms(), self.record(ID_FRAMES)) else { return 1.0 };
+        if self.imu_format() != Some(ImuFormat::Compact) {
+            return 1.0;
+        }
+        let times: Vec<f64> = data
+            .chunks_exact(16)
+            .map(|v| u64::from_le_bytes(v[..8].try_into().unwrap()) as f64 / 1000.0)
+            .skip_while(|ms| *ms < first - 10.0)
+            .collect();
+        // long enough for the difference to be measured, and to matter
+        if times.len() < 60 || (times[0] - first).abs() > 10.0 {
+            return 1.0;
+        }
+        let n = times.len() - 1;
+        let period = (times[n] - times[0]) / n as f64;
+        let steady = times.iter().enumerate().all(|(i, ms)| (ms - times[0] - period * i as f64).abs() < 2.0);
+        let nominal = RATES.iter().map(|r| 1000.0 / r).min_by(|a, b| (a - period).abs().total_cmp(&(b - period).abs())).unwrap();
+        let scale = period / nominal;
+        if steady && (scale - 1.0).abs() < 3e-4 { scale } else { 1.0 }
     }
 
     /// How long the camera takes to read one frame from the sensor, from the first row to the
