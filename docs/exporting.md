@@ -6,6 +6,7 @@
 - [Choosing the part to export](#choosing-the-part-to-export)
 - [Exporting, step by step](#exporting-step-by-step)
 - [Several ranges](#several-ranges)
+- [All the videos at once](#all-the-videos-at-once)
 - [The options](#the-options)
 - [The framing of a flat video](#the-framing-of-a-flat-video)
 - [During the export](#during-the-export)
@@ -97,6 +98,24 @@ ranges follow one another with a plain cut, picture and sound, without transitio
 
 All the ranges are exported with the same options. For different ones, for example one vertical and one in 16:9,
 export them separately. When there are several files, **Choose…** asks only for their folder.
+
+## All the videos at once
+
+**Export → Export all the videos in 360…** exports each camera video of the list as a stabilized 360° video, one after
+the other. The archived ones are left out. You choose the options once, for all; the ranges and the keyframes are
+ignored, and each video keeps its own [colors](watching.md#colors).
+
+- **Resolution**: **Original** is as large as each video, for example 5760×2880 from a 5.7K one; **3840×1920** is the
+  size of the normal export. The file is never larger than the video. Above 4096 pixels of width, **Fast** always uses
+  H.265, because the graphics cards do not go further with H.264.
+- **Already done**: a video is skipped if its `NAME_360.mp4` is already there, made by Gyrex with the same
+  stabilization and the same length as the video, and not smaller than what you ask for; otherwise it is exported
+  again. So after stopping an export you can start it again: only the videos not finished are exported, from their
+  start. After changing the colors or the other options, tick **Export again the videos already done**. Files not made
+  by Gyrex are never replaced.
+- **If a video fails**, the export goes on with the next one. At the end the failed ones are at the top of the list,
+  each with the reason. If its disk goes away, Gyrex goes on with the videos on other disks, then waits
+  for it to come back, however long it takes, and starts that video again; after three attempts it counts as failed.
 
 ## The options
 

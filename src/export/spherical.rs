@@ -6,10 +6,11 @@
 //! enlarging it then does not move the media data, and the offsets stay valid. Only `moov`
 //! is read and rewritten, not the whole file.
 
-use std::fs::OpenOptions;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+use crate::insta360::stabilization::Mode;
 use crate::tr;
 
 const SPHERICAL_UUID: [u8; 16] = [
@@ -26,6 +27,18 @@ const SPHERICAL_XML: &str = concat!(
     "<GSpherical:ProjectionType>equirectangular</GSpherical:ProjectionType>",
     "</rdf:SphericalVideo>",
 );
+
+/// What tells the exports of Gyrex from the other files.
+const MADE_BY_GYREX: &[u8] = b"<GSpherical:StitchingSoftware>Gyrex<";
+
+/// Comment written in the 360 exports: the export of all the videos finds there how a file was made.
+pub fn comment(stabilization: Mode) -> &'static str {
+    match stabilization {
+        Mode::Off => "Gyrex, stabilization: off",
+        Mode::Horizon => "Gyrex, stabilization: horizon",
+        Mode::Locked => "Gyrex, stabilization: locked",
+    }
+}
 
 /// A box: type, start and size (header included), header size.
 #[derive(Clone, Copy, Debug)]
@@ -108,39 +121,54 @@ fn add_to_moov(moov: &mut Vec<u8>) -> Result<bool, String> {
     Err(tr!("error-mp4-no-video-track"))
 }
 
-/// Marks the MP4 at `path` as an equirectangular 360 video.
-pub fn inject(path: &Path) -> Result<(), String> {
-    let fail = |e: std::io::Error| tr!("error-360-metadata", error = e.to_string());
-    let mut file = OpenOptions::new().read(true).write(true).open(path).map_err(fail)?;
-    let len = file.metadata().map_err(fail)?.len();
-
-    // top-level boxes, reading only their headers: the last one must be moov
+/// Reads the `moov` box, which must be the last one, and where it starts. Of the others only the headers
+/// are read.
+fn read_moov(file: &mut File) -> io::Result<(u64, Vec<u8>)> {
+    let broken = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
+    let len = file.metadata()?.len();
     let mut pos = 0u64;
     let mut last = None;
     while pos + 8 <= len {
         let mut header = [0u8; 16];
-        file.seek(SeekFrom::Start(pos)).map_err(fail)?;
+        file.seek(SeekFrom::Start(pos))?;
         let n = (len - pos).min(16) as usize;
-        file.read_exact(&mut header[..n]).map_err(fail)?;
+        file.read_exact(&mut header[..n])?;
         let size = match u32::from_be_bytes(header[..4].try_into().unwrap()) {
             0 => len - pos,
             1 => u64::from_be_bytes(header[8..16].try_into().unwrap()),
             s => s as u64,
         };
-        if size < 8 {
-            return Err(tr!("error-360-metadata", error = tr!("error-mp4-structure")));
+        if size < 8 || size > len - pos {
+            return Err(broken(tr!("error-mp4-structure")));
         }
         last = Some((<[u8; 4]>::try_from(&header[4..8]).unwrap(), pos, size));
         pos += size;
     }
-    let Some((kind, moov_pos, moov_size)) = last else { return Err(tr!("error-360-metadata", error = tr!("error-mp4-empty"))) };
+    let Some((kind, moov_pos, moov_size)) = last else { return Err(broken(tr!("error-mp4-empty"))) };
     if &kind != b"moov" || moov_pos + moov_size != len {
-        return Err(tr!("error-360-metadata", error = tr!("error-mp4-moov-not-last")));
+        return Err(broken(tr!("error-mp4-moov-not-last")));
     }
 
     let mut moov = vec![0u8; moov_size as usize];
-    file.seek(SeekFrom::Start(moov_pos)).map_err(fail)?;
-    file.read_exact(&mut moov).map_err(fail)?;
+    file.seek(SeekFrom::Start(moov_pos))?;
+    file.read_exact(&mut moov)?;
+    Ok((moov_pos, moov))
+}
+
+/// Whether the file at `path` is a 360 video exported by Gyrex, any version.
+pub fn made_by_gyrex(path: &Path) -> io::Result<bool> {
+    match read_moov(&mut File::open(path)?) {
+        Ok((_, moov)) => Ok(moov.windows(MADE_BY_GYREX.len()).any(|w| w == MADE_BY_GYREX)),
+        Err(e) if matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Marks the MP4 at `path` as an equirectangular 360 video.
+pub fn inject(path: &Path) -> Result<(), String> {
+    let fail = |e: std::io::Error| tr!("error-360-metadata", error = e.to_string());
+    let mut file = OpenOptions::new().read(true).write(true).open(path).map_err(fail)?;
+    let (moov_pos, mut moov) = read_moov(&mut file).map_err(fail)?;
     if add_to_moov(&mut moov).map_err(|e| tr!("error-360-metadata", error = e))? {
         file.seek(SeekFrom::Start(moov_pos)).map_err(fail)?;
         file.write_all(&moov).map_err(fail)?;
@@ -184,7 +212,9 @@ mod tests {
         let path = dir.join("a.mp4");
         let original = sample();
         std::fs::write(&path, &original).unwrap();
+        assert!(!made_by_gyrex(&path).unwrap());
         inject(&path).unwrap();
+        assert!(made_by_gyrex(&path).unwrap());
         let data = std::fs::read(&path).unwrap();
         // everything before moov untouched
         let moov_at = 12 + 108; // ftyp + mdat
@@ -215,6 +245,7 @@ mod tests {
         f.extend(mp4_box(b"mdat", &[0u8; 10]));
         std::fs::write(&path, &f).unwrap();
         assert!(inject(&path).is_err());
+        assert!(!made_by_gyrex(&path).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

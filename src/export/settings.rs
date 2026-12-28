@@ -1,5 +1,5 @@
 //! The choices of the Export window: what to export, format, options and file. One function per
-//! group of options, in the order they appear.
+//! group of options, in the order they appear; those at the end are also in the window of all the videos.
 
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -38,9 +38,9 @@ impl ExportWindow {
             if self.format == Format::Flat {
                 self.framing_row(ui, player_view);
             }
-            self.codec_row(ui);
-            self.quality_row(ui);
-            self.speed_row(ui);
+            codec_row(ui, &mut self.codec);
+            quality_row(ui, &mut self.quality);
+            speed_row(ui, &mut self.engine);
             self.stabilization_row(ui);
             self.seam_row(ui);
         });
@@ -227,39 +227,6 @@ impl ExportWindow {
         }
     }
 
-    fn codec_row(&mut self, ui: &mut egui::Ui) {
-        ui.label("Codec:");
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.codec, Codec::H264, "H.264").on_hover_text(tr!("export-codec-h264-hint"));
-            ui.selectable_value(&mut self.codec, Codec::H265, "H.265").on_hover_text(tr!("export-codec-h265-hint"));
-        });
-        ui.end_row();
-    }
-
-    fn quality_row(&mut self, ui: &mut egui::Ui) {
-        ui.label(tr!("export-quality"));
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.quality, Quality::High, tr!("export-quality-high"))
-                .on_hover_text(tr!("export-quality-high-hint"));
-            ui.selectable_value(&mut self.quality, Quality::Medium, tr!("export-quality-medium"))
-                .on_hover_text(tr!("export-quality-medium-hint"));
-        });
-        ui.end_row();
-    }
-
-    fn speed_row(&mut self, ui: &mut egui::Ui) {
-        ui.label(tr!("export-speed"));
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.engine, Engine::Cpu, tr!("export-speed-cpu")).on_hover_text(tr!("export-speed-cpu-hint"));
-            ui.add_enabled_ui(gpu_encoding().is_some(), |ui| {
-                ui.selectable_value(&mut self.engine, Engine::Gpu, tr!("export-speed-gpu")).on_hover_text(tr!("export-speed-gpu-hint"));
-            })
-            .response
-            .on_disabled_hover_text(tr!("export-speed-gpu-unavailable"));
-        });
-        ui.end_row();
-    }
-
     fn stabilization_row(&mut self, ui: &mut egui::Ui) {
         ui.label(tr!("export-stabilization"));
         ui.add_enabled_ui(self.has_gyro, |ui| {
@@ -351,4 +318,37 @@ impl ExportWindow {
 /// Number field for an angle.
 fn degrees(value: &mut f32, range: RangeInclusive<f32>) -> egui::DragValue<'_> {
     egui::DragValue::new(value).range(range).speed(0.5).suffix("°").max_decimals(1)
+}
+
+pub(super) fn codec_row(ui: &mut egui::Ui, codec: &mut Codec) {
+    ui.label("Codec:");
+    ui.horizontal(|ui| {
+        ui.selectable_value(codec, Codec::H264, "H.264").on_hover_text(tr!("export-codec-h264-hint"));
+        ui.selectable_value(codec, Codec::H265, "H.265").on_hover_text(tr!("export-codec-h265-hint"));
+    });
+    ui.end_row();
+}
+
+pub(super) fn quality_row(ui: &mut egui::Ui, quality: &mut Quality) {
+    ui.label(tr!("export-quality"));
+    ui.horizontal(|ui| {
+        ui.selectable_value(quality, Quality::High, tr!("export-quality-high"))
+            .on_hover_text(tr!("export-quality-high-hint"));
+        ui.selectable_value(quality, Quality::Medium, tr!("export-quality-medium"))
+            .on_hover_text(tr!("export-quality-medium-hint"));
+    });
+    ui.end_row();
+}
+
+pub(super) fn speed_row(ui: &mut egui::Ui, engine: &mut Engine) {
+    ui.label(tr!("export-speed"));
+    ui.horizontal(|ui| {
+        ui.selectable_value(engine, Engine::Cpu, tr!("export-speed-cpu")).on_hover_text(tr!("export-speed-cpu-hint"));
+        ui.add_enabled_ui(gpu_encoding().is_some(), |ui| {
+            ui.selectable_value(engine, Engine::Gpu, tr!("export-speed-gpu")).on_hover_text(tr!("export-speed-gpu-hint"));
+        })
+        .response
+        .on_disabled_hover_text(tr!("export-speed-gpu-unavailable"));
+    });
+    ui.end_row();
 }

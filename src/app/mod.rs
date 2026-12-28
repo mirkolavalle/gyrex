@@ -114,6 +114,8 @@ pub struct Gyrex {
     import: import::ImportWindow,
     /// Export window.
     export: export::ExportWindow,
+    /// Window to export all the videos.
+    batch: export::BatchWindow,
     /// "Remove all keyframes…" was chosen: asking for confirmation.
     confirm_clear_keyframes: bool,
     /// Photos of the camera models and the Camera information window.
@@ -159,6 +161,7 @@ impl Gyrex {
             confirm_reset: false,
             import: Default::default(),
             export: Default::default(),
+            batch: Default::default(),
             confirm_clear_keyframes: false,
             camera_photos: Default::default(),
             about: Default::default(),
@@ -539,13 +542,19 @@ impl Gyrex {
         }
         let rs = frame.wgpu_render_state();
         self.export.show(ctx, &self.view, rs, self.video.as_mut());
+        let listed = self.library.iter().flat_map(|l| l.part(false));
+        self.batch.show(ctx, listed, &mut self.export.engine, rs, self.video.as_mut());
         // it rests during an export
-        if !self.export.is_running()
+        if !self.is_exporting()
             && let (Some(v), Some(rs)) = (&mut self.video, rs)
             && let Err(e) = v.wake(ctx, rs)
         {
             self.error = Some(e);
         }
+    }
+
+    fn is_exporting(&self) -> bool {
+        self.export.is_running() || self.batch.is_running()
     }
 }
 
@@ -566,7 +575,7 @@ impl eframe::App for Gyrex {
         self.menu_bar(ui, &mut asked);
         self.bottom_panel(ui, &mut asked);
         self.error_panel(ui);
-        let exporting = self.export.is_running();
+        let exporting = self.is_exporting();
         self.library_panel(ui, hovering, exporting, &mut asked);
         // during an export the player is paused and not drawn: the GPU is left to the export
         // (drawing the player at the same time slowed the export down several times)

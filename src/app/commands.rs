@@ -64,14 +64,21 @@ impl Gyrex {
     }
 
     fn run(&mut self, command: Command, seek_to: &mut Option<f64>, ctx: &egui::Context, frame: &eframe::Frame) {
-        // these work on the keyframes: first those of the subject being followed
-        if matches!(command, Command::ExportRange(_) | Command::ExportRanges | Command::ExportAll | Command::AddKeyframe | Command::RemoveKeyframeHere | Command::ClearKeyframes) {
+        // these work on the keyframes, or need the whole graphics card: first those of the subject being followed
+        if matches!(command, Command::ExportRange(_) | Command::ExportRanges | Command::ExportAll | Command::ExportBatch | Command::AddKeyframe | Command::RemoveKeyframeHere | Command::ClearKeyframes) {
             self.end_follow(None);
         }
         match command {
             Command::OpenFile => self.pick_file(ctx, frame),
             Command::OpenFolder => self.pick_folder(ctx),
             Command::Import => self.import.open = true,
+            // one export at a time
+            Command::ExportRange(_) | Command::ExportRanges | Command::ExportAll if self.batch.is_running() => self.batch.open = true,
+            Command::ExportBatch if self.export.is_running() => self.export.open = true,
+            Command::ExportBatch => {
+                self.export.open = false;
+                self.batch.open(self.stabilize);
+            }
             Command::ExportRange(t) => {
                 let range = self.video.as_ref().and_then(|v| v.marks().meant_at(t));
                 self.open_export(range.map_or(What::Ranges, What::Range));
@@ -108,6 +115,7 @@ impl Gyrex {
     /// Opens the Export window for the video being played.
     fn open_export(&mut self, what: What) {
         let Some(v) = &self.video else { return };
+        self.batch.open = false;
         let source = export::Source {
             video: &v.path,
             duration: v.duration.unwrap_or(0.0),

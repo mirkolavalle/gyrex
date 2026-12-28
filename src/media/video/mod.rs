@@ -19,7 +19,7 @@ use ffmpeg_next as ffmpeg;
 
 pub use fit::LENS_DEGREES;
 pub use frame::{CardPicture, Frame, Picture};
-pub use layout::proxy;
+pub use layout::{proxy, size_and_duration};
 pub use reader::{Decoding, Next, SteadyReader, VideoReader};
 pub use source::Hardware;
 pub use stills::StillReader;

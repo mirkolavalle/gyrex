@@ -346,6 +346,9 @@ fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, part: &Path, sh
     let mut output = ffmpeg::format::output_as(part, "mp4").map_err(|e| tr!("error-create-path", path = part.display().to_string(), error = e.to_string()))?;
     let mut video = VideoEncoder::open(job, rate, &mut output, watch)?;
     let mut audio = AudioCopy::open(&job.video, first.0, &mut output)?;
+    if job.format == Format::Spherical {
+        output.set_metadata(ffmpeg::Dictionary::from_iter([("comment", spherical::comment(job.stabilization))]));
+    }
     output.write_header().map_err(|e| tr!("error-export-header", error = e.to_string()))?;
 
     let slower = |slower| progress.lock().unwrap().slower = slower;

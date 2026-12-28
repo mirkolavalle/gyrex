@@ -63,6 +63,7 @@ range-remove-all = Remove all ranges
 menu-export-range = Export ranges…
 menu-export-range-disabled = mark a range first (I and O)
 menu-export-all = Export whole video…
+menu-export-batch = Export all the videos in 360…
 
 ## Help menu and About window
 
@@ -367,6 +368,34 @@ export-preview-keyframes-hint = framing from the keyframes
 export-preview-follows = the framing follows the keyframes
 export-preview-spherical = all around, in a 2:1 rectangle
 export-preview-frame = shows the frame of the player
+
+## Export of all the videos
+
+# Title of the window
+batch-title = Export all the videos in 360
+batch-note = Exports each video of the list, whole, as a stabilized 360 video, one after the other. Ranges and keyframes are ignored; the colors of each video are applied.
+# Choice of the folder: each file in the folder of its video
+batch-beside = Next to each video
+batch-original = Original
+batch-original-hint = as large as each video: 5760×2880 from a 5.7K one, 7680×3840 from an 8K one
+batch-smaller-hint = or the size of the video, if it is smaller
+batch-wide-h265 = Above 4096 pixels of width the graphics card needs H.265: those videos will use it.
+batch-redo = Export again the videos already done
+batch-redo-hint = otherwise a video is skipped if its file is there, made by Gyrex with the same stabilization, with the same length as the video and not smaller. Files not made by Gyrex are never replaced.
+batch-videos =
+    { $count ->
+        [one] { $count } video · { $time }
+       *[other] { $count } videos · { $time }
+    }
+batch-videos-hint = the camera videos of the list, without the archived ones
+batch-empty = There are no camera videos in the list
+batch-ready = { $ready } of { $count } ready
+batch-failed = { $count } not exported
+batch-already-there = already done
+batch-not-stabilized = no gyroscope data: not stabilized
+batch-not-ours = a file not made by Gyrex has this name
+batch-disk-away = The disk does not answer: waiting for it to come back.
+batch-time-left = { $time } left for all
 
 ## Import window
 

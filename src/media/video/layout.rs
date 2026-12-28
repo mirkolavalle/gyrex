@@ -66,6 +66,22 @@ fn video_streams(path: &Path) -> Result<(Vec<(usize, u32, u32)>, Option<f64>), S
     Ok((videos, duration))
 }
 
+/// Size in pixels of the two lenses side by side, whatever way the video keeps them.
+fn composed_size(path: &Path, videos: &[(usize, u32, u32)]) -> Option<[u32; 2]> {
+    match *videos {
+        [(_, w, h)] if library::partner(path).is_some() => Some([2 * w, h]),
+        [(_, w, h)] => Some([w, h]),
+        [(_, w, h), (_, w2, h2)] if (w, h) == (w2, h2) => Some([2 * w, h]),
+        _ => None,
+    }
+}
+
+/// Size in pixels of a video, with the two lenses side by side, and its duration in seconds.
+pub fn size_and_duration(path: &Path) -> Result<([u32; 2], f64), String> {
+    let (videos, duration) = video_streams(path)?;
+    composed_size(path, &videos).zip(duration).ok_or_else(|| tr!("error-no-video-stream"))
+}
+
 /// The small copy of a video (`LRV_…`, e.g. 1280×640 for a 3840×1920 ONE X2 video), if it can take
 /// its place for work that does not need the details: much quicker to decode. The copy always has
 /// the two lenses side by side in one stream, placed as in a composed frame (compared with the
@@ -74,13 +90,7 @@ pub fn proxy(path: &Path) -> Option<PathBuf> {
     let small = library::proxy_path(path)?;
     let (videos, duration) = video_streams(path).ok()?;
     let (small_videos, small_duration) = video_streams(&small).ok()?;
-    // size of the two lenses side by side, whatever way the video keeps them
-    let (w, h) = match videos[..] {
-        [(_, w, h)] if library::partner(path).is_some() => (2 * w, h),
-        [(_, w, h)] => (w, h),
-        [(_, w, h), (_, w2, h2)] if (w, h) == (w2, h2) => (2 * w, h),
-        _ => return None,
-    };
+    let [w, h] = composed_size(path, &videos)?;
     let [(_, small_w, small_h)] = small_videos[..] else { return None };
     let side_by_side = w == 2 * h && small_w == 2 * small_h && small_w < w;
     let same_duration = (duration? - small_duration?).abs() < 0.1;
