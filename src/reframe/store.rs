@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::{Curve, Followed, Framing, Keyframe, Keyframes};
@@ -79,11 +80,11 @@ pub fn file_in(folder: &Path, video: &Path) -> Result<PathBuf, String> {
     Ok(folder.join(format!("{name}-{size}.json")))
 }
 
-/// The file `old` is now `new`, perhaps with another name: its keyframes and color adjustments
-/// follow it. What `new` already has is not touched.
+/// The file `old` is now `new`, perhaps with another name: its keyframes, color adjustments
+/// and marked range follow it. What `new` already has is not touched.
 pub fn follow_rename(old: &Path, new: &Path) {
     let Some(root) = data_root() else { return };
-    for folder in ["reframe", "color"] {
+    for folder in ["reframe", "color", "range"] {
         if let Err(e) = follow_rename_in(&root.join(folder), old, new) {
             eprintln!("edits of {}: {e}", new.display());
         }
@@ -99,6 +100,31 @@ fn follow_rename_in(folder: &Path, old: &Path, new: &Path) -> Result<(), String>
         return Ok(());
     }
     std::fs::copy(&from, &to).map(|_| ()).map_err(|e| format!("could not write {}: {e}", to.display()))
+}
+
+/// Something else saved for a video, in a file of `folder` named as that of the keyframes; `None` if there
+/// is nothing or it is not valid (with a message on stderr).
+pub fn read_edit<T: DeserializeOwned>(folder: &Path, video: &Path) -> Option<T> {
+    let path = file_in(folder, video).ok()?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    serde_json::from_str(&text).inspect_err(|e| eprintln!("{} not valid ({e}), ignored", path.display())).ok()
+}
+
+/// Writes what `read_edit` reads; `None` deletes the file.
+pub fn write_edit<T: Serialize>(folder: &Path, video: &Path, edit: Option<&T>) -> Result<(), String> {
+    let path = file_in(folder, video)?;
+    let Some(edit) = edit else {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("could not delete {}: {e}", path.display())),
+            _ => Ok(()),
+        };
+    };
+    let text = serde_json::to_string_pretty(edit).map_err(|e| e.to_string())?;
+    let temporary = path.with_extension("json.tmp");
+    std::fs::create_dir_all(folder)
+        .and_then(|()| std::fs::write(&temporary, text + "\n"))
+        .and_then(|()| std::fs::rename(&temporary, &path))
+        .map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
 pub fn load(video: &Path) -> Keyframes {

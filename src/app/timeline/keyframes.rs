@@ -102,7 +102,7 @@ pub(super) fn edit(ui: &egui::Ui, lane: egui::Rect, scale: &Scale, keyframes: &m
             dragged = Some((time, x));
         }
         if r.clicked() {
-            result.keyframe_seek = Some(keyframe.time);
+            result.seek_to = Some(keyframe.time);
         }
         if let Some(chosen) = menu(&r, keyframe, index + 1 == before.len()) {
             action = Some((index, chosen));
@@ -110,7 +110,7 @@ pub(super) fn edit(ui: &egui::Ui, lane: egui::Rect, scale: &Scale, keyframes: &m
         diamonds.push(Diamond { index, x, active: r.hovered() || r.dragged() });
     }
     match action {
-        Some((i, Action::Goto)) => result.keyframe_seek = Some(before[i].time),
+        Some((i, Action::Goto)) => result.seek_to = Some(before[i].time),
         Some((i, Action::Remove)) => {
             keyframes.remove(i);
             result.keyframes_changed = true;

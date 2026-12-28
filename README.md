@@ -8,7 +8,7 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.2.0), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.3.0), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
@@ -37,7 +37,7 @@ problems.
     <img src="docs/site/images/follow.jpg" width="49%" alt="Following: a green box around the same motorbike further on, and a green line with diamonds growing under the timeline">
   </p>
 - **Color adjustments** for each video: saturation, contrast and shadows. The file is never modified.
-- **Export** the whole video or a range:
+- **Export** the whole video or only the ranges you mark, each in its own file or all joined into one:
   - 360° at 3840×1920, with the metadata that players and YouTube need to recognize it;
   - flat in 16:9, 9:16, 4:5 or 1:1;
   - H.264 or H.265, on the CPU (x264/x265) or on the GPU (VAAPI on Intel and AMD, NVENC on NVIDIA).
@@ -90,19 +90,19 @@ Download the file for your system and, from the folder where you saved it, run i
 **Ubuntu 24.04, Linux Mint 22**
 
 ```sh
-sudo apt install ./gyrex_0.2.0-1_amd64.deb
+sudo apt install ./gyrex_0.3.0-1_amd64.deb
 ```
 
 **Ubuntu 26.04**
 
 ```sh
-sudo apt install ./gyrex_0.2.0-1+ubuntu26.04_amd64.deb
+sudo apt install ./gyrex_0.3.0-1+ubuntu26.04_amd64.deb
 ```
 
 **Debian 13**
 
 ```sh
-sudo apt install ./gyrex_0.2.0-1+deb13_amd64.deb
+sudo apt install ./gyrex_0.3.0-1+deb13_amd64.deb
 ```
 
 **Fedora 45**
@@ -122,7 +122,7 @@ sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-releas
 Then install Gyrex:
 
 ```sh
-sudo dnf install ./gyrex-0.2.0-1.fc45.x86_64.rpm
+sudo dnf install ./gyrex-0.3.0-1.fc45.x86_64.rpm
 ```
 
 If `dnf` says `nothing provides libavcodec-freeworld`, RPM Fusion is not enabled yet: run the first command.
@@ -132,8 +132,8 @@ If `dnf` says `nothing provides libavcodec-freeworld`, RPM Fusion is not enabled
 **Other distributions as recent as Ubuntu 24.04** (glibc 2.39 or newer): download the AppImage and run
 
 ```sh
-chmod +x gyrex-0.2.0-x86_64.AppImage
-./gyrex-0.2.0-x86_64.AppImage
+chmod +x gyrex-0.3.0-x86_64.AppImage
+./gyrex-0.3.0-x86_64.AppImage
 ```
 
 FFmpeg is inside. The few libraries it takes from the system are already there on most desktops. If one
@@ -189,17 +189,18 @@ The commands for the other distributions, and how to build a `.deb`, an `.rpm` o
 | <kbd>F</kbd> | Add or update a keyframe |
 | <kbd>,</kbd> <kbd>.</kbd> | Previous / next keyframe |
 | <kbd>T</kbd> | Follow a subject, or stop following it |
-| <kbd>I</kbd> <kbd>O</kbd> | Start / end of the range to export |
+| <kbd>I</kbd> <kbd>O</kbd> | Start / end of a range to export |
 | <kbd>Ctrl</kbd>+<kbd>O</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Open a video / a folder |
 | <kbd>Ctrl</kbd>+<kbd>I</kbd> | Import |
-| <kbd>Ctrl</kbd>+<kbd>E</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | Export the range / the whole video |
+| <kbd>Ctrl</kbd>+<kbd>E</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | Export the ranges / the whole video |
 
 ## Known limits
 
 - Objects very close to the camera can still show a small ripple along the seam: the two lenses see
   them from different positions.
 - 360° export is always 3840×1920, even from 5.7K files.
-- One range per export; editing and joining clips is left to video editors.
+- The ranges of a video can be joined into one file, in order of time and with plain cuts; joining different videos,
+  transitions and music are left to video editors.
 
 ## How it was made
 

@@ -59,7 +59,8 @@ menu-export-mark-in = Set range start
 menu-export-mark-out = Set range end
 # Also in the context menu of the timeline
 range-remove = Remove range
-menu-export-range = Export range…
+range-remove-all = Remove all ranges
+menu-export-range = Export ranges…
 menu-export-range-disabled = mark a range first (I and O)
 menu-export-all = Export whole video…
 
@@ -117,7 +118,11 @@ player-play = Play (space)
 player-preparing = Preparing the video…
 # The range to export: start, end and length
 player-range = range { $start } { $arrow } { $end }  ({ $length })
-player-range-hint = to export: I = start, O = end
+# The one at the position shown, when there are more
+player-range-of = range { $number } of { $count }: { $start } { $arrow } { $end }  ({ $length })
+# Always more than one; the length is the sum
+player-ranges = { $count } ranges  ({ $length } in all)
+player-range-hint = to export: I = start, O = end. Outside a range they mark a new one
 player-range-remove-hint = remove range
 player-mute = Mute (M)
 player-no-audio = no audio
@@ -265,10 +270,23 @@ export-title = Export
 export-button = Export
 export-video = Video:
 export-what = Export:
-export-what-range = Range
-export-what-range-disabled = no range marked: use I and O, or right-click the timeline
+# Also the title of their list
+export-what-ranges = Ranges
+export-what-ranges-disabled = no range marked: use I and O, or right-click the timeline
+# Buttons that tick all the ranges, or none
+export-ranges-all = All
+export-ranges-none = None
+# How many of the $count ranges are ticked; the length is the sum
+export-ranges-chosen =
+    { $count ->
+        [one] { $chosen } of { $count } range  ({ $length } in all)
+       *[other] { $chosen } of { $count } ranges  ({ $length } in all)
+    }
 export-what-all = Whole video
 export-span = { $start } { $arrow } { $end }  (length { $length })
+# Only with at least two ranges ticked
+export-join = Join into one file
+export-join-hint = the ranges one after the other, in order of time; otherwise a file for each
 export-format = Format:
 export-format-flat = Flat
 export-note-spherical = Navigable 360 video: watch it by turning the view on YouTube, with a headset or in VLC (spherical metadata included). It contains everything around you; it is not suited to editing.
@@ -306,24 +324,42 @@ export-seam = Seam:
 export-rolling-shutter = Rolling shutter correction
 export-dynamic-seam = Dynamic seam
 export-file = File:
+export-folder = Folder:
 # Title of the file dialog
 export-save-title = Save the exported video
+export-folder-title = Folder for the exported videos
 # Name of a file type filter
 export-mp4-filter = MP4 videos
 export-file-exists = the file already exists: it will be overwritten
+export-files-exist =
+    { $count ->
+        [one] { $count } file already exists: it will be overwritten
+       *[other] { $count } files already exist: they will be overwritten
+    }
 export-in-progress = export in progress
-export-choose-output = choose the output file
+export-choose-range = tick at least one range
 export-starting = Preparing…
 export-finishing = Closing the file…
 export-frame = Frame { $done } of { $total }
+# Before the progress, when there are several
+export-range-of = Range { $number } of { $count }
 export-slower-memory = It may take longer: the graphics card cannot keep the frames.
 export-slower-other = It may take longer. The graphics card cannot decode: { $other } does it.
 export-slower-cpu = It may take much longer. The graphics card cannot decode: the processor does it.
 export-stop-question = Stop the export?
 export-done = Exported: { $name } · { $size } · in { $time }
+# Always more than one
+export-done-files = Exported: { $count } files · { $size } · in { $time }
 export-open = Open in the system player
+export-open-folder = Open the folder
 export-cancelled = Export canceled
 export-failed = Export stopped: { $error }
+# Of several files, those already made; $count is always more than one
+export-finished-before =
+    { $done ->
+        [one] { $done } file of { $count } is ready
+       *[other] { $done } files of { $count } are ready
+    }
 export-preview = Preview
 export-preview-exported-to = exported up to { $time }
 export-preview-no-video = no video
@@ -516,6 +552,7 @@ error-save-path = could not save { $path }: { $error }
 error-gpu-encoding-unavailable = encoding on the graphics card not available
 error-gpu-memory = not enough memory for the graphics card
 error-gpu = graphics card: { $error }
+error-gpu-drawing-stuck = the graphics card no longer answers, so the export was stopped. Close and reopen Gyrex, then try again; if it happens again, restart the computer
 error-gpu-read = reading from the GPU: { $error }
 error-export-audio-read = reading the audio: { $error }
 error-export-audio-write = writing the audio: { $error }

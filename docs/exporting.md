@@ -5,6 +5,7 @@
 - [360° or flat?](#360-or-flat)
 - [Choosing the part to export](#choosing-the-part-to-export)
 - [Exporting, step by step](#exporting-step-by-step)
+- [Several ranges](#several-ranges)
 - [The options](#the-options)
 - [The framing of a flat video](#the-framing-of-a-flat-video)
 - [During the export](#during-the-export)
@@ -29,43 +30,73 @@ stretched picture.
 
 ## Choosing the part to export
 
-You can export the whole video or a **range** of it. To mark a range:
+You can export the whole video, or only the parts you want: the **ranges**. To mark one:
 
 1. Go to where it should start and press <kbd>I</kbd>.
 2. Go to where it should end and press <kbd>O</kbd>.
 
-![The timeline with a range in amber between two brackets, and its times written above](site/images/range.jpg)
+Do the same further on to mark another: a video can have as many as you like.
 
-The range appears in amber on the timeline, and everything outside it is darker. To adjust it, drag the two
-brackets `[` `]`, or right-click the timeline and use **Set start here** and **Set end here**. The time and length
-are written above the timeline; the × beside them removes the range.
+![The timeline with three ranges in amber, each between two brackets, and the times of the second one written above](site/images/range.jpg)
 
-If you mark only the start, the range goes to the end of the video; if you mark only the end, it starts from the
-beginning. The range is not saved: it is gone when you open another video or close Gyrex.
+The ranges appear in amber on the timeline, and everything outside them is darker. What <kbd>I</kbd> and <kbd>O</kbd>
+do depends on where you are:
 
-Each export makes one file with one range. For several pieces, export several times.
+| Where you are | <kbd>I</kbd> | <kbd>O</kbd> |
+|---|---|---|
+| inside a range | moves its start here | moves its end here |
+| outside | marks a new range, from here to the next one, or to the end of the video | marks a new range, from the previous one, or from the start of the video, to here |
+
+So marking a new range never changes the others, and ranges never overlap.
+
+- **To adjust a range**, drag its two brackets `[` `]`: they stop where another range begins. Or right-click the
+  timeline and use **Set start here** and **Set end here**, which work like <kbd>I</kbd> and <kbd>O</kbd> at the point
+  you clicked.
+- **To remove one**, go inside it and press the × beside its times, above the timeline, or right-click it and choose
+  **Remove range**. **Export → Remove all ranges** removes them all.
+
+Above the timeline you read the times and the length of the range you are in or, outside them, how many there are and
+how long they are in all. Gyrex remembers the ranges of each video, until you remove them.
 
 ## Exporting, step by step
 
-1. Open the window from the **Export** menu: **Export range…** (<kbd>Ctrl</kbd>+<kbd>E</kbd>) or **Export whole
-   video…** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>).
+1. Open the window from the **Export** menu: **Export ranges…** (<kbd>Ctrl</kbd>+<kbd>E</kbd>) or **Export whole
+   video…** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>). For one range only, right-click it on the timeline and choose
+   **Export this range…**.
 2. Choose **360** or **Flat**. The box below says exactly what will come out.
 3. Check the options. They start from what you see in the player: stabilization, seam, framing and, if you chose
    one, the shape.
 4. Check the **file**: Gyrex suggests a name next to the original, such as `NAME_360.mp4` or
-   `NAME_flat_9x16_reframe.mp4`. **Choose…** changes name and folder. If a file with that name is already there,
-   a warning says so, and exporting replaces it.
+   `NAME_flat_9x16_reframe.mp4`; the name of a range also has its times. **Choose…** changes name and folder, for this
+   time only. If a file with that name is already there, a warning says so, and exporting replaces it.
 5. Press **Export**.
 
-When it ends, **Open in the system player** shows the result.
+When it ends, **Open in the system player** shows the result; with several files, **Open the folder** shows where they are.
 
-![The Export window, set for a vertical video that follows the keyframes: the options on the left, the preview on the right](site/images/export.jpg)
+![The Export window, set for a vertical video that follows the keyframes: the options on the left, the list of the ranges and the preview on the right](site/images/export.jpg)
 
 *In this picture **Fast** is gray because that computer has no graphics card that can encode video.*
 
 The preview on the right has the real shape of the video and shows the frame where the player is. To check another
 moment, move along the timeline: the window can stay open, and you can drag it out of the way. Widening it enlarges
 the preview.
+
+## Several ranges
+
+With **Ranges** selected, the window lists them above the preview, each with its times and length. Tick the ones to
+export; **All** and **None** tick or clear them together. If you change the ranges on the timeline while the window is
+open, the list follows.
+
+| | What you get | Good for |
+|---|---|---|
+| **Join into one file** off | a file for each range, with its times in the name, such as `NAME_flat_2m15s-3m40s.mp4` | choosing and arranging them in a video editor |
+| **Join into one file** on | one file with the ranges one after the other, in order of time, such as `NAME_360_3_ranges.mp4` | a video ready to watch, above all in 360°, which few editors can handle |
+
+**Join into one file** appears when at least two ranges are ticked, and is off each time you open the window. The
+ranges follow one another with a plain cut, picture and sound, without transitions.
+
+All the ranges are exported with the same options. For different ones, for example one vertical and one in 16:9,
+export them separately. When there are several files, **Choose…** asks only for their folder.
 
 ## The options
 
@@ -119,11 +150,12 @@ you get.
 
 ## During the export
 
-The bar shows the frames done, the speed and the time left. The player stops, to leave the graphics card to the
+The bar shows the frames done, the speed and the time left, and with several ranges which one is being exported. The player stops, to leave the graphics card to the
 export, and the preview shows the last frames written. Until the end the timeline does not move the video; then the
 player is ready again on the same frame.
 
-- **Cancel** stops the export and leaves no file.
+- **Cancel** stops the export and leaves no incomplete file. When there is a file for each range, those already
+  finished stay, and the window says how many they are.
 - **Closing the window** asks first whether to stop.
 - The file has a name ending in `.part` until it is complete.
 
@@ -165,7 +197,10 @@ day.
 - **"the graphics card no longer answers".** Its driver is stuck, and after 5 seconds Gyrex stops the export without
   leaving a file. Choose the **Slow** speed, or restart Gyrex to use **Fast** again.
 - **"the video cannot be read at…".** The original is probably damaged at that point. Compare it with the one on the
-  camera, if it is still there, and import it again. Meanwhile you can export the parts before and after it.
+  camera, if it is still there, and import it again. Meanwhile you can mark the parts before and after
+  it as two ranges, and export those.
+- **An export of several files stops halfway.** The files already finished are good: tick only the other ranges and
+  export again.
 - **The 360° video appears flat and stretched.** The player does not support 360° video. VLC does; on YouTube, wait
   for the processing to finish.
 - **The export is slow.** Choose the **Fast** speed. If it cannot be selected, see

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use eframe::egui_wgpu::wgpu;
 
 use crate::export::{Engine, Format, Job};
-use crate::gpu::direct;
+use crate::gpu::{self, direct};
 use crate::gpu::intake::{Input, Intake, Strips, within_memory};
 use crate::gpu::render::{Params, Projection, Renderer, YuvImage};
 use crate::insta360::lenses::Lenses;
@@ -22,6 +22,7 @@ use crate::insta360::seam::{Measurement, SECTORS, SeamProbe, SeamTracker, Shift}
 use crate::insta360::stabilization::{Correction, Stabilizer};
 use crate::insta360::trailer::Trailer;
 use crate::media::hwdecode::DecodeOn;
+use crate::media::stuck::Watch;
 use crate::media::video::{Picture, SteadyReader};
 use crate::tr;
 
@@ -45,7 +46,21 @@ pub enum Slower {
     Cpu,
 }
 
-/// Everything ready to read and draw the span of a job.
+/// Since when the graphics card has been working for the stages that wait for it.
+#[derive(Default)]
+pub struct CardWatch {
+    take: Watch,
+    draw: Watch,
+}
+
+impl CardWatch {
+    /// Whether the card does not answer any more.
+    pub fn expired(&self) -> bool {
+        self.take.expired() || self.draw.expired()
+    }
+}
+
+/// Everything ready to read and draw a span of a job.
 pub struct Pipeline<'a> {
     reader: SteadyReader<Picture>,
     renderer: Renderer,
@@ -57,7 +72,10 @@ pub struct Pipeline<'a> {
 /// What the stages share.
 struct Stages<'a> {
     job: &'a Job,
+    /// Where to stop (seconds).
+    end: f64,
     cancel: &'a AtomicBool,
+    watch: &'a CardWatch,
     /// Told how the frames travel, when it changes.
     slower: &'a (dyn Fn(Option<Slower>) + Sync),
     trailer: Option<Trailer>,
@@ -72,15 +90,17 @@ impl<'a> Pipeline<'a> {
     /// `slower` is called when it becomes known, or changes, why the export is slow (`None` = it is not).
     pub fn open(
         job: &'a Job,
+        (start, end): (f64, f64),
         device: &'a wgpu::Device,
         queue: &'a wgpu::Queue,
         cancel: &'a AtomicBool,
+        watch: &'a CardWatch,
         slower: &'a (dyn Fn(Option<Slower>) + Sync),
     ) -> Result<Self, String> {
         let trailer = Trailer::read(&job.video).unwrap_or(None);
         let stabilizer = trailer.as_ref().and_then(Stabilizer::from_trailer);
-        let mut reader = SteadyReader::open_for_export(&job.video, job.span.0, direct::supported(device))?;
-        let stages = Stages { job, cancel, slower, trailer, stabilizer, timings: Timings::default(), failure: Mutex::new(None) };
+        let mut reader = SteadyReader::open_for_export(&job.video, start, direct::supported(device))?;
+        let stages = Stages { job, end, cancel, watch, slower, trailer, stabilizer, timings: Timings::default(), failure: Mutex::new(None) };
         // Drawing takes its memory now, because it cannot do without. If later there is too little for the
         // decoder, the CPU takes its place; the same if it has already taken too much.
         let prepare = |size| {
@@ -126,7 +146,7 @@ impl<'a> Pipeline<'a> {
             let (image_tx, image_rx) = mpsc::sync_channel::<Drawn>(2);
             let stages = &stages;
 
-            scope.spawn(move || stages.decode(reader, Intake::new(device, queue), permit_tx, work_tx));
+            scope.spawn(move || stages.decode(reader, Intake::new(device, queue, &stages.watch.take), permit_tx, work_tx));
             // shared by the workers and dropped with the last of them
             let work_rx = Arc::new(Mutex::new(work_rx));
             for _ in 0..workers {
@@ -162,7 +182,7 @@ impl<'a> Pipeline<'a> {
 
 impl Stages<'_> {
     /// Numbers the frames; stops at the end of the span or when cancelled.
-    fn decode(&self, mut reader: SteadyReader<Picture>, mut intake: Intake, permits: SyncSender<()>, work: SyncSender<Numbered>) {
+    fn decode(&self, mut reader: SteadyReader<Picture>, mut intake: Intake<'_>, permits: SyncSender<()>, work: SyncSender<Numbered>) {
         let mut probe: Option<SeamProbe> = None;
         let mut said = None;
         let mut n = 0;
@@ -176,7 +196,7 @@ impl Stages<'_> {
                 Err(e) => return self.fail(e),
             };
             let time = picture.time();
-            if time >= self.job.span.1 || self.cancel.load(Ordering::Relaxed) {
+            if time >= self.end || self.cancel.load(Ordering::Relaxed) {
                 return;
             }
             let t = Instant::now();
@@ -282,9 +302,15 @@ impl Stages<'_> {
 
     /// Draws the frames on the graphics card and reads them back.
     fn draw(&self, device: &wgpu::Device, mut renderer: Renderer, frames: Receiver<ToDraw>, images: SyncSender<Drawn>) {
+        let limited = gpu::time_limit(device).is_some();
         for (input, params) in frames {
             let t = Instant::now();
-            let image = within_memory(device, || renderer.render(&input, &params));
+            let mut render = || {
+                #[cfg(test)]
+                crate::media::video::faults::block(FAULTY_DRAWING, input.time());
+                within_memory(device, || renderer.render(&input, &params))
+            };
+            let image = if limited { self.watch.draw.during(render) } else { render() };
             let image = image.unwrap_or_else(|| Err(tr!("error-export-gpu-memory")));
             Timings::add(&self.timings.draw, t);
             match image {
@@ -310,6 +336,10 @@ impl Stages<'_> {
         self.failure.lock().unwrap().get_or_insert(e);
     }
 }
+
+/// Stands for the stream in the `faults` of the tests.
+#[cfg(test)]
+pub const FAULTY_DRAWING: usize = usize::MAX - 2;
 
 /// Number of threads that measure the seam of different frames at the same time. Each
 /// measures one frame on a single thread (sectors in sequence): the frames are independent,

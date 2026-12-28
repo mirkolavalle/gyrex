@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::reframe::{data_root, file_in};
+use crate::reframe::{data_root, read_edit, write_edit};
 
 /// Each value goes from -1 to 1; 0 = as in the file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -45,36 +45,17 @@ pub fn save(video: &Path, color: &ColorAdjust) -> Result<(), String> {
 }
 
 fn load_in(folder: &Path, video: &Path) -> ColorAdjust {
-    let Ok(path) = file_in(folder, video) else { return ColorAdjust::default() };
-    let Ok(text) = std::fs::read_to_string(&path) else { return ColorAdjust::default() };
-    match serde_json::from_str::<ColorAdjust>(&text) {
-        Ok(c) => c.limited(),
-        Err(e) => {
-            eprintln!("color: {} not valid ({e}), ignored", path.display());
-            ColorAdjust::default()
-        }
-    }
+    read_edit(folder, video).map(ColorAdjust::limited).unwrap_or_default()
 }
 
 fn save_in(folder: &Path, video: &Path, color: &ColorAdjust) -> Result<(), String> {
-    let path = file_in(folder, video)?;
-    if color.is_neutral() {
-        return match std::fs::remove_file(&path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("could not delete {}: {e}", path.display())),
-            _ => Ok(()),
-        };
-    }
-    let text = serde_json::to_string_pretty(color).map_err(|e| e.to_string())?;
-    let temporary = path.with_extension("json.tmp");
-    std::fs::create_dir_all(folder)
-        .and_then(|()| std::fs::write(&temporary, text + "\n"))
-        .and_then(|()| std::fs::rename(&temporary, &path))
-        .map_err(|e| format!("could not write {}: {e}", path.display()))
+    write_edit(folder, video, (!color.is_neutral()).then_some(color))
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::reframe::file_in;
 
     #[test]
     fn saved_per_video() {

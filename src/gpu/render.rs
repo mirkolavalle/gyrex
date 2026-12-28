@@ -328,9 +328,7 @@ impl Renderer {
             });
         }
         drop(sender);
-        self.device
-            .poll(wgpu::PollType::Wait { submission_index: None, timeout: None })
-            .map_err(|e| format!("GPU: {e}"))?;
+        super::wait(&self.device, None)?;
         for (_, r) in receiver.iter() {
             r.map_err(|e| tr!("error-gpu-read", error = e.to_string()))?;
         }

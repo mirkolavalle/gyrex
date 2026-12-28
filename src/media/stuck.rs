@@ -3,7 +3,7 @@
 //! not used for other videos: they go to another card, or to the CPU.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -23,9 +23,22 @@ pub fn is_stuck(card: DecodeOn) -> bool {
     STUCK[card as usize].load(Ordering::Relaxed) > 0
 }
 
+/// Whether the card that draws, the window included, has once stopped answering.
+static DRAWING: AtomicBool = AtomicBool::new(false);
+
+/// The card that draws does not answer.
+pub fn drawing_stopped() {
+    DRAWING.store(true, Ordering::Relaxed);
+}
+
+/// Whether closing the window could wait for ever for the card that draws it.
+pub fn is_drawing_stuck() -> bool {
+    DRAWING.load(Ordering::Relaxed)
+}
+
 /// Whether some thread is still waiting for a card: the program cannot end in the usual way.
 pub fn any() -> bool {
-    is_stuck(DecodeOn::Chosen) || is_stuck(DecodeOn::Other)
+    is_stuck(DecodeOn::Chosen) || is_stuck(DecodeOn::Other) || is_drawing_stuck()
 }
 
 /// Leaves behind the threads that wait for `card`. When they end, if they do, it can be used again.

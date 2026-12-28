@@ -5,6 +5,9 @@
 #
 # The package needs the FFmpeg version of the system it is built on, which is in its name except for
 # Ubuntu 24.04. To build it for another system: packaging/build-container.sh
+# While the version in Cargo.toml ends with -dev the package is not to be published: it goes in
+# target/package/dev with date and time in its version, which comes before the final one
+# (0.3.0~dev20270131.0930 < 0.3.0), so each package installs over the previous one.
 # Needs cargo-deb: cargo install cargo-deb
 set -euo pipefail
 
@@ -20,7 +23,12 @@ rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
 export CARGO_TARGET_DIR=$repo/target/package
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$repo=/gyrex --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rustup_home=/rustup"
 
-out=$CARGO_TARGET_DIR/debian
+version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)
+case $version in
+    *-dev) out=$CARGO_TARGET_DIR/dev ;;
+    *) out=$CARGO_TARGET_DIR/debian ;;
+esac
+mkdir -p "$out"
 rm -f "$out"/gyrex_*.deb "$out/SHA256SUMS"
 # shellcheck source=/dev/null
 revision=$(. /etc/os-release
@@ -29,7 +37,10 @@ revision=$(. /etc/os-release
         ubuntu26.04) echo "1+ubuntu$VERSION_ID" ;;
         *) echo 1 ;;
     esac)
-cargo deb --locked --deb-revision "$revision"
+case $version in
+    *-dev) cargo deb --locked --output "$out/" --deb-version "${version%-dev}~dev$(date +%Y%m%d.%H%M)-$revision" ;;
+    *) cargo deb --locked --deb-revision "$revision" ;;
+esac
 
 cd "$out"
 deb=$(ls gyrex_*.deb)

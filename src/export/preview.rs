@@ -15,17 +15,23 @@ use crate::tr;
 
 impl ExportWindow {
     /// Preview of what will come out, with the real shape, on the frame shown by the player:
-    /// in the flat video drag to turn and wheel to zoom (they change the framing).
+    /// in the flat video drag to turn and wheel to zoom (they change the framing). Above it, the ranges.
     pub(super) fn preview(&mut self, ui: &mut egui::Ui, player: Option<&Playback>, settings_height: f32) {
         // the box takes the width left by the settings and their height, minus the lines of
         // text around it. Not the available height: in a resizable window, content that
         // depends on it makes the window grow at every frame.
         let line = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
-        let box_size = egui::vec2(ui.available_width().max(PREVIEW_BOX), (settings_height - 3.0 * line).max(PREVIEW_BOX));
+        let width = ui.available_width().max(PREVIEW_BOX);
         ui.vertical(|ui| {
-            ui.set_width(box_size.x);
+            ui.set_width(width);
+            let top = ui.cursor().top();
+            if self.only_ranges {
+                ui.add_enabled_ui(!self.is_running(), |ui| self.range_list(ui));
+            }
+            let list = ui.cursor().top() - top;
+            let box_size = egui::vec2(width, (settings_height - 3.0 * line - list).max(PREVIEW_BOX));
             ui.strong(tr!("export-preview"));
-            let size = self.job().size;
+            let size = self.size();
             // the shape centred in a fixed box, so the window does not change size with it
             let (area, _) = ui.allocate_exact_size(box_size, egui::Sense::hover());
             let rect = egui::Rect::from_center_size(area.center(), fitted(size, box_size));

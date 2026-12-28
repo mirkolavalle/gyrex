@@ -61,8 +61,8 @@ You can also right-click the timeline and choose **Follow subject from here…**
 | at the frame you are watching | <kbd>T</kbd>, <kbd>Esc</kbd> or **Stop following** above the timeline |
 | at an earlier point | right-click the timeline there, **Stop following here** |
 
-Otherwise it goes on to the end of the [range](exporting.md), if you started inside one, or of the video. Gyrex never
-decides by itself that the subject is lost: that is up to you.
+Otherwise it goes on to the end of the video, even beyond the [ranges](exporting.md#choosing-the-part-to-export) to
+export, if you marked any. Gyrex never decides by itself that the subject is lost: that is up to you.
 
 ## The colors
 

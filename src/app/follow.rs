@@ -191,8 +191,6 @@ impl Gyrex {
         let request = Request {
             video: v.path.clone(),
             start: v.position,
-            // the end of the marked range, if the subject is in it
-            end: v.range().filter(|(a, b)| (*a..*b).contains(&v.position)).map(|(_, b)| b),
             subject,
             framing: Framing::from_view(&self.view),
             mode: self.stabilize,

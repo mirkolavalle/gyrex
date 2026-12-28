@@ -23,9 +23,8 @@ const NEXT_SEARCHED: f64 = 0.06;
 /// What to follow, and where.
 pub struct Request {
     pub video: PathBuf,
-    /// The frame where the subject was chosen, and where to stop (`None` = end of the video).
+    /// The frame where the subject was chosen: the search goes from there to the end of the video.
     pub start: f64,
-    pub end: Option<f64>,
     pub subject: Subject,
     /// The view when it was chosen: its zoom and roll are kept.
     pub framing: Framing,
@@ -219,9 +218,6 @@ fn search(request: &Request, found: &Sender<Result<Found, String>>, wake: &impl 
     while let Some(frame) = reader.next_blocking()? {
         if frame.time < request.start - SAME_FRAME {
             continue;
-        }
-        if request.end.is_some_and(|end| frame.time > end + SAME_FRAME) {
-            break;
         }
         let (scene, tracker) = following.get_or_insert_with(|| {
             let scene = Scene {

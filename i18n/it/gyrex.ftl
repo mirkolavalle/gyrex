@@ -52,7 +52,8 @@ menu-export = Esporta
 menu-export-mark-in = Segna inizio del tratto
 menu-export-mark-out = Segna fine del tratto
 range-remove = Togli il tratto
-menu-export-range = Esporta tratto…
+range-remove-all = Togli tutti i tratti
+menu-export-range = Esporta tratti…
 menu-export-range-disabled = prima segna un tratto (I e O)
 menu-export-all = Esporta video intero…
 
@@ -105,7 +106,9 @@ player-pause = Pausa (spazio)
 player-play = Play (spazio)
 player-preparing = Preparo il video…
 player-range = tratto { $start } { $arrow } { $end }  ({ $length })
-player-range-hint = da esportare: I = inizio, O = fine
+player-range-of = tratto { $number } di { $count }: { $start } { $arrow } { $end }  ({ $length })
+player-ranges = { $count } tratti  ({ $length } in tutto)
+player-range-hint = da esportare: I = inizio, O = fine. Fuori da un tratto ne segnano uno nuovo
 player-range-remove-hint = togli il tratto
 player-mute = Muto (M)
 player-no-audio = senza audio
@@ -240,10 +243,19 @@ export-title = Esporta
 export-button = Esporta
 export-video = Video:
 export-what = Da esportare:
-export-what-range = Tratto
-export-what-range-disabled = nessun tratto segnato: usa I e O, o il tasto destro sulla timeline
+export-what-ranges = Tratti
+export-what-ranges-disabled = nessun tratto segnato: usa I e O, o il tasto destro sulla timeline
+export-ranges-all = Tutti
+export-ranges-none = Nessuno
+export-ranges-chosen =
+    { $chosen ->
+        [one] { $chosen } tratto su { $count }  ({ $length } in tutto)
+       *[other] { $chosen } tratti su { $count }  ({ $length } in tutto)
+    }
 export-what-all = Video intero
 export-span = { $start } { $arrow } { $end }  (durata { $length })
+export-join = Unisci in un file solo
+export-join-hint = i tratti uno dopo l'altro, in ordine di tempo; altrimenti un file per ognuno
 export-format = Formato:
 export-format-flat = Piatto
 export-note-spherical = Video 360 navigabile: si guarda girando la vista su YouTube, con un visore o in VLC (metadati sferici inclusi). Contiene tutto quello che c'è intorno; non è adatto al montaggio.
@@ -281,22 +293,37 @@ export-seam = Giunzione:
 export-rolling-shutter = Correzione rolling shutter
 export-dynamic-seam = Cucitura dinamica
 export-file = File:
+export-folder = Cartella:
 export-save-title = Salva il video esportato
+export-folder-title = Cartella per i video esportati
 export-mp4-filter = Video MP4
 export-file-exists = il file esiste già: verrà sovrascritto
+export-files-exist =
+    { $count ->
+        [one] { $count } file esiste già: verrà sovrascritto
+       *[other] { $count } file esistono già: verranno sovrascritti
+    }
 export-in-progress = esportazione in corso
-export-choose-output = scegli il file di uscita
+export-choose-range = scegli almeno un tratto
 export-starting = Preparazione…
 export-finishing = Chiusura del file…
 export-frame = Fotogramma { $done } di { $total }
+export-range-of = Tratto { $number } di { $count }
 export-slower-memory = Potrebbe richiedere più tempo: la scheda video non tiene i fotogrammi.
 export-slower-other = Potrebbe richiedere più tempo. La scheda video non riesce a decodificare: decodifica { $other }.
 export-slower-cpu = Potrebbe richiedere molto più tempo. La scheda video non riesce a decodificare: decodifica il processore.
 export-stop-question = Interrompere l'esportazione?
 export-done = Esportato: { $name } · { $size } · in { $time }
+export-done-files = Esportati: { $count } file · { $size } · in { $time }
 export-open = Apri nel lettore di sistema
+export-open-folder = Apri la cartella
 export-cancelled = Esportazione annullata
 export-failed = Esportazione interrotta: { $error }
+export-finished-before =
+    { $done ->
+        [one] { $done } file su { $count } è pronto
+       *[other] { $done } file su { $count } sono pronti
+    }
 export-preview = Anteprima
 export-preview-exported-to = esportato fino a { $time }
 export-preview-no-video = nessun video
@@ -478,6 +505,7 @@ error-save-path = impossibile salvare { $path }: { $error }
 error-gpu-encoding-unavailable = codifica sulla scheda video non disponibile
 error-gpu-memory = memoria insufficiente per la scheda video
 error-gpu = scheda video: { $error }
+error-gpu-drawing-stuck = la scheda video non risponde più, quindi l'esportazione si è fermata. Chiudi e riapri Gyrex, poi riprova; se succede ancora, riavvia il computer
 error-gpu-read = lettura dalla GPU: { $error }
 error-export-audio-read = lettura dell'audio: { $error }
 error-export-audio-write = scrittura dell'audio: { $error }

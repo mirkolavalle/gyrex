@@ -356,7 +356,7 @@ impl Shared {
                 self.0.len() - 1
             }
             None => {
-                device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
+                super::wait(device, None)?;
                 free(&self.0).ok_or("the graphics card does not finish drawing")?
             }
         };
@@ -406,6 +406,6 @@ fn new_image(device: &wgpu::Device, queue: &wgpu::Queue, cuda: &Cuda, image: &Cu
         planes.iter().map(|p| wgpu::wgt::TextureTransition { texture: &p.texture, selector: None, state }),
     );
     queue.submit([encoder.finish()]);
-    device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
+    super::wait(device, None)?;
     Ok(Image { width, height, ten_bits: image.ten_bits, planes, busy: Arc::default() })
 }

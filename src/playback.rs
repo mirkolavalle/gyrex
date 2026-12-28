@@ -10,6 +10,7 @@ use std::time::Instant;
 use eframe::egui;
 use eframe::egui_wgpu;
 
+use crate::marks::{self, Change, Marks};
 use crate::media::audio::Audio;
 use crate::insta360::lenses::Lenses;
 use crate::insta360::seam::{SECTORS, SeamTracker, Shift};
@@ -89,9 +90,9 @@ pub struct Playback {
     pub filmstrip: Option<Filmstrip>,
     /// Part of the video shown by the timeline.
     pub timeline_zoom: Zoom,
-    /// Start and end of the range to export (I/O keys), if marked.
-    mark_in: Option<f64>,
-    mark_out: Option<f64>,
+    /// Start and end of the range to export (I/O keys), if marked, and since when they wait to be written.
+    marks: Marks,
+    marks_unsaved: Option<Instant>,
     /// Reframing keyframes of this video (main player only; empty in the preview).
     pub keyframes: Keyframes,
     /// Keyframes changed and not yet written, since this instant.
@@ -164,6 +165,10 @@ impl Playback {
             a.set_paused(preparing.is_some());
         }
         let position = first.time();
+        let marks = match reader.duration {
+            Some(duration) if slot == Slot::Main => marks::load(path, duration),
+            duration => Marks::new(duration.unwrap_or(0.0)),
+        };
         let _ = seam_jobs.send(SeamJob { picture: first, reset: true });
         let camera = trailer.as_ref().and_then(Trailer::camera);
         Ok(Self {
@@ -198,8 +203,8 @@ impl Playback {
             scrubber,
             filmstrip,
             timeline_zoom: Zoom::default(),
-            mark_in: None,
-            mark_out: None,
+            marks,
+            marks_unsaved: None,
             keyframes: if slot == Slot::Main { reframe::load(path) } else { Keyframes::new() },
             keyframes_unsaved: None,
             color: if slot == Slot::Main { crate::color::load(path) } else { ColorAdjust::default() },
@@ -391,43 +396,34 @@ impl Playback {
         }
     }
 
-    /// Marks the start of the range at second `t`.
-    pub fn set_mark_in(&mut self, t: f64) {
-        self.mark_in = Some(self.clamp_time(t));
-        self.order_marks();
+    /// The ranges marked for the export.
+    pub fn marks(&self) -> &Marks {
+        &self.marks
     }
 
-    /// Marks the end of the range at second `t`.
-    pub fn set_mark_out(&mut self, t: f64) {
-        self.mark_out = Some(self.clamp_time(t));
-        self.order_marks();
-    }
-
-    pub fn clear_marks(&mut self) {
-        self.mark_in = None;
-        self.mark_out = None;
-    }
-
-    /// The marked range (start, end) in seconds: `None` if neither end is marked; a missing
-    /// end is the start or the end of the video.
-    pub fn range(&self) -> Option<(f64, f64)> {
-        if self.mark_in.is_none() && self.mark_out.is_none() {
-            return None;
+    /// Changes the marked ranges, which are written soon (`save_marks_if_due`).
+    pub fn change_marks(&mut self, change: Change) {
+        if self.marks.apply(change) {
+            self.marks_unsaved.get_or_insert_with(Instant::now);
         }
-        let end = self.mark_out.or(self.duration).unwrap_or(self.position);
-        Some((self.mark_in.unwrap_or(0.0), end))
     }
 
-    fn clamp_time(&self, t: f64) -> f64 {
-        t.clamp(0.0, self.duration.unwrap_or(f64::MAX))
+    /// Like `save_keyframes_if_due`, for the marked ranges.
+    pub fn save_marks_if_due(&mut self) -> Option<std::time::Duration> {
+        let elapsed = self.marks_unsaved?.elapsed();
+        if elapsed < KEYFRAMES_SAVE_DELAY {
+            return Some(KEYFRAMES_SAVE_DELAY - elapsed);
+        }
+        self.save_marks();
+        None
     }
 
-    /// A start after the end: the two are swapped.
-    fn order_marks(&mut self) {
-        if let (Some(a), Some(b)) = (self.mark_in, self.mark_out)
-            && a > b
+    /// Writes the marked ranges now, if they changed.
+    pub fn save_marks(&mut self) {
+        if self.marks_unsaved.take().is_some()
+            && let Err(e) = marks::save(&self.path, &self.marks)
         {
-            (self.mark_in, self.mark_out) = (Some(b), Some(a));
+            eprintln!("range: {e}");
         }
     }
 
@@ -585,6 +581,7 @@ impl Drop for Playback {
     fn drop(&mut self) {
         self.save_keyframes();
         self.save_color();
+        self.save_marks();
     }
 }
 
@@ -791,7 +788,7 @@ mod test {
         v.rest();
         let job = Job {
             video: path,
-            span: (2.0, 4.0),
+            spans: vec![(2.0, 4.0)],
             format: Format::Spherical,
             size: SPHERICAL_SIZE,
             framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
@@ -805,7 +802,7 @@ mod test {
             color: Default::default(),
             output,
         };
-        let exporter = Exporter::start(job, rs.device.clone(), rs.queue.clone(), || {}).unwrap();
+        let exporter = Exporter::start(vec![job], rs.device.clone(), rs.queue.clone(), || {}).unwrap();
         let outcome = loop {
             v.update(&rs, 0.0);
             if let Some(outcome) = exporter.progress().outcome {

@@ -12,6 +12,7 @@ use super::seam_strips::SeamStrips;
 use super::view360;
 use crate::insta360::seam::SeamProbe;
 use crate::media::hwdecode;
+use crate::media::stuck::Watch;
 use crate::media::video::{CardPicture, Frame, Picture};
 
 /// Frames in textures at the same time, at most: being measured, waiting and being drawn. With 8K each
@@ -85,7 +86,7 @@ impl Drop for CardFrame {
 /// Four pixels for each point that the seam compares (see `SeamProbe::measure_strips`).
 pub type Strips = Vec<[u8; 4]>;
 
-pub struct Intake {
+pub struct Intake<'a> {
     device: wgpu::Device,
     queue: wgpu::Queue,
     direct: Option<Direct>,
@@ -94,12 +95,14 @@ pub struct Intake {
     free: Receiver<Planes>,
     back: Sender<Planes>,
     made: usize,
+    /// Since when the card has been copying.
+    watch: &'a Watch,
 }
 
-impl Intake {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+impl<'a> Intake<'a> {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, watch: &'a Watch) -> Self {
         let (back, free) = mpsc::channel();
-        Self { device: device.clone(), queue: queue.clone(), direct: None, strips: None, free, back, made: 0 }
+        Self { device: device.clone(), queue: queue.clone(), direct: None, strips: None, free, back, made: 0, watch }
     }
 
     /// Prepares `picture`; if it is on the card, with what `probe` (the same for all the frames) needs to
@@ -130,12 +133,18 @@ impl Intake {
             bt709: picture.bt709,
         };
         let (device, queue) = (&self.device, &self.queue);
-        self.direct.get_or_insert_with(|| Direct::new(device)).copy(device, queue, frame.planes(), &picture)?;
-        let strips = probe.map(|probe| {
-            let [luma, ..] = frame.planes();
-            self.strips.get_or_insert_with(|| SeamStrips::new(device, queue, probe)).read(luma)
-        });
-        Ok((Input::Card(frame), strips.transpose()?))
+        // not the wait for free textures: that one depends on the encoder, which may well be slow
+        let strips = self.watch.during(|| {
+            #[cfg(test)]
+            crate::media::video::faults::block(FAULTY_INTAKE, picture.time);
+            self.direct.get_or_insert_with(|| Direct::new(device)).copy(device, queue, frame.planes(), &picture)?;
+            let strips = probe.map(|probe| {
+                let [luma, ..] = frame.planes();
+                self.strips.get_or_insert_with(|| SeamStrips::new(device, queue, probe)).read(luma)
+            });
+            strips.transpose()
+        })?;
+        Ok((Input::Card(frame), strips))
     }
 
     /// Textures for a frame: free ones, else new ones; when there are enough, waits for the first

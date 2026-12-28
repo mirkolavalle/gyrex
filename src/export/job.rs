@@ -1,6 +1,7 @@
 //! An export from start to end: it runs in a thread `export` with progress and cancel, like the
-//! copier. The frames come drawn from `pipeline`, `video_encoder` compresses them and `audio`
-//! copies the sound. The file is written as `NAME.part` and renamed only when complete.
+//! copier. It makes one file after another, one for each `Job`; what is finished stays, however it ends.
+//! The frames come drawn from `pipeline`, `video_encoder` compresses them and `audio` copies the sound.
+//! The file is written as `NAME.part` and renamed only when complete.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +14,7 @@ use eframe::egui_wgpu::wgpu;
 use ffmpeg_next as ffmpeg;
 
 use super::audio::AudioCopy;
-use super::pipeline::{Pipeline, Slower};
+use super::pipeline::{CardWatch, Pipeline, Slower};
 use super::spherical;
 use super::video_encoder::VideoEncoder;
 use crate::export::{Format, Job};
@@ -32,7 +33,7 @@ pub enum Outcome {
         bytes: u64,
         elapsed: Duration,
     },
-    /// Stopped by the user: no file is left.
+    /// Stopped by the user: of the file in progress nothing is left.
     Cancelled,
     /// Stopped by an error (text for the user).
     Failed(String),
@@ -99,9 +100,18 @@ impl Snapshot {
 /// State of the export, read by the window at every repaint.
 #[derive(Clone, Debug)]
 pub struct Progress {
+    /// Frames of all the files together.
     pub frames_done: u64,
     /// Estimated number of frames in all.
     pub frames_total: u64,
+    /// Those of the files before the one in progress.
+    frames_before: u64,
+    pub files: usize,
+    /// Which span is in progress, from 1, and how many they are in all the files.
+    pub span: usize,
+    pub spans: usize,
+    /// The finished ones.
+    pub done: Vec<PathBuf>,
     pub started: Instant,
     pub state: State,
     /// Why it is slow, if it is.
@@ -125,9 +135,9 @@ impl Progress {
         if s > 0.5 { self.frames_done as f64 / s } else { 0.0 }
     }
 
-    /// `frames` are written; `snapshot` replaces the last one if there is a new one.
+    /// `frames` of this file are written; `snapshot` replaces the last one if there is a new one.
     fn frame_done(&mut self, frames: u64, snapshot: Option<Arc<Snapshot>>) {
-        self.frames_done = frames;
+        self.frames_done = self.frames_before + frames;
         if snapshot.is_some() {
             self.snapshot = snapshot;
         }
@@ -148,11 +158,16 @@ pub struct Exporter {
 }
 
 impl Exporter {
-    /// Starts exporting `job`. `wake` is called whenever the progress changes.
-    pub fn start(job: Job, device: wgpu::Device, queue: wgpu::Queue, wake: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
+    /// Starts exporting `jobs`, one after the other. `wake` is called whenever the progress changes.
+    pub fn start(jobs: Vec<Job>, device: wgpu::Device, queue: wgpu::Queue, wake: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
         let progress = Arc::new(Mutex::new(Progress {
             frames_done: 0,
             frames_total: 0,
+            frames_before: 0,
+            files: jobs.len(),
+            span: 0,
+            spans: jobs.iter().map(|j| j.spans.len()).sum(),
+            done: Vec::new(),
             started: Instant::now(),
             state: State::Starting,
             slower: None,
@@ -166,7 +181,7 @@ impl Exporter {
             .name("export".into())
             .spawn(move || {
                 let wake = Arc::new(wake);
-                let outcome = export(job, device, queue, &p, &c, &wake);
+                let outcome = export_all(jobs, &device, &queue, &p, &c, &wake);
                 {
                     let mut p = p.lock().unwrap();
                     p.finished = Some(p.started.elapsed());
@@ -197,8 +212,43 @@ impl Drop for Exporter {
     }
 }
 
-/// Runs the whole export and removes the `.part` file unless it succeeded. The work is done by a
-/// thread of its own, which is left behind if the encoder of the graphics card does not answer.
+/// Exports the files in turn, up to the first that does not succeed.
+fn export_all(
+    jobs: Vec<Job>,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    progress: &Arc<Mutex<Progress>>,
+    cancel: &Arc<AtomicBool>,
+    wake: &Arc<impl Fn() + Send + Sync + 'static>,
+) -> Outcome {
+    let frames: Vec<u64> = jobs.iter().map(expected_frames).collect();
+    progress.lock().unwrap().frames_total = frames.iter().sum();
+    let mut bytes = 0;
+    for (i, job) in jobs.into_iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Outcome::Cancelled;
+        }
+        {
+            let mut p = progress.lock().unwrap();
+            p.frames_before = frames[..i].iter().sum();
+            (p.frames_done, p.state) = (p.frames_before, State::Starting);
+        }
+        wake();
+        let output = job.output.clone();
+        match export(job, device.clone(), queue.clone(), progress, cancel, wake) {
+            Ok(Some(size)) => {
+                bytes += size;
+                progress.lock().unwrap().done.push(output);
+            }
+            Ok(None) => return Outcome::Cancelled,
+            Err(e) => return Outcome::Failed(e),
+        }
+    }
+    Outcome::Completed { bytes, elapsed: progress.lock().unwrap().started.elapsed() }
+}
+
+/// Exports one file and removes its `.part` unless it succeeded: its size, or `None` if cancelled. The
+/// work is done by a thread of its own, which is left behind if the graphics card does not answer.
 fn export(
     job: Job,
     device: wgpu::Device,
@@ -206,23 +256,25 @@ fn export(
     progress: &Arc<Mutex<Progress>>,
     cancel: &Arc<AtomicBool>,
     wake: &Arc<impl Fn() + Send + Sync + 'static>,
-) -> Outcome {
+) -> Result<Option<u64>, String> {
     let output = job.output.clone();
     let mut part = output.as_os_str().to_os_string();
     part.push(".part");
     let part = PathBuf::from(part);
     let watch = Arc::new(Watch::default());
+    let drawing = Arc::new(CardWatch::default());
     let (send, done) = mpsc::sync_channel(1);
     let work = {
-        let (part, progress, cancel, wake, watch) = (part.clone(), Arc::clone(progress), Arc::clone(cancel), Arc::clone(wake), Arc::clone(&watch));
+        let (part, progress, cancel, wake) = (part.clone(), Arc::clone(progress), Arc::clone(cancel), Arc::clone(wake));
+        let (watch, drawing) = (Arc::clone(&watch), Arc::clone(&drawing));
         move || {
             // nobody listens any more if it was left behind
-            let shared = Shared { progress: &progress, cancel: &cancel, watch: &watch, wake: &*wake };
+            let shared = Shared { progress: &progress, cancel: &cancel, watch: &watch, drawing: &drawing, wake: &*wake };
             let _ = send.send(encode(&job, &device, &queue, &part, &shared));
         }
     };
     let result = match thread::Builder::new().name("encode".into()).spawn(work) {
-        Ok(thread) => wait(&done, thread, &watch, cancel),
+        Ok(thread) => wait(&done, thread, &watch, &drawing, cancel),
         Err(e) => Err(tr!("error-export-thread", error = e.to_string())),
     };
     let result = result.and_then(|whole| {
@@ -232,17 +284,10 @@ fn export(
         std::fs::rename(&part, &output).map_err(|e| tr!("error-save-path", path = output.display().to_string(), error = e.to_string()))?;
         Ok(Some(std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0)))
     });
-    match result {
-        Ok(Some(bytes)) => Outcome::Completed { bytes, elapsed: progress.lock().unwrap().started.elapsed() },
-        Ok(None) => {
-            let _ = std::fs::remove_file(&part);
-            Outcome::Cancelled
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&part);
-            Outcome::Failed(e)
-        }
+    if !matches!(result, Ok(Some(_))) {
+        let _ = std::fs::remove_file(&part);
     }
+    result
 }
 
 /// Waits for the thread that encodes, as long as the graphics card answers.
@@ -250,6 +295,7 @@ fn wait(
     done: &mpsc::Receiver<Result<bool, String>>,
     thread: JoinHandle<()>,
     watch: &Watch,
+    drawing: &CardWatch,
     cancel: &AtomicBool,
 ) -> Result<bool, String> {
     loop {
@@ -258,11 +304,20 @@ fn wait(
                 let _ = thread.join();
                 return result;
             }
-            Err(RecvTimeoutError::Timeout) if watch.expired() => {
+            Err(RecvTimeoutError::Timeout) if drawing.expired() || watch.expired() => {
+                // every export draws on the card, only some also encode there
+                let drawing = drawing.expired();
+                if drawing {
+                    stuck::drawing_stopped();
+                }
                 stuck::leave(DecodeOn::Chosen, vec![thread]);
                 // should the card answer after all, that thread must stop there
                 let asked = cancel.swap(true, Ordering::Relaxed);
-                return if asked { Ok(false) } else { Err(tr!("error-export-gpu-stuck")) };
+                return match (asked, drawing) {
+                    (true, _) => Ok(false),
+                    (false, true) => Err(tr!("error-gpu-drawing-stuck")),
+                    (false, false) => Err(tr!("error-export-gpu-stuck")),
+                };
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Err(tr!("error-export-thread", error = "panic")),
@@ -276,53 +331,74 @@ struct Shared<'a> {
     cancel: &'a AtomicBool,
     /// Since when the graphics card has been encoding without an answer.
     watch: &'a Arc<Watch>,
+    /// The same for its drawing.
+    drawing: &'a CardWatch,
     wake: &'a dyn Fn(),
 }
 
-/// Draws and encodes the span into `part`. `Ok(false)` if cancelled.
+/// Draws and encodes the spans into `part`, one after the other. `Ok(false)` if cancelled.
 fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, part: &Path, shared: &Shared) -> Result<bool, String> {
-    let Shared { progress, cancel, watch, wake } = *shared;
-    let (a, b) = job.span;
+    let Shared { progress, cancel, watch, drawing, wake } = *shared;
+    let first = job.spans.first().ok_or_else(|| tr!("error-export-no-frames"))?;
     let rate = frame_rate(&job.video)?;
-    progress.lock().unwrap().frames_total = ((b - a) * f64::from(rate)).ceil().max(1.0) as u64;
-    wake();
+    let frames_before = progress.lock().unwrap().frames_before;
 
     let mut output = ffmpeg::format::output_as(part, "mp4").map_err(|e| tr!("error-create-path", path = part.display().to_string(), error = e.to_string()))?;
     let mut video = VideoEncoder::open(job, rate, &mut output, watch)?;
-    let mut audio = AudioCopy::open(&job.video, a, &mut output)?;
+    let mut audio = AudioCopy::open(&job.video, first.0, &mut output)?;
     output.write_header().map_err(|e| tr!("error-export-header", error = e.to_string()))?;
 
     let slower = |slower| progress.lock().unwrap().slower = slower;
-    let pipeline = Pipeline::open(job, device, queue, cancel, &slower)?;
-    let start_seconds = pipeline.start_seconds();
-    progress.lock().unwrap().state = State::Encoding;
     let mut frames = 0u64;
+    let mut last = f64::MIN;
     let mut snapshot_at: Option<Instant> = None;
-    let whole = pipeline.run(|time, image| {
-        let absolute = time + start_seconds;
-        #[cfg(test)]
-        if crate::media::video::faults::hit(super::video_encoder::FAULTY_ENCODER, time) {
-            return Err(super::video_encoder::encoding_error(job.engine == super::Engine::Gpu, ffmpeg::Error::Unknown));
+    for (i, &(a, b)) in job.spans.iter().enumerate() {
+        // where the span starts in the output, or the one before ends
+        let at = frames as f64 / f64::from(rate);
+        if i > 0 && let Some(audio) = &mut audio {
+            audio.finish_span(&mut output, at)?;
+            audio.seek(a)?;
         }
-        video.send(&image, frames as i64, &mut output)?;
-        if let Some(audio) = &mut audio {
-            if frames == 0 {
-                audio.set_span(absolute, b + start_seconds);
+        {
+            let mut p = progress.lock().unwrap();
+            (p.span, p.slower) = (p.span + 1, None);
+        }
+        let pipeline = Pipeline::open(job, (a, b), device, queue, cancel, drawing, &slower)?;
+        let start_seconds = pipeline.start_seconds();
+        progress.lock().unwrap().state = State::Encoding;
+        let mut started = false;
+        let whole = pipeline.run(|time, image| {
+            // a span can begin with the frame just before it: if it touches the one before, already there
+            if time <= last {
+                return Ok(());
             }
-            audio.write_until(&mut output, absolute + 1.0)?;
+            last = time;
+            let absolute = time + start_seconds;
+            #[cfg(test)]
+            if crate::media::video::faults::hit(super::video_encoder::FAULTY_ENCODER, time) {
+                return Err(super::video_encoder::encoding_error(job.engine == super::Engine::Gpu, ffmpeg::Error::Unknown));
+            }
+            video.send(&image, frames as i64, &mut output)?;
+            if let Some(audio) = &mut audio {
+                if !started {
+                    audio.set_span(absolute, b + start_seconds, at);
+                }
+                audio.write_until(&mut output, absolute + 1.0)?;
+            }
+            started = true;
+            frames += 1;
+            // a small copy for the window, the first frame and then every few seconds
+            let snapshot = snapshot_at.is_none_or(|s| s.elapsed() >= SNAPSHOT_EVERY).then(|| {
+                snapshot_at = Some(Instant::now());
+                Arc::new(Snapshot::from_image(&image, time, frames_before + frames))
+            });
+            progress.lock().unwrap().frame_done(frames, snapshot);
+            wake();
+            Ok(())
+        })?;
+        if !whole {
+            return Ok(false);
         }
-        frames += 1;
-        // a small copy for the window, the first frame and then every few seconds
-        let snapshot = snapshot_at.is_none_or(|s| s.elapsed() >= SNAPSHOT_EVERY).then(|| {
-            snapshot_at = Some(Instant::now());
-            Arc::new(Snapshot::from_image(&image, time, frames))
-        });
-        progress.lock().unwrap().frame_done(frames, snapshot);
-        wake();
-        Ok(())
-    })?;
-    if !whole {
-        return Ok(false);
     }
     if frames == 0 {
         return Err(tr!("error-export-no-frames"));
@@ -346,6 +422,12 @@ fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, part: &Path, sh
         spherical::inject(part)?;
     }
     Ok(true)
+}
+
+/// About how many frames the file will have.
+fn expected_frames(job: &Job) -> u64 {
+    let rate = frame_rate(&job.video).unwrap_or(ffmpeg::Rational::new(DEFAULT_RATE.0, DEFAULT_RATE.1));
+    job.spans.iter().map(|(a, b)| ((b - a) * f64::from(rate)).ceil().max(1.0) as u64).sum()
 }
 
 /// Frame rate of the video.
@@ -407,7 +489,7 @@ mod tests {
         let (device, queue) = crate::gpu::direct::without_window();
         let job = Job {
             video,
-            span: (from, from + seconds),
+            spans: vec![(from, from + seconds)],
             format: Format::Spherical,
             size: SPHERICAL_SIZE,
             framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
@@ -421,7 +503,7 @@ mod tests {
             color: Default::default(),
             output: out.join("speed_360.mp4"),
         };
-        let exporter = Exporter::start(job, device, queue, || {}).unwrap();
+        let exporter = Exporter::start(vec![job], device, queue, || {}).unwrap();
         let mut last = Instant::now();
         let outcome = loop {
             let p = exporter.progress();
@@ -444,6 +526,188 @@ mod tests {
         eprintln!("snapshot at {:.1} s, {}×{}", s.time, s.width, s.height);
     }
 
+    /// Several files in one export are those of as many exports; cancelling it, or an error, leaves the
+    /// finished ones and nothing of the one in progress:
+    /// `GYREX_VIDEO=… GYREX_OUT=/dir cargo test --release several_files -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn several_files() {
+        let video = PathBuf::from(std::env::var("GYREX_VIDEO").expect("GYREX_VIDEO"));
+        let out = PathBuf::from(std::env::var("GYREX_OUT").expect("GYREX_OUT"));
+        crate::media::video::init().unwrap();
+        let (device, queue) = crate::gpu::direct::without_window();
+        let job = |name: &str, span: (f64, f64)| Job {
+            video: video.clone(),
+            spans: vec![span],
+            format: Format::Spherical,
+            size: SPHERICAL_SIZE,
+            framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
+            keyframes: None,
+            codec: Codec::H264,
+            quality: Quality::High,
+            engine: if gpu_encoding().is_some() { Engine::Gpu } else { Engine::Cpu },
+            stabilization: Mode::Horizon,
+            rolling_shutter: true,
+            dynamic_seam: true,
+            color: Default::default(),
+            output: out.join(name),
+        };
+        // `cancel_in`: while that span is in progress
+        let run = |jobs: Vec<Job>, cancel_in: usize| {
+            for j in &jobs {
+                let _ = std::fs::remove_file(&j.output);
+            }
+            let exporter = Exporter::start(jobs, device.clone(), queue.clone(), || {}).unwrap();
+            let mut last = 0;
+            loop {
+                let p = exporter.progress();
+                assert!(p.frames_done >= last && p.span <= p.spans, "{p:?}");
+                last = p.frames_done;
+                if p.span == cancel_in && p.state == State::Encoding {
+                    exporter.cancel();
+                }
+                if p.outcome.is_some() {
+                    break p;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let spans = [(3.0, 5.0), (8.0, 8.5), (10.0, 12.0)];
+        let together: Vec<Job> = spans.iter().enumerate().map(|(i, s)| job(&format!("together{i}.mp4"), *s)).collect();
+        let p = run(together.clone(), 0);
+        let Some(Outcome::Completed { bytes, .. }) = p.outcome else { panic!("{:?}", p.outcome) };
+        assert_eq!(p.done, together.iter().map(|j| j.output.clone()).collect::<Vec<_>>());
+        assert!(p.frames_done.abs_diff(p.frames_total) <= 3, "{} of {}", p.frames_done, p.frames_total);
+        let mut sum = 0;
+        for (i, s) in spans.iter().enumerate() {
+            let alone = job(&format!("alone{i}.mp4"), *s);
+            run(vec![alone.clone()], 0);
+            let file = std::fs::read(&alone.output).unwrap();
+            assert!(file == std::fs::read(&together[i].output).unwrap(), "file {i} differs");
+            sum += file.len() as u64;
+        }
+        assert_eq!(bytes, sum);
+
+        let left = |jobs: &[Job]| jobs.iter().map(|j| j.output.exists()).collect::<Vec<_>>();
+        let part = |j: &Job| j.output.with_extension("mp4.part").exists();
+        let p = run(together.clone(), 2);
+        assert_eq!((p.outcome, p.done.len(), left(&together)), (Some(Outcome::Cancelled), 1, vec![true, false, false]));
+        assert!(!together.iter().any(part));
+        let mut broken = together.clone();
+        broken[1].output = out.join("no such folder/x.mp4");
+        let p = run(broken.clone(), 0);
+        assert!(matches!(p.outcome, Some(Outcome::Failed(_))), "{:?}", p.outcome);
+        assert_eq!((p.done.len(), left(&broken)), (1, vec![true, false, false]));
+    }
+
+    /// Times (s) and contents of the packets of a stream, in order of time.
+    fn packets(path: &Path, kind: ffmpeg::media::Type) -> Vec<(f64, Vec<u8>)> {
+        let mut input = ffmpeg::format::input(path).unwrap();
+        let stream = input.streams().best(kind).unwrap();
+        let (index, base) = (stream.index(), f64::from(stream.time_base()));
+        let mut packets: Vec<_> = input
+            .packets()
+            .filter(|(s, _)| s.index() == index)
+            .map(|(_, p)| (p.pts().unwrap() as f64 * base, p.data().unwrap().to_vec()))
+            .collect();
+        packets.sort_by(|a, b| a.0.total_cmp(&b.0));
+        packets
+    }
+
+    /// Several spans in one file: all their frames, and the sound that goes with them, without holes.
+    /// `GYREX_SPANS` = "3-5,8-8.5,…" to listen to the joints one likes:
+    /// `GYREX_VIDEO=… GYREX_OUT=/dir cargo test --release spans_in_one_file -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn spans_in_one_file() {
+        use ffmpeg::media::Type;
+        let video = PathBuf::from(std::env::var("GYREX_VIDEO").expect("GYREX_VIDEO"));
+        let out = PathBuf::from(std::env::var("GYREX_OUT").expect("GYREX_OUT"));
+        let spans: Vec<(f64, f64)> = std::env::var("GYREX_SPANS")
+            .unwrap_or("3-5,8-8.5,10.01-10.05,12.3-14.1,20-21,21-21.77".into())
+            .split(',')
+            .map(|s| s.split_once('-').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())).unwrap())
+            .collect();
+        crate::media::video::init().unwrap();
+        let (device, queue) = crate::gpu::direct::without_window();
+        let gpu = gpu_encoding().is_some() && std::env::var("GYREX_CPU").is_err();
+        let job = Job {
+            video: video.clone(),
+            spans: spans.clone(),
+            format: Format::Spherical,
+            size: SPHERICAL_SIZE,
+            framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
+            keyframes: None,
+            codec: Codec::H264,
+            quality: Quality::High,
+            engine: if gpu { Engine::Gpu } else { Engine::Cpu },
+            stabilization: Mode::Horizon,
+            rolling_shutter: true,
+            dynamic_seam: true,
+            color: Default::default(),
+            output: out.join("one_file.mp4"),
+        };
+        let run = |cancel_in: usize| {
+            let _ = std::fs::remove_file(&job.output);
+            let exporter = Exporter::start(vec![job.clone()], device.clone(), queue.clone(), || {}).unwrap();
+            loop {
+                let p = exporter.progress();
+                if cancel_in > 0 && p.span == cancel_in {
+                    exporter.cancel();
+                }
+                if p.outcome.is_some() {
+                    break p;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let p = run(0);
+        assert!(matches!(p.outcome, Some(Outcome::Completed { .. })), "{:?}", p.outcome);
+        assert_eq!((p.span, p.done.len()), (spans.len(), 1));
+
+        let rate = f64::from(frame_rate(&video).unwrap());
+        let (frames, sound) = (packets(&video, Type::Video), packets(&video, Type::Audio));
+        let (new_frames, new_sound) = (packets(&job.output, Type::Video), packets(&job.output, Type::Audio));
+        // the frames of each span: where they start in the original and in the new file
+        let zero = frames[0].0;
+        let mut parts = Vec::new();
+        let mut count = 0;
+        for (a, b) in &spans {
+            // the reader lets through also half a frame before, but no frame comes twice
+            let before = |t: &f64| parts.last().is_some_and(|p: &(f64, f64, f64)| *t <= p.2);
+            let of_span: Vec<f64> = frames.iter().map(|f| f.0).filter(|t| *t - zero >= *a - 0.5 / 30.0 && *t - zero < *b && !before(t)).collect();
+            parts.push((of_span[0], count as f64 / rate, *of_span.last().unwrap()));
+            count += of_span.len();
+        }
+        assert_eq!(new_frames.len(), count);
+        for (i, f) in new_frames.iter().enumerate() {
+            assert!((f.0 - new_frames[0].0 - i as f64 / rate).abs() < 0.001, "frame {i} at {}", f.0);
+        }
+        let step = sound[1].0 - sound[0].0;
+        assert!(new_sound.windows(2).all(|w| (w[1].0 - w[0].0 - step).abs() < 1e-4), "the sound has holes");
+        let end = new_sound.last().unwrap().0 + step;
+        assert!((end - count as f64 / rate).abs() < 2.0 * step, "sound until {end:.3}");
+        // every packet is that of the picture shown with it
+        let mut worst = vec![0.0f64; parts.len()];
+        for (t, data) in &new_sound {
+            let from: Vec<f64> = sound.iter().filter(|s| s.1 == *data).map(|s| s.0).collect();
+            let part = parts.iter().rposition(|p| p.1 <= t + step / 2.0 + 1e-4).unwrap();
+            // near a joint it can still belong to the span before
+            let off = |i: usize| from.iter().map(|s| (s - parts[i].0) - (t - parts[i].1)).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap();
+            let (off, part) = (part.saturating_sub(1)..=part).map(|i| (off(i), i)).min_by(|a, b| a.0.abs().total_cmp(&b.0.abs())).unwrap();
+            if off.abs() > worst[part].abs() {
+                worst[part] = off;
+            }
+        }
+        println!("{count} frames, sound off by (ms) {:.1?}", worst.iter().map(|w| w * 1000.0).collect::<Vec<_>>());
+        assert!(worst.iter().all(|w| w.abs() <= step / 2.0 + 0.001), "{worst:?}");
+
+        let p = run(2);
+        assert_eq!((p.outcome, p.done.len(), job.output.exists()), (Some(Outcome::Cancelled), 0, false));
+        assert!(!job.output.with_extension("mp4.part").exists());
+        run(0);
+    }
+
     /// An export during which the decoder stops must give the same file; if the video cannot be read
     /// in any way, an error and no file:
     /// `GYREX_VIDEO=… GYREX_OUT=/dir cargo test --release export_with_faults -- --ignored --nocapture`
@@ -459,7 +723,7 @@ mod tests {
             faults::set(broken);
             let job = Job {
                 video: video.clone(),
-                span: (3.0, 6.0),
+                spans: vec![(3.0, 6.0)],
                 format: Format::Flat,
                 size: Aspect::Landscape.pixels(false),
                 framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
@@ -473,7 +737,7 @@ mod tests {
                 color: Default::default(),
                 output: out.join(name),
             };
-            let exporter = Exporter::start(job.clone(), device.clone(), queue.clone(), || {}).unwrap();
+            let exporter = Exporter::start(vec![job.clone()], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {
                 if let Some(o) = exporter.progress().outcome {
                     break o;
@@ -520,6 +784,77 @@ mod tests {
         }
     }
 
+    /// The graphics card stops answering while it draws, or while it takes in a frame: the export ends with
+    /// a message, without a file, even if the user has just cancelled it.
+    /// `GYREX_VIDEO=… GYREX_OUT=/dir cargo test --release export_with_stuck_drawing -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn export_with_stuck_drawing() {
+        use super::super::pipeline::FAULTY_DRAWING;
+        use crate::media::video::faults;
+        let video = PathBuf::from(std::env::var("GYREX_VIDEO").expect("GYREX_VIDEO"));
+        let out = PathBuf::from(std::env::var("GYREX_OUT").expect("GYREX_OUT"));
+        crate::media::video::init().unwrap();
+        let (device, queue) = crate::gpu::direct::without_window();
+        let mut cases = vec![(Engine::Cpu, FAULTY_DRAWING, false), (Engine::Cpu, FAULTY_DRAWING, true)];
+        // the first block closes the way through the card
+        if std::env::var("GYREX_MEMORY").is_err() {
+            cases.insert(0, (Engine::Cpu, FAULTY_INTAKE, false));
+        }
+        if gpu_encoding().is_some() {
+            cases.insert(0, (Engine::Gpu, FAULTY_DRAWING, false));
+        }
+        // one at a time: a card that is stuck is not used again for decoding
+        let chosen = std::env::var("GYREX_CASE").map_or(0, |c| c.parse().unwrap());
+        let (engine, place, cancelled) = cases[chosen];
+        println!("case {chosen} of {}: {engine:?}, {}, cancelled {cancelled}", cases.len(), if place == FAULTY_DRAWING { "drawing" } else { "taking in" });
+        let output = out.join("stuck.mp4");
+        faults::set_blocks(&[(place, 4.0)]);
+        let job = Job {
+            video,
+            spans: vec![(3.0, 6.0)],
+            format: Format::Spherical,
+            size: SPHERICAL_SIZE,
+            framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
+            keyframes: None,
+            codec: Codec::H264,
+            quality: Quality::High,
+            engine,
+            stabilization: Mode::Horizon,
+            rolling_shutter: true,
+            dynamic_seam: true,
+            color: Default::default(),
+            output: output.clone(),
+        };
+        let exporter = Exporter::start(vec![job], device, queue, || {}).unwrap();
+        let (mut last, mut still) = (0, Instant::now());
+        let outcome = loop {
+            let p = exporter.progress();
+            if p.frames_done != last {
+                (last, still) = (p.frames_done, Instant::now());
+            }
+            if cancelled && last > 0 && still.elapsed() > Duration::from_millis(500) {
+                exporter.cancel();
+            }
+            if let Some(o) = p.outcome {
+                break o;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        println!("{outcome:?} after {last} frames and {:.1} s without any", still.elapsed().as_secs_f64());
+        if cancelled {
+            assert_eq!(outcome, Outcome::Cancelled);
+        } else {
+            assert_eq!(outcome, Outcome::Failed(tr!("error-gpu-drawing-stuck")));
+        }
+        assert!(last > 0 && still.elapsed() < stuck::LIMIT + Duration::from_secs(2));
+        assert!(stuck::is_drawing_stuck() && stuck::any());
+        assert!(!output.exists() && !output.with_file_name("stuck.mp4.part").exists());
+        let closing = Instant::now();
+        drop(exporter);
+        assert!(closing.elapsed() < Duration::from_secs(1));
+    }
+
     /// The same span without and with the rolling shutter correction, flat, to compare them:
     /// `GYREX_VIDEO=… GYREX_OUT=/dir GYREX_SPAN=12.5 cargo test --release rolling_shutter_pair -- --ignored --nocapture`
     /// (10 s from there; `GYREX_FOV`, `GYREX_PITCH`: framing).
@@ -537,7 +872,7 @@ mod tests {
         for (name, rolling_shutter) in [("without", false), ("with", true)] {
             let job = Job {
                 video: video.clone(),
-                span: (start, start + 10.0),
+                spans: vec![(start, start + 10.0)],
                 format: Format::Flat,
                 size: Aspect::Landscape.pixels(false),
                 framing: Framing { yaw: 0.0, pitch: number("GYREX_PITCH", 0.0) as f32, roll: 0.0, fov: number("GYREX_FOV", 90.0) as f32 },
@@ -551,7 +886,7 @@ mod tests {
                 color: Default::default(),
                 output: out.join(format!("{stem}_{name}.mp4")),
             };
-            let exporter = Exporter::start(job, device.clone(), queue.clone(), || {}).unwrap();
+            let exporter = Exporter::start(vec![job], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {
                 if let Some(o) = exporter.progress().outcome {
                     break o;
@@ -587,7 +922,7 @@ mod tests {
                 let name = format!("{name}{suffix}");
                 let job = Job {
                     video: video.clone(),
-                    span: (10.0, 13.0),
+                    spans: vec![(10.0, 13.0)],
                     format,
                     size,
                     framing: Framing { yaw: 0.0, pitch: -10.0, roll: 0.0, fov: 100.0 },
@@ -601,7 +936,7 @@ mod tests {
                     color: Default::default(),
                     output: out.join(format!("{stem}_{name}.mp4")),
                 };
-                let exporter = Exporter::start(job.clone(), device.clone(), queue.clone(), || {}).unwrap();
+                let exporter = Exporter::start(vec![job.clone()], device.clone(), queue.clone(), || {}).unwrap();
                 let outcome = loop {
                     if let Some(o) = exporter.progress().outcome {
                         break o;
@@ -626,7 +961,7 @@ mod tests {
             let size = Aspect::Landscape.pixels(false);
             let job = Job {
                 video: video.clone(),
-                span: (10.0, 13.0),
+                spans: vec![(10.0, 13.0)],
                 format: Format::Flat,
                 size,
                 framing: Framing { yaw: 0.0, pitch: -10.0, roll: 0.0, fov: 100.0 },
@@ -640,7 +975,7 @@ mod tests {
                 color: Default::default(),
                 output: out.join(format!("{stem}_reframe.mp4")),
             };
-            let exporter = Exporter::start(job.clone(), device.clone(), queue.clone(), || {}).unwrap();
+            let exporter = Exporter::start(vec![job.clone()], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {
                 if let Some(o) = exporter.progress().outcome {
                     break o;
@@ -683,7 +1018,7 @@ mod tests {
         for (name, keyframes) in [("every", every.collect()), ("few", few)] {
             let job = Job {
                 video: PathBuf::from(variable("GYREX_VIDEO")),
-                span,
+                spans: vec![span],
                 format: Format::Flat,
                 size: Aspect::Landscape.pixels(false),
                 framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: framing.fov },
@@ -697,7 +1032,7 @@ mod tests {
                 color: Default::default(),
                 output: PathBuf::from(format!("{}-{name}.mp4", variable("GYREX_OUT"))),
             };
-            let exporter = Exporter::start(job, device.clone(), queue.clone(), || {}).unwrap();
+            let exporter = Exporter::start(vec![job], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {
                 if let Some(o) = exporter.progress().outcome {
                     break o;

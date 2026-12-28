@@ -86,12 +86,22 @@ impl ExportWindow {
         }
         match &self.last_outcome {
             Some(Outcome::Completed { bytes, elapsed }) => {
-                let name = self.output.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let done = tr!("export-done", name = name, size = format_size(*bytes), time = format_time(elapsed.as_secs_f64()));
+                let (size, time) = (format_size(*bytes), format_time(elapsed.as_secs_f64()));
+                let files = &self.last_done.0;
+                let Some(first) = files.first() else { return };
+                // several: their folder
+                let (done, target, open) = if files.len() > 1 {
+                    let done = tr!("export-done-files", count = files.len(), size = size, time = time);
+                    (done, first.parent().unwrap_or(first), format!("{}  {}", icons::FOLDER_OPEN, tr!("export-open-folder")))
+                } else {
+                    let name = first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let done = tr!("export-done", name = name, size = size, time = time);
+                    (done, first.as_path(), format!("{}  {}", icons::PLAY, tr!("export-open")))
+                };
                 let text = egui::RichText::new(format!("{}  {done}", icons::CHECK_CIRCLE)).color(crate::theme::colors().ok);
                 ui.add(egui::Label::new(text).truncate());
-                if ui.button(format!("{}  {}", icons::PLAY, tr!("export-open"))).clicked() {
-                    crate::system::open(&self.output);
+                if ui.button(open).clicked() {
+                    crate::system::open(target);
                 }
             }
             Some(Outcome::Cancelled) => {
@@ -103,17 +113,21 @@ impl ExportWindow {
             }
             None => {}
         }
+        let (done, asked) = (&self.last_done.0, self.last_done.1);
+        if matches!(self.last_outcome, Some(Outcome::Cancelled | Outcome::Failed(_))) && !done.is_empty() {
+            ui.label(tr!("export-finished-before", done = done.len(), count = asked));
+        }
     }
 
     /// Export and Close; `ready` if there is a graphics card to draw with.
     pub(super) fn buttons(&self, ui: &mut egui::Ui, ready: bool) -> Option<Pressed> {
         let running = self.is_running();
-        let ready = ready && !self.output.as_os_str().is_empty();
+        let ready = ready && !self.files().is_empty();
         let mut pressed = None;
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let button = egui::Button::new(format!("{}  {}", icons::EXPORT, tr!("export-button")));
-                let why_not = if running { tr!("export-in-progress") } else { tr!("export-choose-output") };
+                let why_not = if running { tr!("export-in-progress") } else { tr!("export-choose-range") };
                 if ui.add_enabled(ready && !running, button).on_disabled_hover_text(why_not).clicked() {
                     pressed = Some(Pressed::Export);
                 }
@@ -138,6 +152,11 @@ fn slower_text(slower: Slower) -> String {
 }
 
 fn progress_text(p: &Progress) -> String {
+    let text = file_progress_text(p);
+    if p.spans > 1 { format!("{} · {text}", tr!("export-range-of", number = p.span.max(1), count = p.spans)) } else { text }
+}
+
+fn file_progress_text(p: &Progress) -> String {
     match p.state {
         State::Starting => tr!("export-starting"),
         State::Finishing => tr!("export-finishing"),

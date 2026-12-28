@@ -42,8 +42,8 @@ its first images are read. Press <kbd>Space</kbd> to start it at once.
 - **At the top right of the view**, a small [settings panel](#the-settings-panel). The × closes it; **View →
   Settings panel** brings it back.
 - **Above the timeline**, a row with the time, the buttons to [follow a subject](following.md) and to add a
-  [keyframe](keyframes.md), the [range to export](exporting.md#choosing-the-part-to-export) if you marked one, the zoom
-  of the timeline and the volume.
+  [keyframe](keyframes.md), the [ranges to export](exporting.md#choosing-the-part-to-export) if you marked any, the
+  zoom of the timeline and the volume.
 - **At the bottom**, Play and the timeline. The white bar is the frame you are watching; the lane under the thumbnails
   holds the keyframes.
 

@@ -25,6 +25,7 @@ use eframe::egui;
 use crate::export;
 use crate::gpu::view360;
 use crate::import;
+use crate::marks::Change;
 use crate::media::hwdecode::Card;
 use crate::media::library::{Library, Order};
 use crate::media::list_order::Sorting;
@@ -35,20 +36,13 @@ use crate::insta360::stabilization::Mode;
 use maximize::Maximize;
 use menu::Command;
 
-/// Changes to the export range asked during a frame (keys, menu, timeline handles).
-#[derive(Default)]
-struct MarkChange {
-    set_in: Option<f64>,
-    set_out: Option<f64>,
-    clear: bool,
-}
-
 /// What is asked during a frame by menus, keys, panels and video: it is carried out
 /// after everything has been drawn (see `commands.rs`).
 #[derive(Default)]
 struct Asked {
     command: Option<Command>,
-    marks: MarkChange,
+    /// Change to the export ranges (keys, menus, timeline handles).
+    marks: Option<Change>,
     /// Video chosen in the library.
     open: Option<PathBuf>,
     /// Video to take off the library.
@@ -525,6 +519,9 @@ impl Gyrex {
             if let Some(wait) = v.save_color_if_due() {
                 ctx.request_repaint_after(wait);
             }
+            if let Some(wait) = v.save_marks_if_due() {
+                ctx.request_repaint_after(wait);
+            }
             self.export.color = v.color;
         }
     }
@@ -590,8 +587,14 @@ impl eframe::App for Gyrex {
         if let Some(v) = &mut self.video {
             v.save_keyframes();
             v.save_color();
+            v.save_marks();
         }
         self.settings = self.current_settings();
         self.save_settings();
+        if crate::media::stuck::is_drawing_stuck() {
+            // SAFETY: ends the program at once. Everything is saved, and closing the window would wait for
+            // the graphics card, which does not answer.
+            unsafe { libc::_exit(0) }
+        }
     }
 }

@@ -6,7 +6,7 @@ use eframe::egui;
 
 use super::menu::Command;
 use super::{Asked, Gyrex, timeline};
-use crate::export;
+use crate::export::{self, What};
 use crate::insta360::stabilization::Stabilizer;
 use crate::reframe::Framing;
 
@@ -65,14 +65,19 @@ impl Gyrex {
 
     fn run(&mut self, command: Command, seek_to: &mut Option<f64>, ctx: &egui::Context, frame: &eframe::Frame) {
         // these work on the keyframes: first those of the subject being followed
-        if matches!(command, Command::Export(_) | Command::AddKeyframe | Command::RemoveKeyframeHere | Command::ClearKeyframes) {
+        if matches!(command, Command::ExportRange(_) | Command::ExportRanges | Command::ExportAll | Command::AddKeyframe | Command::RemoveKeyframeHere | Command::ClearKeyframes) {
             self.end_follow(None);
         }
         match command {
             Command::OpenFile => self.pick_file(ctx, frame),
             Command::OpenFolder => self.pick_folder(ctx),
             Command::Import => self.import.open = true,
-            Command::Export(only_range) => self.open_export(only_range),
+            Command::ExportRange(t) => {
+                let range = self.video.as_ref().and_then(|v| v.marks().meant_at(t));
+                self.open_export(range.map_or(What::Ranges, What::Range));
+            }
+            Command::ExportRanges => self.open_export(What::Ranges),
+            Command::ExportAll => self.open_export(What::WholeVideo),
             Command::AddKeyframe => self.add_keyframe(),
             Command::RemoveKeyframeHere => self.remove_keyframe_here(),
             Command::PreviousKeyframe => {
@@ -101,12 +106,12 @@ impl Gyrex {
     }
 
     /// Opens the Export window for the video being played.
-    fn open_export(&mut self, only_range: bool) {
+    fn open_export(&mut self, what: What) {
         let Some(v) = &self.video else { return };
         let source = export::Source {
             video: &v.path,
             duration: v.duration.unwrap_or(0.0),
-            range: v.range(),
+            ranges: v.marks().ranges().to_vec(),
             view: &self.view,
             view_aspect: self.view_aspect,
             keyframes: v.keyframes.clone(),
@@ -115,7 +120,7 @@ impl Gyrex {
             rolling_shutter: self.rolling_shutter,
             has_readout: v.stabilizer.as_ref().is_some_and(Stabilizer::has_readout),
         };
-        self.export.open_for(source, only_range);
+        self.export.open_for(source, what);
     }
 
     /// The current framing at the current time; on an existing keyframe (within a frame) it

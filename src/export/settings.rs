@@ -2,6 +2,7 @@
 //! group of options, in the order they appear.
 
 use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use egui_phosphor::regular as icons;
@@ -15,6 +16,9 @@ use crate::gpu::view360::{FOV_MAX, FOV_MIN, View};
 use crate::insta360::stabilization::Mode;
 use crate::playback::format_time;
 use crate::tr;
+
+/// Ranges shown in the list before it scrolls.
+const LISTED_RANGES: usize = 5;
 
 impl ExportWindow {
     /// All the choices. `player_view` is the player's current view ("Take from player").
@@ -46,7 +50,7 @@ impl ExportWindow {
         self.output_choice(ui);
     }
 
-    /// The video, and whether all of it or only the range.
+    /// The video, and whether all of it or only its ranges, which are listed next to it (`range_list`).
     fn source_choice(&mut self, ui: &mut egui::Ui) {
         let name = self.video.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         egui::Grid::new("export source").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
@@ -56,25 +60,72 @@ impl ExportWindow {
 
             ui.label(tr!("export-what"));
             ui.horizontal(|ui| {
-                ui.add_enabled_ui(self.range.is_some(), |ui| {
-                    let range = format!("{}  {}", icons::BRACKETS_SQUARE, tr!("export-what-range"));
-                    ui.selectable_value(&mut self.only_range, true, range).on_disabled_hover_text(tr!("export-what-range-disabled"));
+                ui.add_enabled_ui(!self.ranges.is_empty(), |ui| {
+                    let range = format!("{}  {}", icons::BRACKETS_SQUARE, tr!("export-what-ranges"));
+                    ui.selectable_value(&mut self.only_ranges, true, range).on_disabled_hover_text(tr!("export-what-ranges-disabled"));
                 });
-                ui.selectable_value(&mut self.only_range, false, tr!("export-what-all"));
+                ui.selectable_value(&mut self.only_ranges, false, tr!("export-what-all"));
             });
             ui.end_row();
 
             ui.label("");
-            let (a, b) = self.span();
-            ui.weak(tr!(
-                "export-span",
-                start = format_time(a),
-                arrow = icons::ARROW_RIGHT,
-                end = format_time(b),
-                length = format_time(b - a)
-            ));
+            ui.horizontal(|ui| {
+                ui.weak(self.length_text());
+                // on this row, so that the window keeps its height
+                if self.only_ranges && self.ranges.iter().filter(|c| c.export).count() > 1 {
+                    ui.add_space(12.0);
+                    checkbox(ui, &mut self.join, tr!("export-join")).on_hover_text(tr!("export-join-hint"));
+                }
+            });
             ui.end_row();
         });
+    }
+
+    /// How much of the video will be exported.
+    fn length_text(&self) -> String {
+        if self.only_ranges {
+            let ticked: Vec<f64> = self.ranges.iter().filter(|c| c.export).map(|c| c.range.length()).collect();
+            let length = format_time(ticked.iter().sum());
+            return tr!("export-ranges-chosen", chosen = ticked.len(), count = self.ranges.len(), length = length);
+        }
+        let end = format_time(self.duration);
+        tr!("export-span", start = format_time(0.0), arrow = icons::ARROW_RIGHT, end = end.clone(), length = end)
+    }
+
+    /// The marked ranges, each with its tick. It is above the preview, which leaves it the room, so that
+    /// the window does not change size.
+    pub(super) fn range_list(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.strong(tr!("export-what-ranges"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                for (text, export) in [(tr!("export-ranges-none"), false), (tr!("export-ranges-all"), true)] {
+                    if ui.small_button(text).clicked() {
+                        self.ranges.iter_mut().for_each(|c| c.export = export);
+                    }
+                }
+            });
+        });
+        let spacing = ui.spacing().item_spacing.y;
+        let row = ui.spacing().interact_size.y + spacing;
+        // half a row more says that there are others
+        let rows = if self.ranges.len() > LISTED_RANGES { LISTED_RANGES as f32 + 0.5 } else { self.ranges.len() as f32 };
+        egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(4.0).inner_margin(6.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("export ranges").max_height(rows * row - spacing).auto_shrink([false, true]).show(ui, |ui| {
+                for (i, choice) in self.ranges.iter_mut().enumerate() {
+                    let r = choice.range;
+                    ui.horizontal(|ui| {
+                        let text = format!("{}   {}  {}  {}", i + 1, format_time(r.start), icons::ARROW_RIGHT, format_time(r.end));
+                        checkbox(ui, &mut choice.export, text);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // clear of the scroll bar
+                            ui.add_space(10.0);
+                            ui.weak(format_time(r.length()));
+                        });
+                    });
+                }
+            });
+        });
+        ui.add_space(4.0);
     }
 
     /// 360 or flat, with a note that says plainly what comes out.
@@ -236,36 +287,63 @@ impl ExportWindow {
         ui.end_row();
     }
 
-    /// The file to write, with a warning if it is already there.
+    /// The file to write, or the folder if there are several, with a warning if it is already there.
     fn output_choice(&mut self, ui: &mut egui::Ui) {
+        let files: Vec<PathBuf> = self.files().into_iter().map(|(_, f)| f).collect();
+        let several = files.len() > 1;
         ui.horizontal(|ui| {
-            ui.label(tr!("export-file"));
-            if ui.button(format!("{}  {}", icons::FOLDER_OPEN, tr!("common-choose"))).clicked() {
-                self.choose_output();
+            ui.label(if several { tr!("export-folder") } else { tr!("export-file") });
+            if ui.add_enabled(!files.is_empty(), egui::Button::new(format!("{}  {}", icons::FOLDER_OPEN, tr!("common-choose")))).clicked() {
+                if several { self.choose_folder(&files[0]) } else { self.choose_file(&files[0]) }
+            }
+            // on this row, so that the window keeps its height; during an export they are its own
+            let there = if self.is_running() { 0 } else { files.iter().filter(|f| f.exists()).count() };
+            if there > 0 {
+                let text = if several { tr!("export-files-exist", count = there) } else { tr!("export-file-exists") };
+                let text = egui::RichText::new(format!("{}  {text}", icons::WARNING)).color(crate::theme::colors().warning);
+                ui.add(egui::Label::new(text).truncate());
             }
         });
-        let path = self.output.display().to_string();
-        ui.add(egui::Label::new(egui::RichText::new(&path).monospace()).truncate()).on_hover_text(&path);
-        if self.output.exists() {
-            ui.colored_label(crate::theme::colors().warning, format!("{}  {}", icons::WARNING, tr!("export-file-exists")));
+        let Some(first) = files.first() else {
+            // the room of the path, so that nothing moves
+            ui.label(egui::RichText::new(" ").monospace());
+            return;
+        };
+        let (shown, all) = if several {
+            let names: Vec<_> = files.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy()).collect();
+            (first.parent().unwrap_or(first).display().to_string(), names.join("\n"))
+        } else {
+            (first.display().to_string(), first.display().to_string())
+        };
+        ui.add(egui::Label::new(egui::RichText::new(shown).monospace()).truncate()).on_hover_text(all);
+    }
+
+    /// Asks for the folder of the files, `first` and others, with the system's dialog.
+    fn choose_folder(&mut self, first: &Path) {
+        let mut dialog = rfd::FileDialog::new().set_title(tr!("export-folder-title"));
+        if let Some(dir) = first.parent() {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(folder) = dialog.pick_folder() {
+            (self.folder, self.file) = (Some(folder), None);
         }
     }
 
-    /// Asks for the file with the system's dialog.
-    fn choose_output(&mut self) {
+    /// Asks for the file, now `file`, with the system's dialog.
+    fn choose_file(&mut self, file: &Path) {
         let mut dialog = rfd::FileDialog::new().set_title(tr!("export-save-title")).add_filter(tr!("export-mp4-filter"), &["mp4"]);
-        if let Some(dir) = self.output.parent() {
+        if let Some(dir) = file.parent() {
             dialog = dialog.set_directory(dir);
         }
-        if let Some(name) = self.output.file_name() {
+        if let Some(name) = file.file_name() {
             dialog = dialog.set_file_name(name.to_string_lossy());
         }
         if let Some(mut path) = dialog.save_file() {
             if path.extension().is_none() {
                 path.set_extension("mp4");
             }
-            self.output = path;
-            self.output_chosen = true;
+            self.folder = path.parent().map(Path::to_path_buf);
+            self.file = Some(path);
         }
     }
 }

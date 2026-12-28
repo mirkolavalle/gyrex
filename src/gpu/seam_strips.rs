@@ -4,7 +4,6 @@
 use eframe::egui_wgpu::wgpu;
 
 use crate::insta360::seam::{POINTS_PER_SECTOR, SECTORS, SeamProbe};
-use crate::media::stuck;
 use crate::tr;
 
 /// One row for each sector of each lens.
@@ -161,9 +160,7 @@ impl SeamStrips {
         self.readback.map_async(wgpu::MapMode::Read, .., move |r| {
             let _ = sender.send(r);
         });
-        self.device
-            .poll(wgpu::PollType::Wait { submission_index: Some(submitted), timeout: Some(stuck::LIMIT) })
-            .map_err(|e| format!("GPU: {e}"))?;
+        super::wait(&self.device, Some(submitted))?;
         let failed = |e: String| tr!("error-gpu-read", error = e);
         receiver.recv().map_err(|e| failed(e.to_string()))?.map_err(|e| failed(e.to_string()))?;
         let mut out = Vec::with_capacity((SIZE.width * SIZE.height) as usize);

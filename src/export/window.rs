@@ -11,9 +11,10 @@ use egui_phosphor::regular as icons;
 use super::footer::Pressed;
 use super::job::{Exporter, Outcome};
 use super::video_encoder::gpu_encoding;
-use super::{Aspect, Codec, Engine, Format, Framing, Job, Quality, Source, PREVIEW_BOX, SETTINGS_WIDTH, SPHERICAL_SIZE};
+use super::{Aspect, Codec, Engine, Format, Framing, Job, Quality, Source, What, PREVIEW_BOX, SETTINGS_WIDTH, SPHERICAL_SIZE};
 use crate::gpu::view360::{self, View};
 use crate::insta360::stabilization::Mode;
+use crate::marks::Range;
 use crate::reframe::Keyframes;
 use crate::tr;
 
@@ -21,14 +22,23 @@ use crate::tr;
 /// GPU with the export, and redrawing at its pace slowed it down ~4× (63 vs 13 ms per frame).
 const REPAINT_EVERY: Duration = Duration::from_millis(250);
 
+/// A marked range in the list, and whether it is ticked.
+pub(super) struct RangeChoice {
+    pub range: Range,
+    pub export: bool,
+}
+
 /// State of the Export window.
 pub struct ExportWindow {
     pub open: bool,
     pub(super) video: PathBuf,
     pub(super) duration: f64,
-    pub(super) range: Option<(f64, f64)>,
-    /// Export only the range (otherwise the whole video).
-    pub(super) only_range: bool,
+    /// The ranges marked on the video, as in the player.
+    pub(super) ranges: Vec<RangeChoice>,
+    /// Export the ticked ranges (otherwise the whole video).
+    pub(super) only_ranges: bool,
+    /// All of them in one file, one after the other (otherwise a file for each).
+    pub(super) join: bool,
     pub(super) format: Format,
     pub(super) aspect: Aspect,
     /// 4K instead of Full HD.
@@ -48,12 +58,15 @@ pub struct ExportWindow {
     /// Colour adjustments of the video, kept up to date by the app (they can change while
     /// the window is open).
     pub color: crate::color::ColorAdjust,
-    pub(super) output: PathBuf,
-    /// The output was chosen by hand: changing format no longer renames it.
-    pub(super) output_chosen: bool,
+    /// Folder and file chosen by hand; otherwise next to the video, with a name that follows the
+    /// choices. The file only counts when there is one to make.
+    pub(super) folder: Option<PathBuf>,
+    pub(super) file: Option<PathBuf>,
     /// The export in progress, and how the last one ended.
     pub(super) exporter: Option<Exporter>,
     pub(super) last_outcome: Option<Outcome>,
+    /// The files it finished, and how many it had to make.
+    pub(super) last_done: (Vec<PathBuf>, usize),
     /// Closing was asked during the export: "Stop the export?".
     pub(super) confirm_close: bool,
     /// The last export failed to start.
@@ -68,8 +81,9 @@ impl Default for ExportWindow {
             open: false,
             video: PathBuf::new(),
             duration: 0.0,
-            range: None,
-            only_range: false,
+            ranges: Vec::new(),
+            only_ranges: false,
+            join: false,
             format: Format::Spherical,
             aspect: Aspect::Landscape,
             uhd: false,
@@ -84,10 +98,11 @@ impl Default for ExportWindow {
             has_readout: true,
             dynamic_seam: true,
             color: Default::default(),
-            output: PathBuf::new(),
-            output_chosen: false,
+            folder: None,
+            file: None,
             exporter: None,
             last_outcome: None,
+            last_done: (Vec::new(), 0),
             confirm_close: false,
             start_error: None,
             snapshot: None,
@@ -102,9 +117,9 @@ impl ExportWindow {
         self.exporter.is_some()
     }
 
-    /// Opens the window for `source`; `only_range` = "Export range…". Format, size,
+    /// Opens the window for `source`, to export `what`. Format, size,
     /// codec and quality stay as last chosen; the rest is taken from the player.
-    pub fn open_for(&mut self, source: Source, only_range: bool) {
+    pub fn open_for(&mut self, source: Source, what: What) {
         self.open = true;
         if self.exporter.is_some() {
             // an export is running: the choices stay as they are
@@ -112,8 +127,9 @@ impl ExportWindow {
         }
         self.video = source.video.to_path_buf();
         self.duration = source.duration;
-        self.range = source.range;
-        self.only_range = only_range && source.range.is_some();
+        self.only_ranges = what != What::WholeVideo && !source.ranges.is_empty();
+        let ticked = |i: usize| !matches!(what, What::Range(only) if only != i);
+        self.ranges = source.ranges.into_iter().enumerate().map(|(i, range)| RangeChoice { range, export: ticked(i) }).collect();
         self.framing = Framing::from(source.view);
         if let Some(a) = source.view_aspect {
             // the player is in a shape: the export starts from it
@@ -126,32 +142,58 @@ impl ExportWindow {
         self.rolling_shutter = source.rolling_shutter;
         self.has_readout = source.has_readout;
         self.dynamic_seam = source.view.dynamic_seam;
-        self.output_chosen = false;
-        if self.exporter.is_none() {
-            self.last_outcome = None;
-        }
+        self.join = false;
+        (self.folder, self.file) = (None, None);
+        self.last_outcome = None;
         self.start_error = None;
-        self.output = self.suggested_output();
     }
 
-    /// Start and end (seconds) of what will be exported.
-    pub(super) fn span(&self) -> (f64, f64) {
-        match (self.only_range, self.range) {
-            (true, Some(r)) => r,
-            _ => (0.0, self.duration),
+    /// The ranges of the player, which can change while the window is open: one that has kept its
+    /// start or its end keeps its tick, a new one is ticked.
+    fn follow_ranges(&mut self, ranges: &[Range]) {
+        if ranges.iter().eq(self.ranges.iter().map(|c| &c.range)) {
+            return;
+        }
+        let ticked = |r: &Range| self.ranges.iter().find(|c| c.range.start == r.start || c.range.end == r.end).is_none_or(|c| c.export);
+        self.ranges = ranges.iter().map(|r| RangeChoice { range: *r, export: ticked(r) }).collect();
+        self.only_ranges &= !ranges.is_empty();
+    }
+
+    /// The files to make: the spans (seconds) in each, and where it goes.
+    pub(super) fn files(&self) -> Vec<(Vec<(f64, f64)>, PathBuf)> {
+        let mut files: Vec<_> = if self.only_ranges {
+            let ticked = self.ranges.iter().enumerate().filter(|(_, c)| c.export);
+            let ticked: Vec<_> = ticked.map(|(i, c)| (i, (c.range.start, c.range.end))).collect();
+            if self.join && ticked.len() > 1 {
+                let output = self.suggested_output(&format!("_{}_ranges", ticked.len()));
+                vec![(ticked.into_iter().map(|(_, span)| span).collect(), output)]
+            } else {
+                ticked.into_iter().map(|(i, span)| (vec![span], self.suggested_output(&self.range_suffix(i)))).collect()
+            }
+        } else {
+            vec![(vec![(0.0, self.duration)], self.suggested_output(""))]
+        };
+        if let ([(_, output)], Some(file)) = (&mut files[..], &self.file) {
+            output.clone_from(file);
+        }
+        files
+    }
+
+    /// Size in pixels of what comes out.
+    pub(super) fn size(&self) -> [u32; 2] {
+        match self.format {
+            Format::Spherical => SPHERICAL_SIZE,
+            Format::Flat => self.aspect.pixels(self.uhd),
         }
     }
 
-    /// The export as chosen in the window.
-    pub fn job(&self) -> Job {
-        Job {
+    /// The export as chosen in the window, a job for each file.
+    fn jobs(&self) -> Vec<Job> {
+        let job = |(spans, output)| Job {
             video: self.video.clone(),
-            span: self.span(),
+            spans,
             format: self.format,
-            size: match self.format {
-                Format::Spherical => SPHERICAL_SIZE,
-                Format::Flat => self.aspect.pixels(self.uhd),
-            },
+            size: self.size(),
             framing: self.framing,
             keyframes: self.follows_keyframes().then(|| self.keyframes.clone()),
             codec: self.codec,
@@ -161,8 +203,9 @@ impl ExportWindow {
             rolling_shutter: self.rolling_shutter,
             dynamic_seam: self.dynamic_seam,
             color: self.color,
-            output: self.output.clone(),
-        }
+            output,
+        };
+        self.files().into_iter().map(job).collect()
     }
 
     /// The flat video follows the keyframes (flat format, and the video has some).
@@ -170,9 +213,22 @@ impl ExportWindow {
         self.format == Format::Flat && !self.keyframes.is_empty()
     }
 
-    /// Next to the video: `NAME_360.mp4` / `NAME_flat.mp4`, with the range if any
-    /// (`NAME_360_2m15s-3m40s.mp4`). The same in every language.
-    fn suggested_output(&self) -> PathBuf {
+    /// What tells the file of a range from the others: its times (`_2m15s-3m40s`).
+    fn range_suffix(&self, i: usize) -> String {
+        let t = |s: f64| {
+            let s = s.max(0.0) as u64;
+            format!("{}m{:02}s", s / 60, s % 60)
+        };
+        let times = |c: &RangeChoice| format!("_{}-{}", t(c.range.start), t(c.range.end));
+        let these = times(&self.ranges[i]);
+        // short ranges within the same seconds, ticked or not: the name of one does not depend on it
+        let same = self.ranges[..i].iter().filter(|c| times(c) == these).count();
+        if same > 0 { format!("{these}_{}", same + 1) } else { these }
+    }
+
+    /// Next to the video, or in the chosen folder: `NAME_360.mp4` / `NAME_flat.mp4`, with `suffix` for
+    /// the ranges. The same in every language.
+    fn suggested_output(&self, suffix: &str) -> PathBuf {
         let stem = self.video.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "video".into());
         let kind = match self.format {
             Format::Spherical => "360",
@@ -185,16 +241,12 @@ impl ExportWindow {
         if self.follows_keyframes() {
             name.push_str("_reframe");
         }
-        if self.only_range {
-            let (a, b) = self.span();
-            let t = |s: f64| {
-                let s = s.max(0.0) as u64;
-                format!("{}m{:02}s", s / 60, s % 60)
-            };
-            name.push_str(&format!("_{}-{}", t(a), t(b)));
-        }
+        name.push_str(suffix);
         name.push_str(".mp4");
-        self.video.with_file_name(name)
+        match &self.folder {
+            Some(folder) => folder.join(name),
+            None => self.video.with_file_name(name),
+        }
     }
 
     /// Draws the window. `player_view` is the player's current view ("Take from player").
@@ -210,9 +262,14 @@ impl ExportWindow {
         }
         self.follow_export(ctx);
         let running = self.is_running();
+        if let Some(player) = player.as_deref()
+            && !running
+            && player.path == self.video
+        {
+            self.follow_ranges(player.marks().ranges());
+        }
         let mut open = true;
         let mut pressed = None;
-        let before = self.named_after();
         egui::Window::new(format!("{}  {}", icons::EXPORT, tr!("export-title")))
             .id(egui::Id::unique("export"))
             .open(&mut open)
@@ -243,25 +300,18 @@ impl ExportWindow {
             }
             self.start(ctx, rs);
         }
-        // the suggested name follows the choices, until a file is chosen by hand
-        if !self.output_chosen && before != self.named_after() {
-            self.output = self.suggested_output();
-        }
         if !open || pressed == Some(Pressed::Close) {
             self.close(rs);
         }
     }
 
-    /// The choices the suggested name depends on.
-    fn named_after(&self) -> (Format, bool, Aspect, bool) {
-        (self.format, self.only_range, self.aspect, self.follows_keyframes())
-    }
-
     /// Takes the outcome of the export when it is over; until then keeps the window up to date.
     fn follow_export(&mut self, ctx: &egui::Context) {
         let Some(e) = &self.exporter else { return };
-        if let Some(outcome) = e.progress().outcome {
+        let p = e.progress();
+        if let Some(outcome) = p.outcome {
             self.last_outcome = Some(outcome);
+            self.last_done = (p.done, p.files);
             self.exporter = None;
             self.confirm_close = false;
         } else {
@@ -273,7 +323,7 @@ impl ExportWindow {
     fn start(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState) {
         let ctx = ctx.clone();
         let wake = move || ctx.request_repaint_after(REPAINT_EVERY);
-        match Exporter::start(self.job(), rs.device.clone(), rs.queue.clone(), wake) {
+        match Exporter::start(self.jobs(), rs.device.clone(), rs.queue.clone(), wake) {
             Ok(e) => {
                 self.exporter = Some(e);
                 self.snapshot = None;
@@ -302,28 +352,108 @@ impl ExportWindow {
 mod tests {
     use super::*;
 
+    fn window(ranges: &[(f64, f64)], what: What) -> ExportWindow {
+        let mut w = ExportWindow::default();
+        let source = Source {
+            video: std::path::Path::new("/v/VID_20250304_160737_00_013.insv"),
+            duration: 343.0,
+            ranges: list(ranges),
+            view: &View::default(),
+            view_aspect: None,
+            stabilization: Mode::Horizon,
+            has_gyro: true,
+            rolling_shutter: true,
+            has_readout: true,
+            keyframes: Keyframes::new(),
+        };
+        w.open_for(source, what);
+        w
+    }
+
+    fn list(ranges: &[(f64, f64)]) -> Vec<Range> {
+        ranges.iter().map(|&(start, end)| Range { start, end }).collect()
+    }
+
+    fn names(w: &ExportWindow) -> Vec<String> {
+        w.files().iter().map(|(_, f)| f.to_string_lossy().replace("/v/VID_20250304_160737_00_013", "")).collect()
+    }
+
+    fn ticks(w: &ExportWindow) -> Vec<bool> {
+        w.ranges.iter().map(|c| c.export).collect()
+    }
+
     #[test]
     fn suggested_names() {
-        let mut w = ExportWindow {
-            video: PathBuf::from("/v/VID_20250304_160737_00_013.insv"),
-            duration: 343.0,
-            range: Some((135.0, 220.4)),
-            ..Default::default()
-        };
-        assert_eq!(w.suggested_output(), PathBuf::from("/v/VID_20250304_160737_00_013_360.mp4"));
-        w.only_range = true;
+        let mut w = window(&[(135.0, 220.4)], What::WholeVideo);
+        assert_eq!(names(&w), ["_360.mp4"]);
+        w.only_ranges = true;
         w.format = Format::Flat;
-        assert_eq!(w.suggested_output(), PathBuf::from("/v/VID_20250304_160737_00_013_flat_2m15s-3m40s.mp4"));
-        assert_eq!(w.span(), (135.0, 220.4));
+        assert_eq!(names(&w), ["_flat_2m15s-3m40s.mp4"]);
+        assert_eq!(w.files()[0].0, [(135.0, 220.4)]);
         w.aspect = Aspect::Portrait;
-        assert_eq!(w.suggested_output(), PathBuf::from("/v/VID_20250304_160737_00_013_flat_9x16_2m15s-3m40s.mp4"));
+        assert_eq!(names(&w), ["_flat_9x16_2m15s-3m40s.mp4"]);
         // keyframes: always followed when present
-        assert_eq!(w.suggested_output(), PathBuf::from("/v/VID_20250304_160737_00_013_flat_9x16_2m15s-3m40s.mp4"));
-        assert!(w.job().keyframes.is_none());
+        assert!(w.jobs()[0].keyframes.is_none());
         w.keyframes.set(1.0, crate::reframe::Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 });
-        assert_eq!(w.suggested_output(), PathBuf::from("/v/VID_20250304_160737_00_013_flat_9x16_reframe_2m15s-3m40s.mp4"));
-        assert!(w.job().keyframes.is_some());
+        assert_eq!(names(&w), ["_flat_9x16_reframe_2m15s-3m40s.mp4"]);
+        assert!(w.jobs()[0].keyframes.is_some());
         w.format = Format::Spherical;
-        assert!(w.job().keyframes.is_none());
+        assert!(w.jobs()[0].keyframes.is_none());
+    }
+
+    /// A file for each ticked range, in order, all with different names.
+    #[test]
+    fn a_file_for_each_range() {
+        let ranges = [(5.0, 15.0), (20.1, 20.4), (20.5, 20.9), (60.0, 90.0)];
+        assert_eq!(ticks(&window(&ranges, What::Range(2))), [false, false, true, false]);
+        let mut w = window(&ranges, What::Ranges);
+        assert_eq!(names(&w), ["_360_0m05s-0m15s.mp4", "_360_0m20s-0m20s.mp4", "_360_0m20s-0m20s_2.mp4", "_360_1m00s-1m30s.mp4"]);
+        w.ranges[1].export = false;
+        w.ranges[3].export = false;
+        assert_eq!(names(&w), ["_360_0m05s-0m15s.mp4", "_360_0m20s-0m20s_2.mp4"]);
+        assert_eq!(w.jobs().iter().map(|j| j.spans.clone()).collect::<Vec<_>>(), [[(5.0, 15.0)], [(20.5, 20.9)]]);
+        // the chosen folder is for all, the chosen name only if there is one file
+        w.folder = Some("/out".into());
+        w.file = Some("/out/mine.mp4".into());
+        assert_eq!(names(&w), ["/outVID_20250304_160737_00_013_360_0m05s-0m15s.mp4", "/outVID_20250304_160737_00_013_360_0m20s-0m20s_2.mp4"].map(|n| n.replace("/out", "/out/")));
+        w.ranges[0].export = false;
+        assert_eq!(names(&w), ["/out/mine.mp4"]);
+        w.ranges[2].export = false;
+        assert!(w.files().is_empty());
+        w.only_ranges = false;
+        assert_eq!(w.files().len(), 1);
+        assert_eq!(window(&[], What::Ranges).files()[0].0, [(0.0, 343.0)]);
+    }
+
+    /// The ticked ranges in one file; it only matters with at least two.
+    #[test]
+    fn one_file_for_all() {
+        let mut w = window(&[(5.0, 15.0), (20.0, 30.0), (60.0, 90.0)], What::Ranges);
+        assert_eq!(w.files().len(), 3);
+        w.join = true;
+        assert_eq!(names(&w), ["_360_3_ranges.mp4"]);
+        w.ranges[1].export = false;
+        assert_eq!(names(&w), ["_360_2_ranges.mp4"]);
+        assert_eq!(w.jobs()[0].spans, [(5.0, 15.0), (60.0, 90.0)]);
+        w.file = Some("/out/mine.mp4".into());
+        assert_eq!(names(&w), ["/out/mine.mp4"]);
+        w.file = None;
+        w.ranges[0].export = false;
+        assert_eq!(names(&w), ["_360_1m00s-1m30s.mp4"]);
+        w.only_ranges = false;
+        assert_eq!(names(&w), ["_360.mp4"]);
+    }
+
+    /// The ranges changed in the player while the window is open.
+    #[test]
+    fn follows_the_player() {
+        let mut w = window(&[(5.0, 15.0), (20.0, 30.0)], What::Ranges);
+        w.ranges[1].export = false;
+        w.follow_ranges(&list(&[(5.0, 15.0), (20.0, 25.0), (40.0, 50.0)]));
+        assert_eq!(ticks(&w), [true, false, true]);
+        w.follow_ranges(&list(&[(22.0, 25.0)]));
+        assert_eq!((ticks(&w), w.only_ranges), (vec![false], true));
+        w.follow_ranges(&[]);
+        assert!(!w.only_ranges && w.files().len() == 1);
     }
 }

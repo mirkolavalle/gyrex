@@ -1,7 +1,7 @@
 //! Timeline: a strip of thumbnails under the view, with a thin overview bar on top.
 //! Click to jump, drag to scroll (with the keyframe preview); Ctrl+wheel zooms around the
 //! pointer, the wheel moves along; the overview shows (and moves) the visible part, a double
-//! click on it shows the whole video again. It carries the export range (I/O) and, in a thin
+//! click on it shows the whole video again. It carries the export ranges (I/O) and, in a thin
 //! lane under the thumbnails, the reframing keyframes (diamonds).
 //!
 //! `show` first reads the mouse, then draws. The parts: `zoom` (what is visible), `range`,
@@ -15,6 +15,7 @@ mod zoom;
 
 use eframe::egui;
 
+use crate::marks::{Change, Range};
 use crate::reframe::Keyframes;
 
 pub use filmstrip::Filmstrip;
@@ -39,11 +40,12 @@ pub struct Interaction {
     pub response: egui::Response,
     /// Time under the pointer while it is pressed or released on the strip.
     pub pointer_time: Option<f64>,
-    /// New position of the range start / end, while their handle is dragged.
-    pub drag_in: Option<f64>,
-    pub drag_out: Option<f64>,
-    /// A keyframe was clicked or "Go to keyframe" chosen: jump to this second.
-    pub keyframe_seek: Option<f64>,
+    /// New position of the start or end of a range, while its handle is dragged.
+    pub dragged_end: Option<Change>,
+    /// The handles of the ranges, each with the second of its range where the pointer is pressed.
+    pub on_handles: Vec<(egui::Response, Option<f64>)>,
+    /// A keyframe or the end of a range was clicked, or "Go to keyframe" chosen: jump to this second.
+    pub seek_to: Option<f64>,
     /// The keyframes were changed (moved, removed, curve) and must be saved.
     pub keyframes_changed: bool,
     /// "Remove the followed path" was chosen, at this second.
@@ -71,7 +73,7 @@ impl Scale {
 }
 
 /// Draws the timeline for a video of `duration` seconds: position marker at `shown`, export
-/// range `range` (start, end) with draggable ends. While `follow` (playing), the visible part
+/// `ranges` with draggable ends. While `follow` (playing), the visible part
 /// keeps the position in view. The keyframes are drawn in the lane under the strip, and edited
 /// there (drag = move in time, click = jump, right click = menu). `followed`: the last
 /// part of a subject being followed, not written yet as keyframes (from, to, score).
@@ -82,7 +84,7 @@ pub fn show(
     zoom: &mut Zoom,
     duration: f64,
     shown: f64,
-    range: Option<(f64, f64)>,
+    ranges: &[Range],
     follow: bool,
     keyframes: &mut Keyframes,
     followed: Option<(f64, f64, f32)>,
@@ -92,7 +94,7 @@ pub fn show(
     let overview = ui.interact(overview_rect, ui.scope_id().with("overview"), egui::Sense::click_and_drag());
     let response = ui.interact(strip_rect, ui.scope_id().with("strip"), egui::Sense::click_and_drag());
     let mut result =
-        Interaction { response, pointer_time: None, drag_in: None, drag_out: None, keyframe_seek: None, keyframes_changed: false, remove_followed: None };
+        Interaction { response, pointer_time: None, dragged_end: None, on_handles: Vec::new(), seek_to: None, keyframes_changed: false, remove_followed: None };
     if duration <= 0.0 {
         return result;
     }
@@ -107,16 +109,14 @@ pub fn show(
     let scale = Scale { strip: strip_rect, start, length, duration };
     result.pointer_time = result.response.interact_pointer_pos().map(|p| scale.time_at(p.x));
     // registered after the strip, so they win where they overlap
-    let handles = range.map(|r| range::handles(ui, &scale, r, &mut result)).unwrap_or_default();
+    let handles = range::handles(ui, &scale, ranges, &mut result);
     let lane = keyframes::edit(ui, lane_rect, &scale, keyframes, &mut result);
 
     // the drawing, from back to front
     if ui.is_rect_visible(rect) {
-        draw::overview(ui, overview_rect, &scale, shown, range);
+        draw::overview(ui, overview_rect, &scale, shown, ranges);
         draw::thumbnails(ui, &scale, filmstrip);
-        if let Some(r) = range {
-            range::draw_band(ui, &scale, r);
-        }
+        range::draw_bands(ui, &scale, ranges);
         draw::pointer(ui, &scale, &result.response);
         draw::position(ui, &scale, shown);
         // after the position marker, to stay visible when they are at the same place

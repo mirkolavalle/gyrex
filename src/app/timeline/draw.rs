@@ -4,6 +4,7 @@ use eframe::egui;
 
 use super::filmstrip::{Filmstrip, THUMB, key};
 use super::Scale;
+use crate::marks::Range;
 use crate::playback::format_time;
 use crate::theme;
 
@@ -17,13 +18,13 @@ pub(super) fn empty(ui: &egui::Ui, [overview, strip, lane]: [egui::Rect; 3]) {
     ui.painter().hline(strip.shrink(12.0).x_range(), strip.center().y, line);
 }
 
-/// The overview bar: the whole video, with the visible part, the range and the position.
-pub(super) fn overview(ui: &egui::Ui, rect: egui::Rect, scale: &Scale, shown: f64, range: Option<(f64, f64)>) {
+/// The overview bar: the whole video, with the visible part, the ranges and the position.
+pub(super) fn overview(ui: &egui::Ui, rect: egui::Rect, scale: &Scale, shown: f64, ranges: &[Range]) {
     let painter = ui.painter_at(rect);
     let x_of = |t: f64| rect.left() + (t / scale.duration) as f32 * rect.width();
     painter.rect_filled(rect, 3.0, theme::colors().track);
-    if let Some((a, b)) = range {
-        let band = egui::Rect::from_x_y_ranges(x_of(a)..=x_of(b).max(x_of(a) + 1.0), rect.y_range());
+    for r in ranges {
+        let band = egui::Rect::from_x_y_ranges(x_of(r.start)..=x_of(r.end).max(x_of(r.start) + 1.0), rect.y_range());
         painter.rect_filled(band, 0.0, theme::colors().range.gamma_multiply(0.6));
     }
     let visible = egui::Rect::from_x_y_ranges(x_of(scale.start)..=x_of(scale.start + scale.length), rect.y_range());

@@ -7,6 +7,7 @@ mod gpu;
 mod i18n;
 mod import;
 mod insta360;
+mod marks;
 mod media;
 mod playback;
 mod reframe;

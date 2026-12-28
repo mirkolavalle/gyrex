@@ -6,6 +6,7 @@ use egui_phosphor::regular as icons;
 use super::menu::Command;
 use super::{Asked, Gyrex, timeline};
 use crate::gpu::view360::View;
+use crate::marks::{Change, Range};
 use crate::playback::{Playback, format_time};
 use crate::reframe::Framing;
 use crate::tr;
@@ -37,31 +38,28 @@ impl Gyrex {
             return;
         };
         let shown = self.dragging.unwrap_or(v.position);
-        let (range, follow) = (v.range(), v.is_playing() && self.dragging.is_none());
+        let (ranges, follow) = (v.marks().ranges().to_vec(), v.is_playing() && self.dragging.is_none());
         let timeline::Interaction {
             response: r,
             pointer_time: at,
-            drag_in,
-            drag_out,
-            keyframe_seek,
+            dragged_end,
+            on_handles,
+            seek_to,
             keyframes_changed,
             remove_followed,
-        } = timeline::show(ui, v.filmstrip.as_ref(), &mut v.timeline_zoom, duration, shown, range, follow, &mut v.keyframes, following);
+        } = timeline::show(ui, v.filmstrip.as_ref(), &mut v.timeline_zoom, duration, shown, &ranges, follow, &mut v.keyframes, following);
         if keyframes_changed {
             v.keyframes_changed();
         }
         if let Some(t) = remove_followed {
             asked.command = Some(Command::RemoveFollowed(t));
         }
-        if keyframe_seek.is_some() {
-            asked.seek_to = keyframe_seek;
+        if seek_to.is_some() {
+            asked.seek_to = seek_to;
         }
         // only when a handle is dragged (not to undo a request from the menu)
-        if drag_in.is_some() {
-            asked.marks.set_in = drag_in;
-        }
-        if drag_out.is_some() {
-            asked.marks.set_out = drag_out;
+        if dragged_end.is_some() {
+            asked.marks = dragged_end;
         }
         // while dragging: quick preview with the keyframes; precise jump on release
         if r.dragged()
@@ -77,11 +75,13 @@ impl Gyrex {
             self.dragging = None;
         }
         // right click: range commands at the clicked point
-        if r.secondary_clicked() {
-            self.context_time = at;
+        for (r, at) in std::iter::once((r, at)).chain(on_handles) {
+            if r.secondary_clicked() {
+                self.context_time = at;
+            }
+            let here = self.context_time;
+            r.context_menu(|ui| timeline_menu(ui, v, here, &self.view, following.is_some(), asked));
         }
-        let here = self.context_time;
-        r.context_menu(|ui| timeline_menu(ui, v, here, &self.view, following.is_some(), asked));
     }
 
     fn time_and_volume(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
@@ -95,7 +95,7 @@ impl Gyrex {
                 if keyframe_button(ui, self.follow.is_none()) {
                     asked.command = Some(Command::AddKeyframe);
                 }
-                marked_range(ui, v, asked);
+                marked_ranges(ui, v, self.dragging.unwrap_or(v.position), asked);
             }
             None => {
                 let nothing = format!("{} / {}", format_time(0.0), format_time(0.0));
@@ -112,7 +112,7 @@ impl Gyrex {
         });
     }
 
-    /// Playback keys: space, G, M, arrows, I/O (and applying the range marks), N/P.
+    /// Playback keys: space, G, M, arrows, I/O (and changing the marked ranges), N/P.
     pub(super) fn playback_keys(&mut self, ctx: &egui::Context, frame: &eframe::Frame, asked: &mut Asked) {
         // space bar: play/pause (if no button has the focus)
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) && ctx.memory(|m| m.focused().is_none()) {
@@ -145,25 +145,19 @@ impl Gyrex {
             }
         }
 
-        // I / O: start and end of the range to export
-        if self.video.is_some() && ctx.memory(|m| m.focused().is_none()) {
+        // I / O: start and end of a range to export
+        if let Some(v) = &self.video
+            && ctx.memory(|m| m.focused().is_none())
+        {
             if ctx.input(|i| i.key_pressed(egui::Key::I)) {
-                asked.marks.set_in = self.video.as_ref().map(|v| v.position);
+                asked.marks = Some(Change::MarkStart(v.position));
             }
             if ctx.input(|i| i.key_pressed(egui::Key::O)) {
-                asked.marks.set_out = self.video.as_ref().map(|v| v.position);
+                asked.marks = Some(Change::MarkEnd(v.position));
             }
         }
-        if let Some(v) = &mut self.video {
-            if let Some(t) = asked.marks.set_in {
-                v.set_mark_in(t);
-            }
-            if let Some(t) = asked.marks.set_out {
-                v.set_mark_out(t);
-            }
-            if asked.marks.clear {
-                v.clear_marks();
-            }
+        if let (Some(v), Some(change)) = (&mut self.video, asked.marks.take()) {
+            v.change_marks(change);
         }
 
         // N / P: next / previous video
@@ -202,20 +196,20 @@ fn keyframe_button(ui: &mut egui::Ui, enabled: bool) -> bool {
 
 /// Right click on the timeline: range, keyframe and export at the clicked second (`here`).
 fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &View, following: bool, asked: &mut Asked) {
-    let has_range = v.range().is_some();
+    let range = here.and_then(|t| v.marks().meant_at(t));
     if let Some(t) = here {
         ui.weak(tr!("timeline-menu-at-time", time = format_time(t)));
     }
     if ui.button(format!("{}  {}", icons::BRACKETS_SQUARE, tr!("timeline-mark-in-here"))).clicked() {
-        asked.marks.set_in = here;
+        asked.marks = here.map(Change::MarkStart);
         ui.close();
     }
     if ui.button(format!("{}  {}", icons::BRACKETS_SQUARE, tr!("timeline-mark-out-here"))).clicked() {
-        asked.marks.set_out = here;
+        asked.marks = here.map(Change::MarkEnd);
         ui.close();
     }
-    if ui.add_enabled(has_range, egui::Button::new(format!("{}  {}", icons::X, tr!("range-remove")))).clicked() {
-        asked.marks.clear = true;
+    if ui.add_enabled(range.is_some(), egui::Button::new(format!("{}  {}", icons::X, tr!("range-remove")))).clicked() {
+        asked.marks = range.map(Change::Remove);
         ui.close();
     }
     ui.separator();
@@ -242,29 +236,43 @@ fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &
         }
     }
     ui.separator();
-    if ui.add_enabled(has_range, egui::Button::new(format!("{}  {}", icons::EXPORT, tr!("timeline-export-range")))).clicked() {
-        asked.command = Some(Command::Export(true));
+    if ui.add_enabled(range.is_some(), egui::Button::new(format!("{}  {}", icons::EXPORT, tr!("timeline-export-range")))).clicked() {
+        asked.command = here.map(Command::ExportRange);
         ui.close();
     }
 }
 
-/// The range marked for the export, if there is one.
-fn marked_range(ui: &mut egui::Ui, v: &Playback, asked: &mut Asked) {
-    if let Some((a, b)) = v.range() {
-        ui.add_space(16.0);
-        ui.colored_label(
-            crate::theme::colors().range_text,
-            tr!("player-range", start = format_time(a), arrow = icons::ARROW_RIGHT, end = format_time(b), length = format_time(b - a)),
-        )
-        .on_hover_text(tr!("player-range-hint"));
-        let r = ui
-            .add(egui::Button::new(egui::RichText::new(icons::X).size(13.0)).frame(false))
-            .on_hover_text(tr!("player-range-remove-hint"));
-        if r.clicked() {
-            asked.marks.clear = true;
-        }
-        r.surrender_focus();
+/// The marked range at second `shown` (the only one, wherever it is), with a button to remove it;
+/// outside all of them, how many they are.
+fn marked_ranges(ui: &mut egui::Ui, v: &Playback, shown: f64, asked: &mut Asked) {
+    let ranges = v.marks().ranges();
+    if ranges.is_empty() {
+        return;
     }
+    ui.add_space(16.0);
+    let color = crate::theme::colors().range_text;
+    let Some(i) = v.marks().meant_at(shown) else {
+        let length = ranges.iter().map(Range::length).sum();
+        ui.colored_label(color, tr!("player-ranges", count = ranges.len(), length = format_time(length)))
+            .on_hover_text(tr!("player-range-hint"));
+        return;
+    };
+    let Range { start, end } = ranges[i];
+    let (from, to, length) = (format_time(start), format_time(end), format_time(end - start));
+    let text = if ranges.len() == 1 {
+        tr!("player-range", start = from, arrow = icons::ARROW_RIGHT, end = to, length = length)
+    } else {
+        let number = i + 1;
+        tr!("player-range-of", number = number, count = ranges.len(), start = from, arrow = icons::ARROW_RIGHT, end = to, length = length)
+    };
+    ui.colored_label(color, text).on_hover_text(tr!("player-range-hint"));
+    let r = ui
+        .add(egui::Button::new(egui::RichText::new(icons::X).size(13.0)).frame(false))
+        .on_hover_text(tr!("player-range-remove-hint"));
+    if r.clicked() {
+        asked.marks = Some(Change::Remove(i));
+    }
+    r.surrender_focus();
 }
 
 /// Volume and mute (from right to left).

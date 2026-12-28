@@ -7,6 +7,7 @@ use super::{Asked, Gyrex, about_window};
 use crate::app::widgets::checkbox;
 use crate::gpu::view360;
 use crate::insta360::stabilization::{Mode, Stabilizer};
+use crate::marks::Change;
 use crate::tr;
 
 /// Commands of the File menu (also from shortcuts and the start screen).
@@ -14,8 +15,11 @@ pub(super) enum Command {
     OpenFile,
     OpenFolder,
     Import,
-    /// Export window: `true` = only the marked range.
-    Export(bool),
+    /// Export window for the marked range at this second (the only one, wherever it is), or for all.
+    ExportRange(f64),
+    ExportRanges,
+    /// Export window for the whole video.
+    ExportAll,
     Settings,
     Quit,
     /// Framing menu (and keys F, comma, period).
@@ -37,7 +41,7 @@ pub(super) const OPEN_FILE: egui::KeyboardShortcut = egui::KeyboardShortcut::new
 pub(super) const OPEN_FOLDER: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT), egui::Key::O);
 pub(super) const IMPORT: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::I);
-pub(super) const EXPORT_RANGE: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E);
+pub(super) const EXPORT_RANGES: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E);
 pub(super) const EXPORT_ALL: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT), egui::Key::E);
 pub(super) const SETTINGS: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Comma);
@@ -55,9 +59,9 @@ pub(super) fn read_shortcuts(ctx: &egui::Context) -> Option<Command> {
         } else if i.consume_shortcut(&IMPORT) {
             command = Some(Command::Import);
         } else if i.consume_shortcut(&EXPORT_ALL) {
-            command = Some(Command::Export(false));
-        } else if i.consume_shortcut(&EXPORT_RANGE) {
-            command = Some(Command::Export(true));
+            command = Some(Command::ExportAll);
+        } else if i.consume_shortcut(&EXPORT_RANGES) {
+            command = Some(Command::ExportRanges);
         } else if i.consume_shortcut(&SETTINGS) {
             command = Some(Command::Settings);
         } else if i.consume_shortcut(&QUIT) {
@@ -223,36 +227,40 @@ impl Gyrex {
         }
     }
 
-    /// Export menu: the marked range and the Export window.
+    /// Export menu: the marked ranges and the Export window.
     fn export_menu(&self, ui: &mut egui::Ui, asked: &mut Asked) {
         let menu_ctx = ui.ctx().clone();
         let shortcut = |s: &egui::KeyboardShortcut| menu_ctx.format_shortcut(s);
         let position = self.video.as_ref().map(|v| v.position);
-        let has_range = self.video.as_ref().is_some_and(|v| v.range().is_some());
+        let here = self.video.as_ref().and_then(|v| v.marks().meant_at(v.position));
+        let ranges = self.video.as_ref().map_or(0, |v| v.marks().ranges().len());
         ui.add_enabled_ui(position.is_some(), |ui| {
             if ui.add(item(icons::BRACKETS_SQUARE, tr!("menu-export-mark-in")).shortcut_text("I")).clicked() {
-                asked.marks.set_in = position;
+                asked.marks = position.map(Change::MarkStart);
             }
             if ui.add(item(icons::BRACKETS_SQUARE, tr!("menu-export-mark-out")).shortcut_text("O")).clicked() {
-                asked.marks.set_out = position;
+                asked.marks = position.map(Change::MarkEnd);
             }
         });
-        if ui.add_enabled(has_range, item(icons::X, tr!("range-remove"))).clicked() {
-            asked.marks.clear = true;
+        if ui.add_enabled(here.is_some(), item(icons::X, tr!("range-remove"))).clicked() {
+            asked.marks = here.map(Change::Remove);
+        }
+        if ui.add_enabled(ranges > 1, item(icons::TRASH, tr!("range-remove-all"))).clicked() {
+            asked.marks = Some(Change::Clear);
         }
         ui.separator();
         if ui
-            .add_enabled(has_range, item(icons::EXPORT, tr!("menu-export-range")).shortcut_text(shortcut(&EXPORT_RANGE)))
+            .add_enabled(ranges > 0, item(icons::EXPORT, tr!("menu-export-range")).shortcut_text(shortcut(&EXPORT_RANGES)))
             .on_disabled_hover_text(tr!("menu-export-range-disabled"))
             .clicked()
         {
-            asked.command = Some(Command::Export(true));
+            asked.command = Some(Command::ExportRanges);
         }
         if ui
             .add_enabled(position.is_some(), item(icons::EXPORT, tr!("menu-export-all")).shortcut_text(shortcut(&EXPORT_ALL)))
             .clicked()
         {
-            asked.command = Some(Command::Export(false));
+            asked.command = Some(Command::ExportAll);
         }
     }
 }

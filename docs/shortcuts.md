@@ -34,7 +34,7 @@ nothing: click an empty area of the window first.
 | <kbd>K</kbd> | Dynamic seam on or off |
 | <kbd>J</kbd> | Show or hide the area of the seam |
 
-## Keyframes and range
+## Keyframes and ranges
 
 | Key | Action |
 |---|---|
@@ -42,7 +42,7 @@ nothing: click an empty area of the window first.
 | <kbd>,</kbd> <kbd>.</kbd> | Previous or next keyframe |
 | <kbd>T</kbd> | [Follow a subject](following.md), or stop following it |
 | <kbd>Esc</kbd> | While choosing the subject: cancel. While following it: stop, like <kbd>T</kbd> |
-| <kbd>I</kbd> <kbd>O</kbd> | Start or end of the range to export |
+| <kbd>I</kbd> <kbd>O</kbd> | Start or end of a [range to export](exporting.md#choosing-the-part-to-export): inside a range they move it, outside they mark a new one |
 
 ## Files and windows
 
@@ -51,7 +51,7 @@ nothing: click an empty area of the window first.
 | <kbd>Ctrl</kbd>+<kbd>O</kbd> | Add one or more videos to the list, and open the first |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Add the videos of a folder to the list |
 | <kbd>Ctrl</kbd>+<kbd>I</kbd> | Import from the camera |
-| <kbd>Ctrl</kbd>+<kbd>E</kbd> | Export the range |
+| <kbd>Ctrl</kbd>+<kbd>E</kbd> | Export the ranges |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | Export the whole video |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | Quit |
@@ -69,9 +69,11 @@ nothing: click an empty area of the window first.
 | the timeline | drag | Search for a point |
 | the timeline | <kbd>Ctrl</kbd> + wheel | Zoom into the timeline |
 | the timeline | wheel, when zoomed in | Move along the video |
-| the timeline | right click | Menu for the range, the keyframes and following a subject |
+| the timeline | right click | Menu for the ranges, the keyframes and following a subject |
 | the thin bar above the timeline | click or drag | Move the visible part |
 | the thin bar above the timeline | double click | Show the whole video |
+| a bracket of a range | click | Go to it |
+| a bracket of a range | drag | Move the start or end of the range |
 | a keyframe | click | Go to it |
 | a keyframe | drag | Change its time |
 | a keyframe | right click | Menu to remove it or change its curve |

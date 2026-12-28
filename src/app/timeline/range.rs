@@ -1,10 +1,11 @@
-//! The export range (I/O) on the timeline: its draggable ends and its drawing.
+//! The export ranges (I/O) on the timeline: their draggable ends and their drawing.
 
 use eframe::egui;
 
 use super::{Interaction, Scale};
+use crate::marks::{Change, Range};
 
-/// One end of the range, when it is in the visible part.
+/// One end of a range, when it is in the visible part.
 pub(super) struct Handle {
     x: f32,
     is_start: bool,
@@ -19,12 +20,14 @@ impl Handle {
     }
 }
 
-/// The ends of range `(a, b)`: dragging one sets `drag_in` or `drag_out` in `result`.
-pub(super) fn handles(ui: &egui::Ui, scale: &Scale, (a, b): (f64, f64), result: &mut Interaction) -> Vec<Handle> {
+/// The ends of the ranges: dragging one sets `dragged_end` in `result`, a click jumps to it. They cover
+/// the whole of a short range, so the menu of the strip must open on them too (`on_handles`).
+pub(super) fn handles(ui: &egui::Ui, scale: &Scale, ranges: &[Range], result: &mut Interaction) -> Vec<Handle> {
     let strip = scale.strip;
     let mut handles = Vec::new();
-    for (end, t) in [a, b].into_iter().enumerate() {
-        let mut handle = Handle { x: scale.x_of(t), is_start: end == 0, active: false };
+    let ends = ranges.iter().enumerate().flat_map(|(i, r)| [(i, true, r.start), (i, false, r.end)]);
+    for (i, is_start, t) in ends {
+        let mut handle = Handle { x: scale.x_of(t), is_start, active: false };
         let x = handle.x;
         if x < strip.left() - 1.0 || x > strip.right() + 1.0 {
             continue; // outside the visible part
@@ -32,7 +35,7 @@ pub(super) fn handles(ui: &egui::Ui, scale: &Scale, (a, b): (f64, f64), result: 
         // the whole height near the end, slightly more towards the inside of the range
         let middle = x + 4.0 * handle.inward();
         let area = egui::Rect::from_x_y_ranges(middle - 8.0..=middle + 8.0, strip.y_range());
-        let r = ui.interact(area, ui.scope_id().with(("range end", end)), egui::Sense::drag());
+        let r = ui.interact(area, ui.scope_id().with(("range end", i, is_start)), egui::Sense::click_and_drag());
         handle.active = r.hovered() || r.dragged();
         if handle.active {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -40,31 +43,46 @@ pub(super) fn handles(ui: &egui::Ui, scale: &Scale, (a, b): (f64, f64), result: 
         if r.dragged()
             && let Some(p) = r.interact_pointer_pos()
         {
-            // a handle stops at the other one (no swapping while dragging)
+            // where it must stop is up to `Marks`
             let t = scale.time_at(p.x);
-            if handle.is_start {
-                result.drag_in = Some(t.min(b));
-            } else {
-                result.drag_out = Some(t.max(a));
-            }
+            result.dragged_end = Some(if is_start { Change::DragStart(i, t) } else { Change::DragEnd(i, t) });
         }
+        if r.clicked() {
+            result.seek_to = Some(t);
+        }
+        // a second of this range, not of one that touches it
+        let range = ranges[i];
+        let inside = r.interact_pointer_pos().map(|p| scale.time_at(p.x).min(range.end - range.length() / 100.0).max(range.start));
+        result.on_handles.push((r, inside));
         handles.push(handle);
     }
     handles
 }
 
-/// Darker outside the range, and a band on top of it.
-pub(super) fn draw_band(ui: &egui::Ui, scale: &Scale, (a, b): (f64, f64)) {
+/// Darker outside the ranges, and a band on top of each.
+pub(super) fn draw_bands(ui: &egui::Ui, scale: &Scale, ranges: &[Range]) {
+    if ranges.is_empty() {
+        return;
+    }
     let strip = scale.strip;
     let painter = ui.painter_at(strip);
-    let (xa, xb) = (scale.x_of(a).max(strip.left()), scale.x_of(b).min(strip.right()));
-    let shade = egui::Color32::from_black_alpha(150);
-    painter.rect_filled(egui::Rect::from_x_y_ranges(strip.left()..=xa, strip.y_range()), 0.0, shade);
-    painter.rect_filled(egui::Rect::from_x_y_ranges(xb..=strip.right(), strip.y_range()), 0.0, shade);
-    if xa < xb {
-        let band = egui::Rect::from_x_y_ranges(xa..=xb, strip.top()..=strip.top() + 4.0);
-        painter.rect_filled(band, 0.0, crate::theme::colors().range);
+    let x_of = |t: f64| scale.x_of(t).clamp(strip.left(), strip.right());
+    let shade = |from: f32, to: f32| {
+        if from < to {
+            painter.rect_filled(egui::Rect::from_x_y_ranges(from..=to, strip.y_range()), 0.0, egui::Color32::from_black_alpha(150));
+        }
+    };
+    let mut outside = strip.left();
+    for r in ranges {
+        let (xa, xb) = (x_of(r.start), x_of(r.end));
+        shade(outside, xa);
+        if xa < xb {
+            let band = egui::Rect::from_x_y_ranges(xa..=xb, strip.top()..=strip.top() + 4.0);
+            painter.rect_filled(band, 0.0, crate::theme::colors().range);
+        }
+        outside = xb;
     }
+    shade(outside, strip.right());
 }
 
 /// The ends as brackets: "[" at the start, "]" at the end, wings towards the inside.

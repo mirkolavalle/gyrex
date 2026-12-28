@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::gpu::view360::View;
 use crate::insta360::stabilization::Mode;
+use crate::marks::Range;
 use crate::reframe::Keyframes;
 use crate::tr;
 
@@ -185,7 +186,8 @@ impl From<&View> for Framing {
 pub struct Source<'a> {
     pub video: &'a Path,
     pub duration: f64,
-    pub range: Option<(f64, f64)>,
+    /// The ranges marked on it.
+    pub ranges: Vec<Range>,
     pub view: &'a View,
     /// Shape chosen in the player (`None` = free).
     pub view_aspect: Option<Aspect>,
@@ -198,12 +200,21 @@ pub struct Source<'a> {
     pub keyframes: Keyframes,
 }
 
-/// Everything needed to export, independent of the window (runs in a thread).
+/// What the window is opened to export; it can be changed there.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum What {
+    WholeVideo,
+    /// All the marked ranges, or only the one with this number.
+    Ranges,
+    Range(usize),
+}
+
+/// Everything needed to export one file, independent of the window (runs in a thread).
 #[derive(Clone, Debug)]
 pub struct Job {
     pub video: PathBuf,
-    /// Seconds from and to.
-    pub span: (f64, f64),
+    /// Seconds from and to; if there are several, one after the other in the same file.
+    pub spans: Vec<(f64, f64)>,
     pub format: Format,
     /// Output size in pixels.
     pub size: [u32; 2],
@@ -255,7 +266,7 @@ mod tests {
         let trailer = Trailer::read(&job.video).unwrap_or(None);
         let stabilizer = trailer.as_ref().and_then(Stabilizer::from_trailer);
         let mut reader = StillReader::open(&job.video)?;
-        let (a, b) = job.span;
+        let (a, b) = job.spans[0];
         let stem = job.output.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "export".into());
         let mut renderer: Option<Renderer> = None;
         let mut saved = Vec::new();
@@ -465,7 +476,7 @@ mod tests {
         for (name, format, size, framing) in jobs {
             let job = Job {
                 video: video.clone(),
-                span: span.unwrap_or((10.0, 30.0)),
+                spans: vec![span.unwrap_or((10.0, 30.0))],
                 format,
                 size,
                 framing,
@@ -491,7 +502,7 @@ mod tests {
         let kf = |t, yaw| Keyframe { time: t, framing: F { yaw, pitch: 0.0, roll: 0.0, fov: 100.0 }, curve: Curve::default(), followed: None };
         let mut job = Job {
             video: PathBuf::new(),
-            span: (0.0, 3.0),
+            spans: vec![(0.0, 3.0)],
             format: Format::Flat,
             size: [1920, 1080],
             framing: Framing { yaw: 10.0, pitch: 0.0, roll: 0.0, fov: 90.0 },
