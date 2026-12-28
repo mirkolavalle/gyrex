@@ -1,6 +1,6 @@
 //! Export: the choices (`Format`, `Aspect`, `Codec`, `Quality`, `Engine`, `Framing`, `Job`),
 //! the Export window (`window`, `settings`, `footer`, `preview`), the export itself (`job`, `pipeline`,
-//! `video_encoder`, `audio`) and the spherical metadata.
+//! `video_encoder`, `audio`), that of all the videos (`batch`, `batch_window`) and the spherical metadata.
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +11,8 @@ use crate::reframe::Keyframes;
 use crate::tr;
 
 mod audio;
+mod batch;
+mod batch_window;
 mod footer;
 mod job;
 mod pipeline;
@@ -20,6 +22,7 @@ pub mod spherical;
 mod video_encoder;
 mod window;
 
+pub use batch_window::BatchWindow;
 pub use window::ExportWindow;
 #[cfg(test)]
 pub use job::{Exporter, Outcome};

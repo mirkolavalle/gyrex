@@ -20,6 +20,8 @@ pub(super) enum Command {
     ExportRanges,
     /// Export window for the whole video.
     ExportAll,
+    /// Window to export all the videos of the list.
+    ExportBatch,
     Settings,
     Quit,
     /// Framing menu (and keys F, comma, period).
@@ -261,6 +263,9 @@ impl Gyrex {
             .clicked()
         {
             asked.command = Some(Command::ExportAll);
+        }
+        if ui.add(item(icons::STACK, tr!("menu-export-batch"))).clicked() {
+            asked.command = Some(Command::ExportBatch);
         }
     }
 }
