@@ -40,7 +40,6 @@ problems.
 - **Export** the whole video or only the ranges you mark, each in its own file or all joined into one:
   - 360° at 3840×1920, with the metadata that players and YouTube need to recognize it;
   - flat in 16:9, 9:16, 4:5 or 1:1;
-  - all the videos of the list in 360°, one after the other;
   - H.264 or H.265, on the CPU (x264/x265) or on the GPU (VAAPI on Intel and AMD, NVENC on NVIDIA).
 - **Import** from the camera over USB or from its microSD card, with thumbnails and a 360° preview;
   videos you already have are skipped.
@@ -199,7 +198,7 @@ The commands for the other distributions, and how to build a `.deb`, an `.rpm` o
 
 - Objects very close to the camera can still show a small ripple along the seam: the two lenses see
   them from different positions.
-- The 360° export of one video is always 3840×1920, even from 5.7K files; that of all the videos can keep the original size.
+- 360° export is always 3840×1920, even from 5.7K files.
 - The ranges of a video can be joined into one file, in order of time and with plain cuts; joining different videos,
   transitions and music are left to video editors.
 
