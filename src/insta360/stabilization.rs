@@ -366,6 +366,35 @@ mod test {
         let expected = DVec3::new(1.5f64.sin(), 0.0, 1.5f64.cos());
         assert!(close(forward, expected), "{forward:?} instead of {expected:?}");
     }
+
+    /// Samples taken at uneven times: the orientation must be the one of the moment asked for.
+    #[test]
+    fn uneven_steps() {
+        // half a turn per second around up, for 60 s; every other second has fewer samples
+        let turn = std::f64::consts::PI;
+        let mut ms = 1000.0;
+        let mut imu = Vec::new();
+        while ms < 61_000.0 {
+            // up is -acc, and sensor_to_view turns -z into y
+            imu.push(ImuSample { ms, acc: [0.0, 0.0, 1.0], gyro: [0.0, 0.0, -turn] });
+            ms += if ((ms / 1000.0) as u64).is_multiple_of(2) { 1.0 } else { 1.7 };
+        }
+        let s = Stabilizer::from_samples(&imu, 1000.0);
+        let heading = |ms: f64| {
+            let f = s.orientation(ms) * DVec3::Z;
+            f.x.atan2(f.z)
+        };
+        let h0 = heading(1000.0);
+        for t in [500.0, 7_300.0, 20_100.0, 31_900.0, 58_000.0] {
+            let turned = (heading(1000.0 + t) - h0 - turn * t / 1000.0 + turn).rem_euclid(2.0 * turn) - turn;
+            assert!(turned.abs() < 0.004, "{t} ms: {turned}");
+        }
+        // and a video that runs a little slower than the clock of the gyroscope
+        let slow = Stabilizer { clock_scale: 1.001, ..s };
+        let (a, b) = (slow.correction(10.0, Mode::Locked, false), slow.orientation(1000.0 + 10_010.0));
+        let expected = DMat3::from_quat(b.conjugate() * DQuat::from_rotation_y(slow.initial_heading)).as_mat3().to_cols_array_2d();
+        assert_eq!(a.rotation, expected);
+    }
 }
 
 #[cfg(test)]
@@ -409,34 +438,5 @@ mod real_file_test {
         let vl: f64 = pairs.iter().map(|c| (c.0 - ml).powi(2)).sum();
         let vt: f64 = pairs.iter().map(|c| (c.1 - mt).powi(2)).sum();
         println!("correlazione piega ↔ virata: {:+.2}", cov / (vl * vt).sqrt());
-    }
-
-    /// Samples taken at uneven times: the orientation must be the one of the moment asked for.
-    #[test]
-    fn uneven_steps() {
-        // half a turn per second around up, for 60 s; every other second has fewer samples
-        let turn = std::f64::consts::PI;
-        let mut ms = 1000.0;
-        let mut imu = Vec::new();
-        while ms < 61_000.0 {
-            // up is -acc, and sensor_to_view turns -z into y
-            imu.push(ImuSample { ms, acc: [0.0, 0.0, 1.0], gyro: [0.0, 0.0, -turn] });
-            ms += if (ms / 1000.0) as u64 % 2 == 0 { 1.0 } else { 1.7 };
-        }
-        let s = Stabilizer::from_samples(&imu, 1000.0);
-        let heading = |ms: f64| {
-            let f = s.orientation(ms) * DVec3::Z;
-            f.x.atan2(f.z)
-        };
-        let h0 = heading(1000.0);
-        for t in [500.0, 7_300.0, 20_100.0, 31_900.0, 58_000.0] {
-            let turned = (heading(1000.0 + t) - h0 - turn * t / 1000.0 + turn).rem_euclid(2.0 * turn) - turn;
-            assert!(turned.abs() < 0.004, "{t} ms: {turned}");
-        }
-        // and a video that runs a little slower than the clock of the gyroscope
-        let slow = Stabilizer { clock_scale: 1.001, ..s };
-        let (a, b) = (slow.correction(10.0, Mode::Locked, false), slow.orientation(1000.0 + 10_010.0));
-        let expected = DMat3::from_quat(b.conjugate() * DQuat::from_rotation_y(slow.initial_heading)).as_mat3().to_cols_array_2d();
-        assert_eq!(a.rotation, expected);
     }
 }
