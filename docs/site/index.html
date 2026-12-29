@@ -18,7 +18,19 @@ description: >-
   <p class="small">Free and open source. For Ubuntu 24.04 and 26.04, Linux Mint 22, Debian 13, Fedora 45 and,
   as an AppImage, other recent distributions.</p>
   <figure>
-    <img class="shot" src="site/images/gyrex.jpg" width="1920" height="1060" alt="The Gyrex window: a very wide view of a dirt road from a motorcycle, the list of videos, the color and stabilization panels, and the timeline with three keyframes">
+    <video class="shot" width="960" height="540" poster="site/images/demo.jpg" autoplay muted loop playsinline controls preload="metadata"
+      aria-label="Half a minute with Gyrex: a video is opened from the list, a part of it is marked, the view moves between keyframes, a motorbike is followed, and two vertical videos are exported">
+      <source src="site/demo.mp4" type="video/mp4">
+      <img class="shot" src="site/images/gyrex.jpg" width="1920" height="1060" alt="The Gyrex window: a very wide view of a dirt road from a motorcycle, the list of videos, the color and stabilization panels, and the timeline with three keyframes">
+    </video>
+    <script>
+      // for those who ask the system for less motion, it waits for them to press Play
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const video = document.currentScript.previousElementSibling;
+        video.autoplay = false;
+        video.pause();
+      }
+    </script>
   </figure>
 </div>
 

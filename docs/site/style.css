@@ -35,6 +35,7 @@ footer p { margin: 0 0 .5rem; max-width: 75ch; }
 .small { font-size: .92rem; }
 .hero figure { margin: 36px 0 0; }
 .shot { display: block; border: 1px solid var(--line); border-radius: 8px; }
+video.shot { width: 100%; max-width: 720px; height: auto; }
 figcaption { font-size: .9rem; margin-top: .6rem; }
 .home section { margin-top: 88px; }
 .pair { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px 48px; align-items: center; }
