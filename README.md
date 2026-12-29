@@ -21,6 +21,8 @@ problems.
 
 ## Features
 
+![Gyrex showing a very wide, curved view of a dirt road from a 360° motorcycle video, with the video list, the color and stabilization panels, and the timeline with three keyframes](docs/site/images/gyrex.jpg)
+
 - **Watch** `.insv` files in 360° without converting them first: look around, zoom, roll. Zooming all the
   way out gives a "little planet" when looking down, or a tunnel around the sky
   when looking up.
