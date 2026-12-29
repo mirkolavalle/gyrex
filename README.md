@@ -15,7 +15,9 @@ modified.
 **[Read the manual](docs/README.md)**: installing, importing, watching, keyframes, exporting, shortcuts and common
 problems.
 
-![Gyrex showing a very wide, curved view of a dirt road from a 360° motorcycle video, with the video list, the color and stabilization panels, and the timeline with three keyframes](docs/site/images/gyrex.jpg)
+<p align="center">
+  <a href="https://mirkolavalle.github.io/gyrex/"><img src="docs/site/images/demo.webp" width="720" alt="Half a minute with Gyrex: a video is opened from the list, a part of it is marked, the view moves between keyframes, a motorbike is followed, and two vertical videos are exported"></a>
+</p>
 
 ## Features
 
