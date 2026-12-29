@@ -16,7 +16,7 @@ modified.
 problems.
 
 <p align="center">
-  <a href="https://mirkolavalle.github.io/gyrex/"><img src="docs/site/images/demo.webp" width="600" alt="Half a minute with Gyrex: a video is opened from the list, a part of it is marked, the view moves between keyframes, a motorbike is followed, and two vertical videos are exported"></a>
+  <a href="https://mirkolavalle.github.io/gyrex/"><img src="docs/site/images/gyrex-demo.webp" width="600" alt="Half a minute with Gyrex: a video is opened from the list, a part of it is marked, the view moves between keyframes, a motorbike is followed, and two vertical videos are exported"></a>
 </p>
 
 ## Features
