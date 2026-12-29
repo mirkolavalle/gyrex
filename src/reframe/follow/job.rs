@@ -136,26 +136,39 @@ impl Following {
 
     /// The box to draw on the frame shown at `time`, without its trembling, and the score.
     pub fn box_at(&self, time: f64) -> Option<(Subject, f32)> {
-        let (yaw, pitch, score) = self.found_at(time)?;
-        let (width, height) = steady_size(&self.seen, time)?;
-        Some((Subject { yaw, pitch, width, height }, score))
+        let (subject, score) = self.found_at(time)?;
+        let (width, height) = steady_size(&self.seen, time).unwrap_or((subject.width, subject.height));
+        Some((Subject { width, height, ..subject }, score))
     }
 
-    /// Where the subject is in the frame shown at `time`, and the score. Not all the frames of a
-    /// fast video are searched: in the others it is halfway between those before and after.
-    fn found_at(&self, time: f64) -> Option<(f32, f32, f32)> {
+    /// Where the subject is in the frame shown at `time`, and the score. Between two frames searched it is
+    /// on the way from one to the other: not all the frames of a fast video are searched, and those where
+    /// something covered the subject are thrown away once it is found again (their score is 0).
+    fn found_at(&self, time: f64) -> Option<(Subject, f32)> {
         let i = self.seen.partition_point(|f| f.time < time - SAME_FRAME);
         let after = self.seen.get(i)?;
-        let (a, b) = (after.subject, after.score);
         if after.time <= time + SAME_FRAME {
-            return Some((a.yaw, a.pitch, b));
+            return Some((after.subject, after.score));
         }
-        let before = self.seen.get(i.checked_sub(1)?).filter(|f| after.time - f.time < NEXT_SEARCHED)?;
+        let before = self.seen.get(i.checked_sub(1)?)?;
+        let score = if after.time - before.time < NEXT_SEARCHED {
+            after.score.min(before.score)
+        } else if after.covered_since.is_some() {
+            0.0
+        } else {
+            return None;
+        };
         let part = ((time - before.time) / (after.time - before.time)) as f32;
-        let turn = (a.yaw - before.subject.yaw + 180.0).rem_euclid(360.0) - 180.0;
-        let yaw = (before.subject.yaw + turn * part + 180.0).rem_euclid(360.0) - 180.0;
-        let pitch = before.subject.pitch + (a.pitch - before.subject.pitch) * part;
-        Some((yaw, pitch, b.min(before.score)))
+        let (a, b) = (before.subject, after.subject);
+        let turn = (b.yaw - a.yaw + 180.0).rem_euclid(360.0) - 180.0;
+        let between = |a: f32, b: f32| a + (b - a) * part;
+        let subject = Subject {
+            pitch: between(a.pitch, b.pitch),
+            width: between(a.width, b.width),
+            height: between(a.height, b.height),
+            ..a
+        };
+        Some((subject.turned(turn * part), score))
     }
 
     /// Writes the stretch as keyframes from its start to `until`, instead of what it had written before.
@@ -211,9 +224,19 @@ impl Drop for Following {
 }
 
 /// Sends where the subject is in every frame, until the end or until nobody listens.
+///
+/// With the view locked, the search is done in the `Horizon` one all the same: the camera goes along with
+/// the subject, and in a bend the place where it was last seen is still near it only in a view that turns
+/// with the camera.
 fn search(request: &Request, found: &Sender<Result<Found, String>>, wake: &impl Fn()) -> Result<(), String> {
     let trailer = read_trailer(&request.video);
     let mut reader = SteadyReader::open_beside_the_player(&request.video, request.start, request.subject.detail())?;
+    let locked = request.mode == Mode::Locked;
+    // to the view of the player (1.0) or from it (-1.0); the numbers do not change if it is the same view
+    let turned = |scene: &Scene, subject: Subject, time, way: f32| match &scene.stabilizer {
+        Some(s) if locked => subject.turned(way * s.horizon_to_locked(time)),
+        _ => subject,
+    };
     let mut following: Option<(Scene, Tracker)> = None;
     while let Some(frame) = reader.next_blocking()? {
         if frame.time < request.start - SAME_FRAME {
@@ -223,13 +246,15 @@ fn search(request: &Request, found: &Sender<Result<Found, String>>, wake: &impl 
             let scene = Scene {
                 lenses: Lenses::from_trailer(trailer.as_ref(), frame.width as f32, frame.height as f32),
                 stabilizer: trailer.as_ref().and_then(Stabilizer::from_trailer),
-                mode: request.mode,
+                mode: if locked { Mode::Horizon } else { request.mode },
                 rolling_shutter: request.rolling_shutter,
             };
-            let tracker = Tracker::new(&frame, &scene, request.subject);
+            let tracker = Tracker::new(&frame, &scene, turned(&scene, request.subject, frame.time, -1.0));
             (scene, tracker)
         });
-        if found.send(Ok(tracker.step(&frame, scene))).is_err() {
+        let mut place = tracker.step(&frame, scene);
+        place.subject = turned(scene, place.subject, frame.time, 1.0);
+        if found.send(Ok(place)).is_err() {
             break;
         }
         wake();
@@ -294,7 +319,10 @@ mod test {
         send.send(back(151, Some(3.0))).unwrap();
         (152..200).for_each(|i| send.send(back(i, None)).unwrap());
         f.update().unwrap();
-        assert_eq!(f.found_at(4.0), None);
+        // meanwhile the box goes from where it was to where it is found again
+        let (on_the_way, score) = f.found_at(4.0).unwrap();
+        assert!((on_the_way.yaw - 20.0).abs() < 0.1 && score == 0.0, "{on_the_way:?} {score}");
+        assert!(f.box_at(4.0).is_some());
         assert!(f.path.len() <= f.seen.len() && (f.path.last().unwrap().0 - 30.0).abs() < 1.0);
         // between two frames searched, across the back
         let (send, found) = mpsc::channel();
@@ -304,7 +332,7 @@ mod test {
         }
         let mut f = Following::new(found, 1.0, Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 40.0 }, 7);
         f.update().unwrap();
-        let (yaw, pitch, _) = f.found_at(1.02).unwrap();
+        let Subject { yaw, pitch, .. } = f.found_at(1.02).unwrap().0;
         assert!((yaw.abs() - 180.0).abs() < 0.01 && pitch.abs() < 0.01 && f.found_at(1.1).is_none());
         // nothing more to search: up to the last frame
         let (_, f) = following(30..121, true);

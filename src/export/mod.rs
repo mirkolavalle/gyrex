@@ -126,8 +126,21 @@ const PREVIEW_BOX: f32 = 300.0;
 /// Width of the settings column of the Export window (points).
 const SETTINGS_WIDTH: f32 = 520.0;
 
-/// Size of the 360 video.
+/// Size of the 360 video in 4K.
 pub const SPHERICAL_SIZE: [u32; 2] = [3840, 1920];
+/// The H.264 encoders of the graphics cards stop at this width; those of H.265 go on.
+const WIDEST_GPU_H264: u32 = 4096;
+
+/// Size of the 360 video made from one of `video` pixels: as large (`original`) or 4K, never larger.
+pub fn spherical_size(original: bool, [_, height]: [u32; 2]) -> [u32; 2] {
+    let height = if original { height } else { height.min(SPHERICAL_SIZE[1]) };
+    [2 * height, height]
+}
+
+/// Whether a video this large needs H.265 to be encoded by `engine`.
+pub fn needs_h265(engine: Engine, [width, _]: [u32; 2]) -> bool {
+    engine == Engine::Gpu && width > WIDEST_GPU_H264
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Codec {
@@ -188,6 +201,8 @@ impl From<&View> for Framing {
 /// What the window was opened with: the video and the player's current state.
 pub struct Source<'a> {
     pub video: &'a Path,
+    /// Pixels, with the two lenses side by side.
+    pub size: [u32; 2],
     pub duration: f64,
     /// The ranges marked on it.
     pub ranges: Vec<Range>,

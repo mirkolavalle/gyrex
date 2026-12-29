@@ -48,6 +48,8 @@ pub struct Settings {
     pub show_panel: bool,
     /// Export with the graphics card instead of the processor.
     pub export_gpu: bool,
+    /// The same choice for the export of all the videos.
+    pub batch_gpu: bool,
     /// Graphics card that decodes and draws, by PCI address (`None` = chosen by the app).
     pub graphics_card: Option<String>,
 }
@@ -74,6 +76,7 @@ impl Default for Settings {
             muted: false,
             show_panel: true,
             export_gpu: false,
+            batch_gpu: false,
             graphics_card: None,
         }
     }

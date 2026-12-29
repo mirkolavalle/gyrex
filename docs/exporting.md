@@ -6,6 +6,7 @@
 - [Choosing the part to export](#choosing-the-part-to-export)
 - [Exporting, step by step](#exporting-step-by-step)
 - [Several ranges](#several-ranges)
+- [All the videos at once](#all-the-videos-at-once)
 - [The options](#the-options)
 - [The framing of a flat video](#the-framing-of-a-flat-video)
 - [During the export](#during-the-export)
@@ -23,7 +24,7 @@ that plays everywhere, already stitched and stabilized. The original stays as it
 | **Who looks around** | the person watching, by turning the view | nobody: you decided it while making it |
 | **Where to use it** | YouTube, headsets, VLC | everywhere: phones, television, social networks, video editors |
 | **[Keyframes](keyframes.md)** | ignored | followed |
-| **Size** | 3840×1920 | Full HD or 4K, in four shapes |
+| **Size** | 4K, or as large as the original | Full HD or 4K, in four shapes |
 
 If you want to edit the video in another program, choose flat: most editors treat a 360° video as a strange,
 stretched picture.
@@ -98,6 +99,26 @@ ranges follow one another with a plain cut, picture and sound, without transitio
 All the ranges are exported with the same options. For different ones, for example one vertical and one in 16:9,
 export them separately. When there are several files, **Choose…** asks only for their folder.
 
+## All the videos at once
+
+**Export → Export all the videos in 360…** exports the camera videos of the list as stabilized 360° videos, one after
+the other. The archived ones are left out, and you can untick those you do not want. You choose the options once, for
+all; the ranges and the keyframes are ignored, and each video keeps its own [colors](watching.md#colors).
+
+![The window that exports all the videos: the options at the top, the list of the videos with their ticks below](site/images/export-all.jpg)
+
+- **Resolution**: **Original** is as large as each video, for example 5760×2880 from a 5.7K one; with **4K** the larger
+  videos become 3840×1920. **Fast** always uses H.265 for the files wider than 4096 pixels, as
+  [for a single video](#the-options).
+- **Already done**: a video is skipped if its `NAME_360.mp4` is already there, made by Gyrex with the same
+  stabilization and the same length as the video, and not smaller than what you ask for; otherwise it is exported
+  again. So after stopping an export you can start it again: only the videos not finished are exported, from their
+  start. After changing the colors or the other options, tick **Export again the videos already done**. Files not made
+  by Gyrex are never replaced.
+- **If a video fails**, the export goes on with the next one. At the end the failed ones are at the top of the list,
+  each with the reason. If its disk goes away, Gyrex goes on with the videos on other disks, then waits
+  for it to come back, however long it takes, and starts that video again; after three attempts it counts as failed.
+
 ## The options
 
 **Shape** (flat only)
@@ -111,14 +132,23 @@ export them separately. When there are several files, **Choose…** asks only fo
 
 The narrower shapes show a little less at the sides and more above and below.
 
-**Resolution** (flat only). A flat video uses only a part of the sphere, so it cannot have more detail than that
-part. From a 4K or 5.7K recording, Full HD is usually enough; 4K makes more sense with 8K recordings, or with a
-wide view.
+**Resolution**. The menu never offers a 360° video larger than the original.
+
+- **360°**: **4K** (3840×1920) or, from a larger recording, also **Original**: 5760×2880 from 5.7K, 7680×3840 from 8K.
+  The original size keeps all the detail, but the files are larger, the export takes longer, and not every phone,
+  television or computer plays them smoothly. The window always opens on 4K. From a 4K recording there is nothing to
+  choose.
+- **Flat**: **Full HD** or, from a recording in 4K or more, also **4K**. A flat video uses only a part of the sphere, so
+  it cannot have more detail than that part. From a 4K or 5.7K recording, Full HD is usually enough; 4K makes more
+  sense with 8K recordings, or with a wide view.
 
 **Codec**
 
 - **H.264** plays practically everywhere.
 - **H.265** makes smaller files at the same quality, but some older devices and programs cannot play it.
+
+Above 4096 pixels of width the graphics cards can only make H.265: with **Original** and **Fast** Gyrex uses that, and
+H.264 is grayed out. Some cards do not go beyond 8K at all: Gyrex says so, and you can choose 4K or **Slow**.
 
 **Quality**
 

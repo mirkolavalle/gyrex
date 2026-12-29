@@ -12,7 +12,7 @@ use eframe::egui_wgpu::wgpu;
 use ffmpeg_next as ffmpeg;
 
 use super::job::{Exporter, Outcome, Progress};
-use super::{Codec, Engine, Format, Framing, Job, Quality, SPHERICAL_SIZE, spherical};
+use super::{Codec, Engine, Format, Framing, Job, Quality, needs_h265, spherical, spherical_size};
 use crate::insta360::stabilization::{Mode, Stabilizer};
 use crate::insta360::trailer::Trailer;
 use crate::media::video;
@@ -24,15 +24,13 @@ const LOOK_EVERY: Duration = Duration::from_millis(200);
 const LOOK_FOR_DISK: Duration = Duration::from_secs(3);
 /// How many times a video is tried in all, if its disk goes away each time.
 const TRIES: u32 = 3;
-/// The H.264 encoders of the graphics cards stop at this width; those of H.265 go on.
-const WIDEST_GPU_H264: u32 = 4096;
 
 /// The choices, the same for all the videos.
 #[derive(Clone, Debug)]
 pub struct Choices {
     /// `None` = each file next to its video.
     pub folder: Option<PathBuf>,
-    /// As large as each video, otherwise `SPHERICAL_SIZE` at most.
+    /// As large as each video, otherwise 4K at most.
     pub original_size: bool,
     pub codec: Codec,
     pub quality: Quality,
@@ -40,17 +38,14 @@ pub struct Choices {
     pub stabilization: Mode,
     /// Also the videos already exported.
     pub redo: bool,
+    /// Videos of the list that are not wanted.
+    pub left_out: HashSet<PathBuf>,
 }
 
 impl Choices {
-    /// Size of the file made from a video of this size, never larger.
-    fn size(&self, [_, height]: [u32; 2]) -> [u32; 2] {
-        let height = if self.original_size { height } else { height.min(SPHERICAL_SIZE[1]) };
-        [2 * height, height]
-    }
-
-    fn codec(&self, [width, _]: [u32; 2]) -> Codec {
-        if self.engine == Engine::Gpu && width > WIDEST_GPU_H264 { Codec::H265 } else { self.codec }
+    /// Codec of a file of this size.
+    fn codec(&self, size: [u32; 2]) -> Codec {
+        if needs_h265(self.engine, size) { Codec::H265 } else { self.codec }
     }
 }
 
@@ -124,7 +119,7 @@ pub struct Batch {
 }
 
 impl Batch {
-    /// Starts exporting `videos`. `wake` is called whenever something changes.
+    /// Starts exporting `videos`, all those of the list: `choices` tells which ones to leave out. `wake` is called whenever something changes.
     pub fn start(
         videos: Vec<PathBuf>,
         choices: Choices,
@@ -132,9 +127,8 @@ impl Batch {
         queue: wgpu::Queue,
         wake: impl Fn() + Clone + Send + Sync + 'static,
     ) -> Result<Self, String> {
-        let outputs = outputs(&videos, choices.folder.as_deref());
         let item = |(video, output)| Item { video, output, size: [0; 2], seconds: 0.0, tries: 0, status: Status::Waiting };
-        let items = videos.into_iter().zip(outputs).map(item).collect();
+        let items = files(videos, &choices).into_iter().map(item).collect();
         let state = State { items, current: None, disk_away: false, exported: 0.0, took: Duration::ZERO, over: false };
         let (state, cancel) = (Arc::new(Mutex::new(state)), Arc::new(AtomicBool::new(false)));
         let worker = Worker { state: Arc::clone(&state), cancel: Arc::clone(&cancel), choices, device, queue, wake };
@@ -169,6 +163,13 @@ impl Drop for Batch {
             let _ = t.join();
         }
     }
+}
+
+/// The videos to export, each with its file. The names do not depend on which videos are left out: two with
+/// the same name, exported at different times, would otherwise get the same file.
+fn files(videos: Vec<PathBuf>, choices: &Choices) -> Vec<(PathBuf, PathBuf)> {
+    let outputs = outputs(&videos, choices.folder.as_deref());
+    videos.into_iter().zip(outputs).filter(|(video, _)| !choices.left_out.contains(video)).collect()
 }
 
 /// The files to write, `NAME_360.mp4` as in the Export window. In one folder, videos with the same name
@@ -271,7 +272,7 @@ impl<W: Fn() + Clone + Send + Sync + 'static> Worker<W> {
     /// Reads size and length of a video, and whether it is to be exported (`Waiting`).
     fn check(&self, item: &mut Item) -> Result<Status, String> {
         let (size, seconds) = video::size_and_duration(&item.video)?;
-        (item.size, item.seconds) = (self.choices.size(size), seconds);
+        (item.size, item.seconds) = (spherical_size(self.choices.original_size, size), seconds);
         Ok(if matches!(item.output.try_exists(), Ok(false)) {
             Status::Waiting
         } else if !spherical::made_by_gyrex(&item.output).map_err(|e| tr!("error-open-file", error = e.to_string()))? {
@@ -357,6 +358,7 @@ mod tests {
             engine: Engine::Cpu,
             stabilization: Mode::Locked,
             redo: false,
+            left_out: HashSet::new(),
         }
     }
 
@@ -368,17 +370,25 @@ mod tests {
         assert_eq!(outputs(&videos, folder), ["/out/VID_1_360.mp4", "/out/VID_1_2_360.mp4", "/out/VID_2_360.mp4"].map(PathBuf::from));
     }
 
-    /// Never larger than the video; H.265 only where the graphics card cannot do H.264.
     #[test]
-    fn size_and_codec() {
+    fn some_left_out() {
+        let videos = ["/a/VID_1.insv", "/b/VID_1.insv", "/b/VID_2.insv"].map(PathBuf::from);
+        let mut c = Choices { folder: Some("/out".into()), ..choices() };
+        c.left_out.insert(videos[0].clone());
+        let made = files(videos.to_vec(), &c);
+        assert_eq!(made, [("/b/VID_1.insv", "/out/VID_1_2_360.mp4"), ("/b/VID_2.insv", "/out/VID_2_360.mp4")].map(|(v, f)| (v.into(), f.into())));
+        c.left_out.extend(videos.clone());
+        assert!(files(videos.to_vec(), &c).is_empty());
+    }
+
+    /// H.265 only where the graphics card cannot do H.264.
+    #[test]
+    fn codec_for_the_size() {
         let mut c = choices();
         let sizes = [[2560, 1280], [3840, 1920], [5760, 2880], [7680, 3840]];
-        assert_eq!(sizes.map(|s| c.size(s)), sizes);
         assert_eq!(sizes.map(|s| c.codec(s)), [Codec::H264; 4]);
         c.engine = Engine::Gpu;
         assert_eq!(sizes.map(|s| c.codec(s)), [Codec::H264, Codec::H264, Codec::H265, Codec::H265]);
-        c.original_size = false;
-        assert_eq!(sizes.map(|s| c.size(s)), [[2560, 1280], SPHERICAL_SIZE, SPHERICAL_SIZE, SPHERICAL_SIZE]);
     }
 
     #[test]

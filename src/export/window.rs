@@ -11,7 +11,7 @@ use egui_phosphor::regular as icons;
 use super::footer::Pressed;
 use super::job::{Exporter, Outcome};
 use super::video_encoder::gpu_encoding;
-use super::{Aspect, Codec, Engine, Format, Framing, Job, Quality, Source, What, PREVIEW_BOX, SETTINGS_WIDTH, SPHERICAL_SIZE};
+use super::{Aspect, Codec, Engine, Format, Framing, Job, Quality, Source, What, PREVIEW_BOX, SETTINGS_WIDTH, SPHERICAL_SIZE, needs_h265, spherical_size};
 use crate::gpu::view360::{self, View};
 use crate::insta360::stabilization::Mode;
 use crate::marks::Range;
@@ -32,6 +32,8 @@ pub(super) struct RangeChoice {
 pub struct ExportWindow {
     pub open: bool,
     pub(super) video: PathBuf,
+    /// Pixels of the video, with the two lenses side by side.
+    pub(super) video_size: [u32; 2],
     pub(super) duration: f64,
     /// The ranges marked on the video, as in the player.
     pub(super) ranges: Vec<RangeChoice>,
@@ -41,8 +43,10 @@ pub struct ExportWindow {
     pub(super) join: bool,
     pub(super) format: Format,
     pub(super) aspect: Aspect,
-    /// 4K instead of Full HD.
+    /// Flat video in 4K instead of Full HD, if the video is large enough.
     pub(super) uhd: bool,
+    /// 360 video as large as the original instead of 4K.
+    pub(super) original_size: bool,
     pub(super) framing: Framing,
     /// Keyframes of the video: when there are some, the flat export always follows them.
     pub(super) keyframes: Keyframes,
@@ -80,6 +84,7 @@ impl Default for ExportWindow {
         Self {
             open: false,
             video: PathBuf::new(),
+            video_size: SPHERICAL_SIZE,
             duration: 0.0,
             ranges: Vec::new(),
             only_ranges: false,
@@ -87,6 +92,7 @@ impl Default for ExportWindow {
             format: Format::Spherical,
             aspect: Aspect::Landscape,
             uhd: false,
+            original_size: false,
             framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
             keyframes: Keyframes::new(),
             codec: Codec::H264,
@@ -117,8 +123,8 @@ impl ExportWindow {
         self.exporter.is_some()
     }
 
-    /// Opens the window for `source`, to export `what`. Format, size,
-    /// codec and quality stay as last chosen; the rest is taken from the player.
+    /// Opens the window for `source`, to export `what`. Format, shape, codec and quality stay as
+    /// last chosen, the 360 video starts from 4K; the rest is taken from the player.
     pub fn open_for(&mut self, source: Source, what: What) {
         self.open = true;
         if self.exporter.is_some() {
@@ -126,6 +132,8 @@ impl ExportWindow {
             return;
         }
         self.video = source.video.to_path_buf();
+        self.video_size = source.size;
+        self.original_size = false;
         self.duration = source.duration;
         self.only_ranges = what != What::WholeVideo && !source.ranges.is_empty();
         let ticked = |i: usize| !matches!(what, What::Range(only) if only != i);
@@ -182,9 +190,24 @@ impl ExportWindow {
     /// Size in pixels of what comes out.
     pub(super) fn size(&self) -> [u32; 2] {
         match self.format {
-            Format::Spherical => SPHERICAL_SIZE,
-            Format::Flat => self.aspect.pixels(self.uhd),
+            Format::Spherical => spherical_size(self.original_size, self.video_size),
+            Format::Flat => self.aspect.pixels(self.uhd && self.is_4k()),
         }
+    }
+
+    /// The video is 4K or larger.
+    pub(super) fn is_4k(&self) -> bool {
+        self.video_size[0] >= SPHERICAL_SIZE[0]
+    }
+
+    /// The chosen engine, or the processor if the graphics card cannot encode.
+    fn engine(&self) -> Engine {
+        if gpu_encoding().is_some() { self.engine } else { Engine::Cpu }
+    }
+
+    /// The codec is H.265 whatever was chosen: the graphics card has no other for this size.
+    pub(super) fn only_h265(&self) -> bool {
+        needs_h265(self.engine(), self.size())
     }
 
     /// The export as chosen in the window, a job for each file.
@@ -196,9 +219,9 @@ impl ExportWindow {
             size: self.size(),
             framing: self.framing,
             keyframes: self.follows_keyframes().then(|| self.keyframes.clone()),
-            codec: self.codec,
+            codec: if self.only_h265() { Codec::H265 } else { self.codec },
             quality: self.quality,
-            engine: if self.engine == Engine::Gpu && gpu_encoding().is_some() { Engine::Gpu } else { Engine::Cpu },
+            engine: self.engine(),
             stabilization: if self.has_gyro { self.stabilization } else { Mode::Off },
             rolling_shutter: self.rolling_shutter,
             dynamic_seam: self.dynamic_seam,
@@ -354,20 +377,24 @@ mod tests {
 
     fn window(ranges: &[(f64, f64)], what: What) -> ExportWindow {
         let mut w = ExportWindow::default();
-        let source = Source {
+        w.open_for(source(&View::default(), ranges), what);
+        w
+    }
+
+    fn source<'a>(view: &'a View, ranges: &[(f64, f64)]) -> Source<'a> {
+        Source {
             video: std::path::Path::new("/v/VID_20250304_160737_00_013.insv"),
+            size: SPHERICAL_SIZE,
             duration: 343.0,
             ranges: list(ranges),
-            view: &View::default(),
+            view,
             view_aspect: None,
             stabilization: Mode::Horizon,
             has_gyro: true,
             rolling_shutter: true,
             has_readout: true,
             keyframes: Keyframes::new(),
-        };
-        w.open_for(source, what);
-        w
+        }
     }
 
     fn list(ranges: &[(f64, f64)]) -> Vec<Range> {
@@ -423,6 +450,24 @@ mod tests {
         w.only_ranges = false;
         assert_eq!(w.files().len(), 1);
         assert_eq!(window(&[], What::Ranges).files()[0].0, [(0.0, 343.0)]);
+    }
+
+    /// Never larger than the video, 4K unless asked; flat in 4K only from a 4K video.
+    #[test]
+    fn sizes() {
+        let mut w = window(&[], What::WholeVideo);
+        let mut size = |video, format, large| {
+            (w.video_size, w.format, w.original_size, w.uhd) = (video, format, large, large);
+            w.jobs()[0].size
+        };
+        for (video, small) in [([2560, 1280], [2560, 1280]), ([3840, 1920], [3840, 1920]), ([5760, 2880], [3840, 1920]), ([9824, 4912], [3840, 1920])] {
+            assert_eq!([size(video, Format::Spherical, false), size(video, Format::Spherical, true)], [small, video]);
+            let flat = if video[0] < 3840 { [1920, 1080] } else { [3840, 2160] };
+            assert_eq!([size(video, Format::Flat, false), size(video, Format::Flat, true)], [[1920, 1080], flat]);
+        }
+        // the window opens on 4K, whatever was chosen before
+        w.open_for(source(&View::default(), &[]), What::WholeVideo);
+        assert!(!w.original_size);
     }
 
     /// The ticked ranges in one file; it only matters with at least two.

@@ -33,7 +33,7 @@ It all happens on your computer, and the original video is not modified.
 4. After a moment the video starts and the view follows the subject. Meanwhile a line with its diamonds grows under
    the timeline.
 
-   ![Following: a green box around the same motorbike further on, and a green line with diamonds growing under the timeline](site/images/follow.jpg)
+   ![Following: a dashed green box around the same motorbike further on, and a green line with diamonds growing under the timeline](site/images/follow.jpg)
 
 5. Press <kbd>T</kbd> again where you want to stop.
 

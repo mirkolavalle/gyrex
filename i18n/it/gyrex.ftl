@@ -56,8 +56,7 @@ range-remove-all = Togli tutti i tratti
 menu-export-range = Esporta tratti…
 menu-export-range-disabled = prima segna un tratto (I e O)
 menu-export-all = Esporta video intero…
-# To be translated
-menu-export-batch = Export all the videos in 360…
+menu-export-batch = Esporta tutti i video in 360…
 
 ## Help menu and About window
 
@@ -266,6 +265,8 @@ export-note-fixed = Video normale con un'inquadratura FISSA per tutto il tratto,
 export-shape = Forma:
 export-shape-cropped = un po' meno ai lati rispetto al 16:9, e di più sopra e sotto
 export-resolution = Risoluzione:
+# Seguito dalla grandezza: Originale (5760×2880)
+export-original = Originale
 export-framing = Inquadratura:
 export-framing-follows =
     { $count ->
@@ -278,6 +279,7 @@ export-framing-take-hint = copia l'inquadratura che si vede adesso nel lettore
 export-framing-take-same = uguale a quella del lettore
 export-codec-h264-hint = si apre ovunque (telefoni, TV, YouTube)
 export-codec-h265-hint = file circa la metà, meno compatibile
+export-codec-only-h265 = oltre i 4096 pixel di larghezza la scheda video può fare solo H.265
 export-quality = Qualità:
 export-quality-high = Alta
 export-quality-high-hint = più dettaglio, file più grande
@@ -334,33 +336,35 @@ export-preview-follows = l'inquadratura segue i punti chiave
 export-preview-spherical = tutto intorno, in un rettangolo 2:1
 export-preview-frame = mostra il fotogramma del lettore
 
-## Export of all the videos (to be translated)
+## Export of all the videos
 
 # Title of the window
-batch-title = Export all the videos in 360
-batch-note = Exports each video of the list, whole, as a stabilized 360 video, one after the other. Ranges and keyframes are ignored; the colors of each video are applied.
+batch-title = Esporta tutti i video in 360
+batch-note = Esporta per intero i video spuntati qui sotto, uno dopo l'altro, come video 360 stabilizzati. I tratti e i punti chiave non contano; le regolazioni colore di ogni video sì.
 # Choice of the folder: each file in the folder of its video
-batch-beside = Next to each video
-batch-original = Original
-batch-original-hint = as large as each video: 5760×2880 from a 5.7K one, 7680×3840 from an 8K one
-batch-smaller-hint = or the size of the video, if it is smaller
-batch-wide-h265 = Above 4096 pixels of width the graphics card needs H.265: those videos will use it.
-batch-redo = Export again the videos already done
-batch-redo-hint = otherwise a video is skipped if its file is there, made by Gyrex with the same stabilization, with the same length as the video and not smaller. Files not made by Gyrex are never replaced.
-batch-videos =
+batch-beside = Accanto a ogni video
+batch-original = Originale (quella di ogni video)
+batch-original-hint = la stessa grandezza di ogni video: 5760×2880 da un 5.7K, 7680×3840 da un 8K
+batch-smaller-hint = o la grandezza del video, se è più piccola
+batch-wide-h265 = Oltre i 4096 pixel di larghezza la scheda video ha bisogno di H.265: per quei video si usa quello.
+batch-redo = Esporta di nuovo i video già fatti
+batch-redo-hint = altrimenti un video si salta se il suo file c'è già, fatto da Gyrex con la stessa stabilizzazione, lungo come il video e non più piccolo. I file non fatti da Gyrex non si sostituiscono mai.
+# How many of the $count videos are ticked; the length is the sum
+batch-videos = { $chosen } di { $count } video · { $time }
+batch-videos-hint = i video della camera nell'elenco, senza quelli archiviati
+batch-choose = scegli almeno un video
+batch-empty = Nell'elenco non ci sono video della camera
+batch-ready = { $ready } di { $count } pronti
+batch-failed =
     { $count ->
-        [one] { $count } video · { $time }
-       *[other] { $count } videos · { $time }
+        [one] { $count } non esportato
+       *[other] { $count } non esportati
     }
-batch-videos-hint = the camera videos of the list, without the archived ones
-batch-empty = There are no camera videos in the list
-batch-ready = { $ready } of { $count } ready
-batch-failed = { $count } not exported
-batch-already-there = already done
-batch-not-stabilized = no gyroscope data: not stabilized
-batch-not-ours = a file not made by Gyrex has this name
-batch-disk-away = The disk does not answer: waiting for it to come back.
-batch-time-left = { $time } left for all
+batch-already-there = già fatto
+batch-not-stabilized = senza dati del giroscopio: non stabilizzato
+batch-not-ours = c'è già un file con questo nome, non fatto da Gyrex
+batch-disk-away = Il disco non risponde: aspetto che torni.
+batch-time-left = mancano { $time } in tutto
 
 ## Import window
 
@@ -552,6 +556,7 @@ error-export-video-stream-missing = flusso video non trovato
 error-export-encode = codifica: { $error }
 error-export-read = impossibile leggere il video a { $time }: il file potrebbe essere rovinato
 error-export-gpu-encode = la scheda video non è riuscita a codificare il video ({ $error }). Riprova; se succede ancora, scegli la velocità «Lenta», che usa il processore
+error-export-gpu-size = la scheda video non riesce a codificare un video di { $width }×{ $height } ({ $error }). Scegli la risoluzione 4K, o la velocità «Lenta», che usa il processore
 error-export-gpu-stuck = la scheda video non risponde più, quindi l'esportazione si è fermata. Scegli la velocità «Lenta», che usa il processore, oppure riavvia Gyrex e riprova
 error-export-gpu-memory = la memoria della scheda video non basta per esportare questo video. Chiudi gli altri programmi che la usano; se non basta, il video è troppo pesante per questo computer: serve un computer più potente, oppure riprese a risoluzione più bassa
 error-export-no-frames = nessun fotogramma da esportare in questo tratto

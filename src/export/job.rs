@@ -446,7 +446,7 @@ fn frame_rate(video: &Path) -> Result<ffmpeg::Rational, String> {
 mod tests {
     use super::super::video_encoder::{FAULTY_ENCODER, encoding_error, gpu_encoding};
     use super::*;
-    use crate::export::{Aspect, Codec, Engine, Framing, Quality, SPHERICAL_SIZE};
+    use crate::export::{Aspect, Codec, Engine, Framing, Quality, SPHERICAL_SIZE, needs_h265, spherical_size};
     use crate::gpu::intake::FAULTY_INTAKE;
     use crate::insta360::stabilization::Mode;
 
@@ -480,6 +480,7 @@ mod tests {
 
     /// Speed on a longer span (360, GPU encoder if available), with the stage timings:
     /// `GYREX_VIDEO=… GYREX_OUT=/dir GYREX_SECONDS=40 cargo test --release export_speed -- --ignored --nocapture`
+    /// (`GYREX_ORIGINAL=1`: as large as the video; `GYREX_H265=1`; `GYREX_CPU=1`: on the processor).
     #[test]
     #[ignore]
     fn export_speed() {
@@ -490,16 +491,19 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         crate::media::video::init().unwrap();
         let (device, queue) = crate::gpu::direct::without_window();
+        let set = |name| std::env::var(name).is_ok();
+        let size = spherical_size(set("GYREX_ORIGINAL"), crate::media::video::size_and_duration(&video).unwrap().0);
+        let engine = if gpu_encoding().is_some() && !set("GYREX_CPU") { Engine::Gpu } else { Engine::Cpu };
         let job = Job {
             video,
             spans: vec![(from, from + seconds)],
             format: Format::Spherical,
-            size: SPHERICAL_SIZE,
+            size,
             framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
             keyframes: None,
-            codec: Codec::H264,
+            codec: if set("GYREX_H265") || needs_h265(engine, size) { Codec::H265 } else { Codec::H264 },
             quality: Quality::High,
-            engine: if gpu_encoding().is_some() { Engine::Gpu } else { Engine::Cpu },
+            engine,
             stabilization: Mode::Horizon,
             rolling_shutter: true,
             dynamic_seam: true,

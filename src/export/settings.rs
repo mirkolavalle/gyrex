@@ -9,7 +9,7 @@ use egui_phosphor::regular as icons;
 
 use super::video_encoder::gpu_encoding;
 use super::window::ExportWindow;
-use super::{Aspect, Codec, Engine, Format, Framing, Quality, SPHERICAL_SIZE};
+use super::{Aspect, Codec, Engine, Format, Framing, Quality, SPHERICAL_SIZE, spherical_size};
 use crate::app::widgets::checkbox;
 use crate::gpu::projection::{fov_showing, shown_angle};
 use crate::gpu::view360::{FOV_MAX, FOV_MIN, View};
@@ -38,7 +38,8 @@ impl ExportWindow {
             if self.format == Format::Flat {
                 self.framing_row(ui, player_view);
             }
-            codec_row(ui, &mut self.codec);
+            let only_h265 = self.only_h265();
+            codec_row(ui, &mut self.codec, only_h265);
             quality_row(ui, &mut self.quality);
             speed_row(ui, &mut self.engine);
             self.stabilization_row(ui);
@@ -168,16 +169,20 @@ impl ExportWindow {
         ui.label(tr!("export-resolution"));
         match self.format {
             Format::Spherical => {
-                ui.label(format!("{}×{}", SPHERICAL_SIZE[0], SPHERICAL_SIZE[1]));
+                let choice = |original| {
+                    let size = spherical_size(original, self.video_size);
+                    (original, if size == SPHERICAL_SIZE { named_size("4K", size) } else { named_size(&tr!("export-original"), size) })
+                };
+                let larger = self.video_size[1] > SPHERICAL_SIZE[1];
+                let choices = if larger { vec![choice(true), choice(false)] } else { vec![choice(false)] };
+                resolution_menu(ui, &mut self.original_size, choices);
             }
             Format::Flat => {
-                ui.horizontal(|ui| {
-                    for uhd in [false, true] {
-                        let [w, h] = self.aspect.pixels(uhd);
-                        let name = if uhd { "4K" } else { "Full HD" };
-                        ui.selectable_value(&mut self.uhd, uhd, format!("{name}  {w}×{h}"));
-                    }
-                });
+                let mut choices = vec![(false, named_size("Full HD", self.aspect.pixels(false)))];
+                if self.is_4k() {
+                    choices.push((true, named_size("4K", self.aspect.pixels(true))));
+                }
+                resolution_menu(ui, &mut self.uhd, choices);
             }
         }
         ui.end_row();
@@ -320,9 +325,34 @@ fn degrees(value: &mut f32, range: RangeInclusive<f32>) -> egui::DragValue<'_> {
     egui::DragValue::new(value).range(range).speed(0.5).suffix("°").max_decimals(1)
 }
 
-pub(super) fn codec_row(ui: &mut egui::Ui, codec: &mut Codec) {
+/// A resolution as it is shown: `4K (3840×1920)`.
+pub(super) fn named_size(name: &str, [w, h]: [u32; 2]) -> String {
+    format!("{name} ({w}×{h})")
+}
+
+/// Drop-down menu of the resolutions; only the text if there is nothing to choose.
+pub(super) fn resolution_menu(ui: &mut egui::Ui, chosen: &mut bool, choices: Vec<(bool, String)>) {
+    let shown = choices.iter().find(|(value, _)| value == chosen).unwrap_or(&choices[0]).1.clone();
+    if choices.len() == 1 {
+        ui.label(shown);
+        return;
+    }
+    egui::ComboBox::from_id_salt("resolution").width(220.0).selected_text(shown).show_ui(ui, |ui| {
+        for (value, text) in choices {
+            ui.selectable_value(chosen, value, text);
+        }
+    });
+}
+
+/// With `only_h265` the choice stays as it is, for when it counts again.
+pub(super) fn codec_row(ui: &mut egui::Ui, codec: &mut Codec, only_h265: bool) {
     ui.label("Codec:");
     ui.horizontal(|ui| {
+        if only_h265 {
+            ui.add_enabled(false, egui::Button::selectable(false, "H.264")).on_disabled_hover_text(tr!("export-codec-only-h265"));
+            let _ = ui.selectable_label(true, "H.265").on_hover_text(tr!("export-codec-only-h265"));
+            return;
+        }
         ui.selectable_value(codec, Codec::H264, "H.264").on_hover_text(tr!("export-codec-h264-hint"));
         ui.selectable_value(codec, Codec::H265, "H.265").on_hover_text(tr!("export-codec-h265-hint"));
     });

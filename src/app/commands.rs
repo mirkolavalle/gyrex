@@ -118,6 +118,7 @@ impl Gyrex {
         self.batch.open = false;
         let source = export::Source {
             video: &v.path,
+            size: v.size.map(|n| n as u32),
             duration: v.duration.unwrap_or(0.0),
             ranges: v.marks().ranges().to_vec(),
             view: &self.view,

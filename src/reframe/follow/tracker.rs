@@ -82,6 +82,11 @@ impl Subject {
         [(-right, up), (right, up), (right, -up), (-right, -up)].map(|(x, y)| turn(self.yaw, self.pitch) * offset(x, y))
     }
 
+    /// The same box, this many degrees to the right.
+    pub(super) fn turned(self, degrees: f32) -> Self {
+        Self { yaw: (self.yaw + degrees + 180.0).rem_euclid(360.0) - 180.0, ..self }
+    }
+
     /// Degrees between the middles.
     fn away_from(&self, other: &Self) -> f32 {
         (turn(self.yaw, self.pitch) * Vec3::Z).angle_between(turn(other.yaw, other.pitch) * Vec3::Z).to_degrees()

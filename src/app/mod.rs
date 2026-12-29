@@ -189,7 +189,9 @@ impl Gyrex {
         self.volume = s.volume.clamp(0.0, 1.0);
         self.muted = s.muted;
         self.show_settings = s.show_panel;
-        self.export.engine = if s.export_gpu { export::Engine::Gpu } else { export::Engine::Cpu };
+        let engine = |gpu| if gpu { export::Engine::Gpu } else { export::Engine::Cpu };
+        self.export.engine = engine(s.export_gpu);
+        self.batch.engine = engine(s.batch_gpu);
     }
 
     /// Takes settings changed by a window (options that are not part of `current_settings`)
@@ -271,6 +273,7 @@ impl Gyrex {
             muted: self.muted,
             show_panel: self.show_settings,
             export_gpu: self.export.engine == export::Engine::Gpu,
+            batch_gpu: self.batch.engine == export::Engine::Gpu,
             ..self.settings.clone()
         }
     }
@@ -543,7 +546,7 @@ impl Gyrex {
         let rs = frame.wgpu_render_state();
         self.export.show(ctx, &self.view, rs, self.video.as_mut());
         let listed = self.library.iter().flat_map(|l| l.part(false));
-        self.batch.show(ctx, listed, &mut self.export.engine, rs, self.video.as_mut());
+        self.batch.show(ctx, listed, rs, self.video.as_mut());
         // it rests during an export
         if !self.is_exporting()
             && let (Some(v), Some(rs)) = (&mut self.video, rs)

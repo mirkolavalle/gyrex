@@ -8,7 +8,7 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.3.1), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.4.0), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
@@ -34,12 +34,13 @@ problems.
   adding the keyframes for you.
   <p>
     <img src="docs/site/images/follow-box.jpg" width="49%" alt="Drawing the box: the video is darkened except inside a blue box around a motorbike seen from behind, with the instructions below">
-    <img src="docs/site/images/follow.jpg" width="49%" alt="Following: a green box around the same motorbike further on, and a green line with diamonds growing under the timeline">
+    <img src="docs/site/images/follow.jpg" width="49%" alt="Following: a dashed green box around the same motorbike further on, and a green line with diamonds growing under the timeline">
   </p>
 - **Color adjustments** for each video: saturation, contrast and shadows. The file is never modified.
 - **Export** the whole video or only the ranges you mark, each in its own file or all joined into one:
-  - 360° at 3840×1920, with the metadata that players and YouTube need to recognize it;
+  - 360° in 4K or as large as the original, with the metadata that players and YouTube need to recognize it;
   - flat in 16:9, 9:16, 4:5 or 1:1;
+  - all the videos of the list in 360°, one after the other;
   - H.264 or H.265, on the CPU (x264/x265) or on the GPU (VAAPI on Intel and AMD, NVENC on NVIDIA).
 - **Import** from the camera over USB or from its microSD card, with thumbnails and a 360° preview;
   videos you already have are skipped.
@@ -90,19 +91,19 @@ Download the file for your system and, from the folder where you saved it, run i
 **Ubuntu 24.04, Linux Mint 22**
 
 ```sh
-sudo apt install ./gyrex_0.3.1-1_amd64.deb
+sudo apt install ./gyrex_0.4.0-1_amd64.deb
 ```
 
 **Ubuntu 26.04**
 
 ```sh
-sudo apt install ./gyrex_0.3.1-1+ubuntu26.04_amd64.deb
+sudo apt install ./gyrex_0.4.0-1+ubuntu26.04_amd64.deb
 ```
 
 **Debian 13**
 
 ```sh
-sudo apt install ./gyrex_0.3.1-1+deb13_amd64.deb
+sudo apt install ./gyrex_0.4.0-1+deb13_amd64.deb
 ```
 
 **Fedora 45**
@@ -122,7 +123,7 @@ sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-releas
 Then install Gyrex:
 
 ```sh
-sudo dnf install ./gyrex-0.3.1-1.fc45.x86_64.rpm
+sudo dnf install ./gyrex-0.4.0-1.fc45.x86_64.rpm
 ```
 
 If `dnf` says `nothing provides libavcodec-freeworld`, RPM Fusion is not enabled yet: run the first command.
@@ -132,8 +133,8 @@ If `dnf` says `nothing provides libavcodec-freeworld`, RPM Fusion is not enabled
 **Other distributions as recent as Ubuntu 24.04** (glibc 2.39 or newer): download the AppImage and run
 
 ```sh
-chmod +x gyrex-0.3.1-x86_64.AppImage
-./gyrex-0.3.1-x86_64.AppImage
+chmod +x gyrex-0.4.0-x86_64.AppImage
+./gyrex-0.4.0-x86_64.AppImage
 ```
 
 FFmpeg is inside. The few libraries it takes from the system are already there on most desktops. If one
@@ -198,7 +199,6 @@ The commands for the other distributions, and how to build a `.deb`, an `.rpm` o
 
 - Objects very close to the camera can still show a small ripple along the seam: the two lenses see
   them from different positions.
-- 360° export is always 3840×1920, even from 5.7K files.
 - The ranges of a video can be joined into one file, in order of time and with plain cuts; joining different videos,
   transitions and music are left to video editors.
 
@@ -217,8 +217,9 @@ Insta360's software.
 Thanks to everyone who helps make Gyrex better:
 
 - [Patrice Bringuier](https://github.com/pbringuier): steadier video with the X3 and X4
-  ([#1](https://github.com/mirkolavalle/gyrex/pull/1)), and exports that are no longer cut short by a read error
-  ([#2](https://github.com/mirkolavalle/gyrex/pull/2)).
+  ([#1](https://github.com/mirkolavalle/gyrex/pull/1)), exports that are no longer cut short by a read error
+  ([#2](https://github.com/mirkolavalle/gyrex/pull/2)), and the export of all the videos in 360°
+  ([#4](https://github.com/mirkolavalle/gyrex/pull/4)).
 
 ## License
 

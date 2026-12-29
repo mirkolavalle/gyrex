@@ -125,7 +125,7 @@ gyrex
 or, with the AppImage, from the folder where it is:
 
 ```sh
-./gyrex-0.3.1-x86_64.AppImage
+./gyrex-0.4.0-x86_64.AppImage
 ```
 
 Some messages are harmless. These are the useful ones:

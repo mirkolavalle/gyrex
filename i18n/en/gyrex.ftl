@@ -296,6 +296,8 @@ export-note-fixed = Normal video with a FIXED framing for the whole range, the o
 export-shape = Shape:
 export-shape-cropped = a little less at the sides than 16:9, and more above and below
 export-resolution = Resolution:
+# Followed by the size: Original (5760×2880)
+export-original = Original
 export-framing = Framing:
 export-framing-follows =
     { $count ->
@@ -308,6 +310,7 @@ export-framing-take-hint = copies the framing now shown in the player
 export-framing-take-same = same as the player
 export-codec-h264-hint = plays everywhere (phones, TVs, YouTube)
 export-codec-h265-hint = files about half the size, less compatible
+export-codec-only-h265 = beyond 4096 pixels in width the graphics card can only make H.265
 export-quality = Quality:
 export-quality-high = High
 export-quality-high-hint = more detail, larger file
@@ -373,21 +376,23 @@ export-preview-frame = shows the frame of the player
 
 # Title of the window
 batch-title = Export all the videos in 360
-batch-note = Exports each video of the list, whole, as a stabilized 360 video, one after the other. Ranges and keyframes are ignored; the colors of each video are applied.
+batch-note = Exports the videos ticked below, whole, as stabilized 360 videos, one after the other. Ranges and keyframes are ignored; the colors of each video are applied.
 # Choice of the folder: each file in the folder of its video
 batch-beside = Next to each video
-batch-original = Original
+batch-original = Original (that of each video)
 batch-original-hint = as large as each video: 5760×2880 from a 5.7K one, 7680×3840 from an 8K one
 batch-smaller-hint = or the size of the video, if it is smaller
 batch-wide-h265 = Above 4096 pixels of width the graphics card needs H.265: those videos will use it.
 batch-redo = Export again the videos already done
 batch-redo-hint = otherwise a video is skipped if its file is there, made by Gyrex with the same stabilization, with the same length as the video and not smaller. Files not made by Gyrex are never replaced.
+# How many of the $count videos are ticked; the length is the sum
 batch-videos =
     { $count ->
-        [one] { $count } video · { $time }
-       *[other] { $count } videos · { $time }
+        [one] { $chosen } of { $count } video · { $time }
+       *[other] { $chosen } of { $count } videos · { $time }
     }
 batch-videos-hint = the camera videos of the list, without the archived ones
+batch-choose = choose at least one video
 batch-empty = There are no camera videos in the list
 batch-ready = { $ready } of { $count } ready
 batch-failed = { $count } not exported
@@ -598,6 +603,7 @@ error-export-video-stream-missing = video stream not found
 error-export-encode = encoding: { $error }
 error-export-read = the video cannot be read at { $time }: the file may be damaged
 error-export-gpu-encode = the graphics card could not encode the video ({ $error }). Try again; if it happens again, choose the “Slow” speed, which uses the processor
+error-export-gpu-size = the graphics card cannot encode a video of { $width }×{ $height } ({ $error }). Choose the 4K resolution, or the “Slow” speed, which uses the processor
 error-export-gpu-stuck = the graphics card no longer answers, so the export was stopped. Choose the “Slow” speed, which uses the processor, or restart Gyrex and try again
 error-export-gpu-memory = the graphics card does not have enough memory to export this video. Close the other programs that use it; if that is not enough, the video is too heavy for this computer: use a more powerful one, or record at a lower resolution
 error-export-no-frames = no frames to export in this range

@@ -271,8 +271,23 @@ fn draw_box(ui: &egui::Ui, rect: egui::Rect, sight: &Sight, subject: &Subject, c
     let painter = ui.painter_at(rect);
     // a dark edge, to be seen on any background
     for (width, color) in [(4.0, Color32::from_black_alpha(130)), (2.0, color)] {
-        painter.add(egui::Shape::closed_line(corners.clone(), egui::Stroke::new(width, color)));
+        for i in 0..corners.len() {
+            let side = [corners[i], corners[(i + 1) % corners.len()]];
+            let (dash, gap) = dashes(side[0].distance(side[1]));
+            painter.extend(egui::Shape::dashed_line(&side, egui::Stroke::new(width, color), dash, gap));
+        }
     }
+}
+
+/// Dash and gap for a side this long: a whole dash at each end, so that the corners are always drawn.
+fn dashes(side: f32) -> (f32, f32) {
+    const DASH: f32 = 9.0;
+    const GAP: f32 = 6.0;
+    // a corner almost at the side of the viewer is drawn very far away
+    const MOST: f32 = 200.0;
+    let gaps = ((side - DASH) / (DASH + GAP)).round().clamp(1.0, MOST);
+    let scale = side / (gaps * (DASH + GAP) + DASH);
+    (DASH * scale, GAP * scale)
 }
 
 /// The video is stopped until the search is far enough ahead: something turns, to show that the

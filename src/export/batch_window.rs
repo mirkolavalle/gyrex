@@ -1,5 +1,6 @@
 //! Window of the export of all the videos (Export menu): the choices, then how each video goes.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use eframe::egui_wgpu;
 use egui_phosphor::regular as icons;
 
 use super::batch::{Batch, Choices, State, Status};
-use super::settings::{codec_row, quality_row, speed_row};
+use super::settings::{codec_row, named_size, quality_row, resolution_menu, speed_row};
 use super::video_encoder::gpu_encoding;
 use super::{Codec, Engine, Quality, SPHERICAL_SIZE};
 use crate::app::widgets::checkbox;
@@ -26,6 +27,8 @@ const REPAINT_EVERY: Duration = Duration::from_millis(250);
 /// State of the window.
 pub struct BatchWindow {
     pub open: bool,
+    /// Last chosen engine (kept in the settings), apart from that of the Export window.
+    pub engine: Engine,
     choices: Choices,
     /// The export in progress, or the last one until the window is closed.
     batch: Option<Batch>,
@@ -44,8 +47,9 @@ impl Default for BatchWindow {
             engine: Engine::Cpu,
             stabilization: Mode::Horizon,
             redo: false,
+            left_out: HashSet::new(),
         };
-        Self { open: false, choices, batch: None, confirm_close: false, start_error: None }
+        Self { open: false, engine: choices.engine, choices, batch: None, confirm_close: false, start_error: None }
     }
 }
 
@@ -54,8 +58,8 @@ impl BatchWindow {
         self.batch.as_ref().is_some_and(|b| !b.is_over())
     }
 
-    /// Opens the window. The stabilization is taken from the player, unless it is off there; the rest
-    /// stays as last chosen.
+    /// Opens the window, with all the videos ticked. The stabilization is taken from the player, unless it is
+    /// off there; the rest stays as last chosen.
     pub fn open(&mut self, stabilization: Mode) {
         self.open = true;
         if self.is_running() {
@@ -63,18 +67,18 @@ impl BatchWindow {
         }
         self.batch = None;
         self.start_error = None;
+        self.choices.left_out.clear();
         if stabilization != Mode::Off {
             self.choices.stabilization = stabilization;
         }
     }
 
     /// Draws the window. `listed` = the videos of the list, without the archived ones: those of a camera
-    /// are exported. `engine` is that of the Export window.
+    /// are exported.
     pub fn show<'a>(
         &mut self,
         ctx: &egui::Context,
         listed: impl Iterator<Item = &'a Entry>,
-        engine: &mut Engine,
         rs: Option<&egui_wgpu::RenderState>,
         player: Option<&mut Playback>,
     ) {
@@ -107,10 +111,10 @@ impl BatchWindow {
                         }
                     }
                     None => {
-                        self.settings(ui, engine);
+                        self.settings(ui);
                         ui.add_space(4.0);
                         ui.separator();
-                        to_export(ui, &videos);
+                        to_export(ui, &videos, &mut self.choices.left_out);
                     }
                 }
                 if let Some(e) = &self.start_error {
@@ -120,7 +124,9 @@ impl BatchWindow {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     if state.is_none() {
                         let button = egui::Button::new(format!("{}  {}", icons::EXPORT, tr!("export-button")));
-                        start = ui.add_enabled(!videos.is_empty() && rs.is_some(), button).clicked();
+                        let some = videos.iter().any(|v| !self.choices.left_out.contains(&v.path));
+                        let button = ui.add_enabled(some && rs.is_some(), button);
+                        start = if videos.is_empty() { button } else { button.on_disabled_hover_text(tr!("batch-choose")) }.clicked();
                     }
                     if let Some(b) = self.batch.as_ref().filter(|_| running)
                         && ui.button(format!("{}  {}", icons::X_CIRCLE, tr!("common-cancel"))).clicked()
@@ -135,7 +141,7 @@ impl BatchWindow {
             if let Some(player) = player {
                 player.rest();
             }
-            self.start(ctx, videos.iter().map(|e| e.path.clone()).collect(), *engine, rs);
+            self.start(ctx, videos.iter().map(|e| e.path.clone()).collect(), rs);
         }
         if !open || close {
             if running {
@@ -146,10 +152,10 @@ impl BatchWindow {
         }
     }
 
-    fn start(&mut self, ctx: &egui::Context, videos: Vec<PathBuf>, engine: Engine, rs: &egui_wgpu::RenderState) {
+    fn start(&mut self, ctx: &egui::Context, videos: Vec<PathBuf>, rs: &egui_wgpu::RenderState) {
         let ctx = ctx.clone();
         let wake = move || ctx.request_repaint_after(REPAINT_EVERY);
-        self.choices.engine = if gpu_encoding().is_some() { engine } else { Engine::Cpu };
+        self.choices.engine = if gpu_encoding().is_some() { self.engine } else { Engine::Cpu };
         match Batch::start(videos, self.choices.clone(), rs.device.clone(), rs.queue.clone(), wake) {
             Ok(b) => {
                 self.batch = Some(b);
@@ -159,7 +165,7 @@ impl BatchWindow {
         }
     }
 
-    fn settings(&mut self, ui: &mut egui::Ui, engine: &mut Engine) {
+    fn settings(&mut self, ui: &mut egui::Ui) {
         ui.label(tr!("batch-note"));
         ui.add_space(6.0);
         let c = &mut self.choices;
@@ -180,17 +186,17 @@ impl BatchWindow {
             ui.end_row();
 
             ui.label(tr!("export-resolution"));
-            ui.horizontal(|ui| {
-                let [w, h] = SPHERICAL_SIZE;
-                ui.selectable_value(&mut c.original_size, true, tr!("batch-original")).on_hover_text(tr!("batch-original-hint"));
-                ui.selectable_value(&mut c.original_size, false, format!("{w}×{h}")).on_hover_text(tr!("batch-smaller-hint"));
-            });
+            ui.scope(|ui| {
+                resolution_menu(ui, &mut c.original_size, vec![(true, tr!("batch-original")), (false, named_size("4K", SPHERICAL_SIZE))]);
+            })
+            .response
+            .on_hover_text(if c.original_size { tr!("batch-original-hint") } else { tr!("batch-smaller-hint") });
             ui.end_row();
 
-            codec_row(ui, &mut c.codec);
+            codec_row(ui, &mut c.codec, false);
             quality_row(ui, &mut c.quality);
-            speed_row(ui, engine);
-            if c.original_size && c.codec == Codec::H264 && *engine == Engine::Gpu {
+            speed_row(ui, &mut self.engine);
+            if c.original_size && c.codec == Codec::H264 && self.engine == Engine::Gpu {
                 ui.label("");
                 ui.weak(tr!("batch-wide-h265"));
                 ui.end_row();
@@ -241,16 +247,36 @@ impl BatchWindow {
     }
 }
 
-/// The videos that will be exported.
-fn to_export(ui: &mut egui::Ui, videos: &[&Entry]) {
+/// The videos of the list, each with its tick.
+fn to_export(ui: &mut egui::Ui, videos: &[&Entry], left_out: &mut HashSet<PathBuf>) {
     if videos.is_empty() {
         ui.colored_label(crate::theme::colors().warning, tr!("batch-empty"));
     } else {
-        let seconds = videos.iter().filter_map(|v| v.duration).sum();
-        ui.strong(tr!("batch-videos", count = videos.len(), time = format_time(seconds))).on_hover_text(tr!("batch-videos-hint"));
+        ui.horizontal(|ui| {
+            let chosen: Vec<_> = videos.iter().filter(|v| !left_out.contains(&v.path)).collect();
+            let seconds = chosen.iter().filter_map(|v| v.duration).sum();
+            ui.strong(tr!("batch-videos", chosen = chosen.len(), count = videos.len(), time = format_time(seconds)))
+                .on_hover_text(tr!("batch-videos-hint"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button(tr!("export-ranges-none")).clicked() {
+                    left_out.extend(videos.iter().map(|v| v.path.clone()));
+                }
+                if ui.small_button(tr!("export-ranges-all")).clicked() {
+                    left_out.clear();
+                }
+            });
+        });
     }
     list(ui, videos.len(), |ui, i| {
-        ui.monospace(videos[i].name());
+        let path = &videos[i].path;
+        let mut export = !left_out.contains(path);
+        if checkbox(ui, &mut export, egui::RichText::new(videos[i].name()).monospace()).changed() {
+            if export {
+                left_out.remove(path);
+            } else {
+                left_out.insert(path.clone());
+            }
+        }
         ui.weak(videos[i].duration.map(format_time).unwrap_or_default());
     });
 }

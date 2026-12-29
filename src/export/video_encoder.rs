@@ -7,7 +7,7 @@ use ffmpeg::format::Pixel;
 use ffmpeg::format::context::Output;
 use ffmpeg_next as ffmpeg;
 
-use crate::export::{Codec, Engine, Job};
+use crate::export::{Codec, Engine, Job, SPHERICAL_SIZE};
 use crate::gpu::render::YuvImage;
 use crate::media::hwdecode::{self, Api, DecodeOn};
 use crate::media::stuck::{self, Watch};
@@ -97,6 +97,10 @@ impl VideoEncoder {
             unsafe { (*enc.as_mut_ptr()).codec_tag = u32::from_le_bytes(*b"hvc1") };
         }
         let encoder = enc.open_as_with(codec, options(job, gpu)).map_err(|e| match gpu {
+            // not every card goes beyond 8K
+            Some(_) if job.size[0] > SPHERICAL_SIZE[0] => {
+                tr!("error-export-gpu-size", width = job.size[0], height = job.size[1], error = e.to_string())
+            }
             Some(_) => encoding_error(true, e),
             None => tr!("error-export-encoder-open", error = e.to_string()),
         })?;

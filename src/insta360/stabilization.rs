@@ -209,7 +209,7 @@ impl Stabilizer {
         let (i, f) = self.samples_at(ms);
         let q = self.orientation(ms);
         let psi = match mode {
-            Mode::Horizon => self.heading[i] * (1.0 - f) + self.heading[i + 1] * f,
+            Mode::Horizon => self.heading_at(i, f),
             _ => self.initial_heading,
         };
         // "virtual" level view with heading psi, then into the camera frame
@@ -226,6 +226,17 @@ impl Stabilizer {
             })
         });
         Correction { rotation, readout }
+    }
+
+    fn heading_at(&self, i: usize, f: f64) -> f64 {
+        self.heading[i] * (1.0 - f) + self.heading[i + 1] * f
+    }
+
+    /// Degrees to add to the yaw of a direction of the `Horizon` view, at second `t`, to look the same way
+    /// in the `Locked` one. Pitch and roll are the same in both.
+    pub fn horizon_to_locked(&self, t: f64) -> f32 {
+        let (i, f) = self.samples_at(self.ms_video0 + t * 1000.0 * self.clock_scale);
+        (self.heading_at(i, f) - self.initial_heading).to_degrees() as f32
     }
 }
 
@@ -365,6 +376,24 @@ mod test {
         let forward = DVec3::new(c[2][0] as f64, c[2][1] as f64, c[2][2] as f64);
         let expected = DVec3::new(1.5f64.sin(), 0.0, 1.5f64.cos());
         assert!(close(forward, expected), "{forward:?} instead of {expected:?}");
+    }
+
+    /// The same direction has the same place in the camera frame, whichever of the two views it is given in.
+    #[test]
+    fn from_a_view_to_the_other() {
+        let imu: Vec<ImuSample> = (0..5000)
+            .map(|i| ImuSample { ms: 2.0 * i as f64, acc: [0.1, 0.0, 1.0], gyro: [0.0, 0.0, if i < 2000 { 0.1 } else { 1.0 }] })
+            .collect();
+        let s = Stabilizer::from_samples(&imu, 0.0);
+        let to_camera = |t, mode, yaw: f32| {
+            let rotation = glam::Mat3::from_cols_array_2d(&s.correction(t, mode, false).rotation);
+            rotation * (glam::Quat::from_rotation_y(yaw.to_radians()) * glam::Vec3::new(0.0, 0.3, 1.0).normalize())
+        };
+        for t in [0.0, 3.0, 5.0, 8.0] {
+            let turned = s.horizon_to_locked(t);
+            assert!((to_camera(t, Mode::Horizon, 20.0) - to_camera(t, Mode::Locked, 20.0 + turned)).length() < 1e-4, "{t}: {turned}");
+        }
+        assert!(s.horizon_to_locked(8.0).abs() > 90.0);
     }
 
     /// Samples taken at uneven times: the orientation must be the one of the moment asked for.
