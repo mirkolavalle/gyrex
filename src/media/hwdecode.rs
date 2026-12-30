@@ -262,6 +262,14 @@ impl DecodeOn {
         CHECKED.lock().unwrap_or_else(|e| e.into_inner()).push((self, images, right));
     }
 
+    /// Whether a decoder of these images that has just failed did not have enough memory. A bit more than it takes,
+    /// which is only known about.
+    pub fn is_short_of_memory(self, Images { width, height, ten_bits, .. }: Images) -> bool {
+        let Some(chosen) = self.device().map(|d| &d.chosen) else { return false };
+        let needed = decoder_memory(width, height) * (1 + u64::from(ten_bits));
+        memory::of(chosen.api, chosen.card.as_deref()).is_some_and(|m| m.free < needed + needed / 4)
+    }
+
     /// Whether it has room for one more decoder for the work in the background, which can also be
     /// done elsewhere. If its memory is unknown, it is tried. 10-bit images take twice as much.
     fn has_room(self, Images { width, height, ten_bits, .. }: Images) -> bool {

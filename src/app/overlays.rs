@@ -171,6 +171,8 @@ fn decoding_text(d: Decoding) -> Option<String> {
     let mut lines = Vec::new();
     if let Some(card) = chosen.filter(|_| d.replacement) {
         lines.push(match (d.card, &other) {
+            (Some(_), Some(other)) if d.short_of_memory => tr!("player-low-memory-other", card = card, other = other.as_str()),
+            _ if d.short_of_memory => tr!("player-low-memory-cpu", card = card),
             (Some(_), Some(other)) => tr!("player-decoded-by-other", card = card, other = other.as_str()),
             _ => tr!("player-decoded-by-cpu", card = card),
         });

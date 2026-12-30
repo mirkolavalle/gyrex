@@ -45,6 +45,8 @@ pub(super) struct Source {
     pub(super) hint: ColorHint,
     /// The graphics card that decodes it; `None` = the CPU.
     pub(super) card: Option<DecodeOn>,
+    /// The chosen card does not decode it because it has too little free memory.
+    pub(super) short_of_memory: bool,
     pub(super) images: Images,
     /// Height of the frames, if smaller than the images (see `fit`).
     pub(super) height: Option<u32>,
@@ -60,8 +62,11 @@ impl Source {
         let _one = matches!(hw, Hardware::Background | Hardware::BesidePlayer).then(|| OPENING.lock().unwrap_or_else(|e| e.into_inner()));
         // the cards that gave an error, perhaps only for this time
         let mut failed = Vec::new();
+        let mut short_of_memory = false;
         loop {
             let mut source = Self::open_with(spec, kind, hw, &failed)?;
+            source.short_of_memory = short_of_memory;
+            let images = source.images;
             let Some(card) = source.card else { return Ok(source) };
             match stuck::within_limit(card, move || source.probe().map(|first| (source, first))) {
                 Some(Ok((source, None))) => return Ok(source),
@@ -77,6 +82,7 @@ impl Source {
                 }
                 Some(Err(e)) => {
                     eprintln!("hardware decoding failed ({e}): decoding elsewhere");
+                    short_of_memory |= card == DecodeOn::Chosen && card.is_short_of_memory(images);
                     failed.push(card);
                 }
                 // that card is not used now: the next turn takes another one, or the CPU
@@ -199,7 +205,7 @@ impl Source {
             context.set_threading(config);
         }
         let decoder = context.decoder().video().map_err(|e| tr!("error-video-decoder", error = e.to_string()))?;
-        Ok(Self { input, decoder, index, time_base, start, duration, frame_period, hint, card, images, height: None })
+        Ok(Self { input, decoder, index, time_base, start, duration, frame_period, hint, card, short_of_memory: false, images, height: None })
     }
 
     /// Jumps to the keyframe at or before second `t` (the frames up to `t` still have to be skipped).

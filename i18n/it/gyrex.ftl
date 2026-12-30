@@ -134,6 +134,8 @@ follow-colors = Percorso seguito: verde = sicuro, arancione = da controllare, ro
 player-dropped = saltati { $count }
 player-decoded-by-other = { $card } non decodifica bene questo video: lo fa { $other }.
 player-decoded-by-cpu = { $card } non decodifica bene questo video: lo fa il processore, e può andare a scatti.
+player-low-memory-other = { $card } ha poca memoria libera: questo video lo decodifica { $other }. Chiudi gli altri programmi che la usano.
+player-low-memory-cpu = { $card } ha poca memoria libera: questo video lo decodifica il processore, e può andare a scatti. Chiudi gli altri programmi che la usano.
 player-reduced = Immagine ridotta nel lettore, per farla scorrere senza scatti: l'esportazione resta a piena risoluzione.
 player-reduced-try = Per vederla intera prova la scheda { $other } (File, Impostazioni).
 player-notice-close = chiudi

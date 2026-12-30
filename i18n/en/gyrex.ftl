@@ -150,6 +150,8 @@ follow-colors = Followed path: green = sure, orange = check it, red = maybe lost
 player-dropped = dropped { $count }
 player-decoded-by-other = { $card } does not decode this video well: { $other } does it.
 player-decoded-by-cpu = { $card } does not decode this video well: the processor does it, and playback may not be smooth.
+player-low-memory-other = { $card } has little free memory: { $other } decodes this video. Close the other programs that use it.
+player-low-memory-cpu = { $card } has little free memory: the processor decodes this video, and playback may not be smooth. Close the other programs that use it.
 player-reduced = The image is reduced in the player, to keep playback smooth: exports keep the full resolution.
 player-reduced-try = To see it in full, try the { $other } card (File, Settings).
 player-notice-close = close

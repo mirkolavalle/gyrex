@@ -107,6 +107,8 @@ pub struct Decoding {
     pub card: Option<DecodeOn>,
     /// It takes the place of the chosen card, that cannot decode this video well.
     pub replacement: bool,
+    /// Only because the chosen card has too little free memory.
+    pub short_of_memory: bool,
     /// The frames are smaller than the video.
     pub reduced: bool,
 }
@@ -216,6 +218,7 @@ impl<T: Deliver> VideoReader<T> {
         let decoding = Decoding {
             card: sources.iter().map(|s| s.card).reduce(|a, b| a.and(b)).flatten(),
             replacement: sources.iter().any(Source::is_replacement),
+            short_of_memory: sources.iter().any(|s| s.short_of_memory),
             reduced: sources.iter().any(|s| s.height.is_some()),
         };
         if from > 0.0 {
