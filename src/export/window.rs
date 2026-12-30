@@ -358,7 +358,8 @@ impl ExportWindow {
         let ctx = ctx.clone();
         let wake = move || ctx.request_repaint_after(REPAINT_EVERY);
         let jobs = self.jobs();
-        match Exporter::start(jobs.clone(), rs.device.clone(), rs.queue.clone(), wake) {
+        let (device, queue) = crate::gpu::direct::for_export(rs);
+        match Exporter::start(jobs.clone(), device, queue, wake) {
             Ok(e) => {
                 self.exporter = Some(e);
                 self.last_jobs = jobs;

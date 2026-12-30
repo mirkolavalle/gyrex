@@ -156,7 +156,8 @@ impl BatchWindow {
         let ctx = ctx.clone();
         let wake = move || ctx.request_repaint_after(REPAINT_EVERY);
         self.choices.engine = if gpu_encoding().is_some() { self.engine } else { Engine::Cpu };
-        match Batch::start(videos, self.choices.clone(), rs.device.clone(), rs.queue.clone(), wake) {
+        let (device, queue) = crate::gpu::direct::for_export(rs);
+        match Batch::start(videos, self.choices.clone(), device, queue, wake) {
             Ok(b) => {
                 self.batch = Some(b);
                 self.start_error = None;

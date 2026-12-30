@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use eframe::egui_wgpu::{WgpuSetupCreateNew, wgpu};
+use eframe::egui_wgpu::{RenderState, WgpuSetupCreateNew, wgpu};
 use wgpu::hal::api::Vulkan;
 
 use super::cuda;
@@ -27,21 +27,33 @@ fn allow_big_frames(device: &mut wgpu::DeviceDescriptor, adapter: &wgpu::Adapter
     *side = adapter.limits().max_texture_dimension_2d.max(*side);
 }
 
+/// The device for an export, on the same card as the window but not the same device. To change the size of the
+/// window wgpu waits until its device has nothing left to do: with an export that keeps giving it work that
+/// fails, and the program stops.
+pub fn for_export(rs: &RenderState) -> (wgpu::Device, wgpu::Queue) {
+    let descriptor = (setup().device_descriptor)(&rs.adapter);
+    block_on(rs.adapter.request_device(&descriptor)).unwrap_or_else(|e| {
+        eprintln!("export: no device of its own: {e}");
+        (rs.device.clone(), rs.queue.clone())
+    })
+}
+
+fn block_on<T>(f: impl Future<Output = T>) -> T {
+    let mut f = std::pin::pin!(f);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+        std::thread::yield_now();
+    }
+}
+
 /// The GPU as the app opens it, but without a window. `GYREX_CARD`: PCI address of the card, as in the settings;
 /// with `GYREX_MEMORY` the frames cannot stay there, and pass through memory.
 #[cfg(test)]
 pub fn without_window() -> (wgpu::Device, wgpu::Queue) {
-    use eframe::egui_wgpu::{RenderState, WgpuConfiguration};
-    fn block_on<T>(f: impl Future<Output = T>) -> T {
-        let mut f = std::pin::pin!(f);
-        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-        loop {
-            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
-                return v;
-            }
-            std::thread::yield_now();
-        }
-    }
+    use eframe::egui_wgpu::WgpuConfiguration;
     if let Ok(card) = std::env::var("GYREX_CARD") {
         hwdecode::prefer(&card);
     }
