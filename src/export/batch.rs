@@ -12,7 +12,7 @@ use eframe::egui_wgpu::wgpu;
 use ffmpeg_next as ffmpeg;
 
 use super::job::{Exporter, Outcome, Progress};
-use super::{Codec, Engine, Format, Framing, Job, Quality, needs_h265, spherical, spherical_size};
+use super::{Codec, Engine, Format, Framing, Job, Quality, light, needs_h265, spherical, spherical_size};
 use crate::insta360::stabilization::{Mode, Stabilizer};
 use crate::insta360::trailer::Trailer;
 use crate::media::video;
@@ -32,6 +32,8 @@ pub struct Choices {
     pub folder: Option<PathBuf>,
     /// As large as each video, otherwise 4K at most.
     pub original_size: bool,
+    /// Also a light copy of each file.
+    pub light: bool,
     pub codec: Codec,
     pub quality: Quality,
     pub engine: Engine,
@@ -70,6 +72,8 @@ pub struct Item {
     /// Size of the file to make, and seconds of the video: known when its turn to be checked comes.
     size: [u32; 2],
     seconds: f64,
+    /// The file is there already, and only its light copy is missing.
+    light_only: bool,
     /// Exports that failed.
     tries: u32,
     pub status: Status,
@@ -127,7 +131,7 @@ impl Batch {
         queue: wgpu::Queue,
         wake: impl Fn() + Clone + Send + Sync + 'static,
     ) -> Result<Self, String> {
-        let item = |(video, output)| Item { video, output, size: [0; 2], seconds: 0.0, tries: 0, status: Status::Waiting };
+        let item = |(video, output)| Item { video, output, size: [0; 2], seconds: 0.0, light_only: false, tries: 0, status: Status::Waiting };
         let items = files(videos, &choices).into_iter().map(item).collect();
         let state = State { items, current: None, disk_away: false, exported: 0.0, took: Duration::ZERO, over: false };
         let (state, cancel) = (Arc::new(Mutex::new(state)), Arc::new(AtomicBool::new(false)));
@@ -273,11 +277,26 @@ impl<W: Fn() + Clone + Send + Sync + 'static> Worker<W> {
     fn check(&self, item: &mut Item) -> Result<Status, String> {
         let (size, seconds) = video::size_and_duration(&item.video)?;
         (item.size, item.seconds) = (spherical_size(self.choices.original_size, size), seconds);
-        Ok(if matches!(item.output.try_exists(), Ok(false)) {
+        let full = self.check_file(&item.output, item.size, seconds)?;
+        if !self.choices.light {
+            return Ok(full);
+        }
+        let light = self.check_file(&light::path_for(&item.output), light::size_for(item.size), seconds)?;
+        item.light_only = full == Status::AlreadyThere;
+        Ok(match (full, light) {
+            (Status::Failed(e), _) | (_, Status::Failed(e)) => Status::Failed(e),
+            (Status::AlreadyThere, Status::AlreadyThere) => Status::AlreadyThere,
+            _ => Status::Waiting,
+        })
+    }
+
+    /// Whether `file`, to be of `size` and to last `seconds`, is to be made.
+    fn check_file(&self, file: &Path, size: [u32; 2], seconds: f64) -> Result<Status, String> {
+        Ok(if matches!(file.try_exists(), Ok(false)) {
             Status::Waiting
-        } else if !spherical::made_by_gyrex(&item.output).map_err(|e| tr!("error-open-file", error = e.to_string()))? {
+        } else if !spherical::made_by_gyrex(file).map_err(|e| tr!("error-open-file", error = e.to_string()))? {
             Status::Failed(tr!("batch-not-ours"))
-        } else if !self.choices.redo && is_up_to_date(item, self.choices.stabilization) {
+        } else if !self.choices.redo && is_up_to_date(file, size, seconds, self.choices.stabilization) {
             Status::AlreadyThere
         } else {
             Status::Waiting
@@ -312,7 +331,7 @@ impl<W: Fn() + Clone + Send + Sync + 'static> Worker<W> {
 
     /// The whole video, whatever ranges are marked on it, with its own colors.
     fn job(&self, item: &Item) -> Job {
-        Job {
+        let job = Job {
             video: item.video.clone(),
             spans: vec![(0.0, item.seconds)],
             format: Format::Spherical,
@@ -327,7 +346,9 @@ impl<W: Fn() + Clone + Send + Sync + 'static> Worker<W> {
             dynamic_seam: true,
             color: crate::color::load(&item.video),
             output: item.output.clone(),
-        }
+            light: self.choices.light,
+        };
+        if item.light_only { light::alone(job) } else { job }
     }
 }
 
@@ -337,12 +358,12 @@ fn is_there(item: &Item) -> bool {
     [&item.video, &item.output].iter().all(|p| p.parent().is_none_or(|folder| std::fs::read_dir(folder).is_ok()))
 }
 
-/// Whether the file of a video, made by Gyrex, is the whole video with this stabilization, and not smaller
+/// Whether a file made by Gyrex is the whole video, of `seconds`, with this stabilization, and not smaller
 /// than the one to make.
-fn is_up_to_date(item: &Item, stabilization: Mode) -> bool {
+fn is_up_to_date(file: &Path, size: [u32; 2], seconds: f64, stabilization: Mode) -> bool {
     let same = |input: ffmpeg::format::context::Input| input.metadata().get("comment") == Some(spherical::comment(stabilization));
-    let whole = |([width, _], seconds): ([u32; 2], f64)| width >= item.size[0] && (seconds - item.seconds).abs() < 1.0;
-    ffmpeg::format::input(&item.output).is_ok_and(same) && video::size_and_duration(&item.output).is_ok_and(whole)
+    let whole = |([width, _], lasts): ([u32; 2], f64)| width >= size[0] && (lasts - seconds).abs() < 1.0;
+    ffmpeg::format::input(file).is_ok_and(same) && video::size_and_duration(file).is_ok_and(whole)
 }
 
 #[cfg(test)]
@@ -353,6 +374,7 @@ mod tests {
         Choices {
             folder: None,
             original_size: true,
+            light: false,
             codec: Codec::H264,
             quality: Quality::Medium,
             engine: Engine::Cpu,
@@ -393,7 +415,7 @@ mod tests {
 
     #[test]
     fn time_left() {
-        let item = |status| Item { video: "/v".into(), output: "/o".into(), size: [0; 2], seconds: 10.0, tries: 0, status };
+        let item = |status| Item { video: "/v".into(), output: "/o".into(), size: [0; 2], seconds: 10.0, light_only: false, tries: 0, status };
         let done = Status::Done { bytes: 1, stabilized: true };
         let items = vec![item(done), item(Status::AlreadyThere), item(Status::Waiting), item(Status::Waiting)];
         let mut s = State { items, current: None, disk_away: false, exported: 10.0, took: Duration::from_secs(20), over: false };
@@ -455,6 +477,21 @@ mod tests {
         assert_eq!(done(&run(c.clone(), &|_, _| ())), good - 1);
         c.original_size = false;
         assert_eq!(there(&run(c.clone(), &|_, _| ())), good - 1, "a larger one is good too");
+
+        // the light copies: alone when the large files are there, then both in one go
+        let changed = |i: &Item| std::fs::metadata(&i.output).unwrap().modified().unwrap();
+        c.light = true;
+        let before: Vec<_> = s.items.iter().filter(|i| i.output.exists()).map(changed).collect();
+        let s = run(c.clone(), &|_, _| ());
+        assert_eq!((done(&s), files()), (good - 1, 2 * good - 1));
+        let after: Vec<_> = s.items.iter().filter(|i| i.output.exists()).map(changed).collect();
+        assert_eq!(before, after, "the large files are not made again");
+        assert_eq!(there(&run(c.clone(), &|_, _| ())), good - 1);
+        c.stabilization = Mode::Locked;
+        let s = run(c.clone(), &|b, s| if encoding(s) { b.cancel() });
+        assert_eq!((done(&s), files()), (0, 2 * good - 1), "nothing is left of the two files that were stopped");
+        assert_eq!(done(&run(c.clone(), &|_, _| ())), good - 1);
+        assert_eq!(there(&run(c.clone(), &|_, _| ())), good - 1);
         c.redo = true;
         let s = run(c.clone(), &|_, _| ());
         assert_eq!((done(&s), failed(&s)), (good - 1, 2));
@@ -471,7 +508,7 @@ mod tests {
             }
         });
         assert!(gone.into_inner());
-        assert_eq!((done(&s), failed(&s), files()), (good - 1, 2, good));
+        assert_eq!((done(&s), failed(&s), files()), (good - 1, 2, 2 * good - 1));
         std::fs::remove_file(folder.join("broken.insv")).unwrap();
         std::fs::remove_dir_all(&out).unwrap();
     }

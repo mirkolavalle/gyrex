@@ -1,7 +1,7 @@
 //! An export from start to end: it runs in a thread `export` with progress and cancel, like the
 //! copier. It makes one file after another, one for each `Job`; what is finished stays, however it ends.
 //! The frames come drawn from `pipeline`, `video_encoder` compresses them and `audio` copies the sound.
-//! The file is written as `NAME.part` and renamed only when complete.
+//! The file is written as `NAME.part` and renamed only when complete; so is its light copy, made with it.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,8 +15,8 @@ use ffmpeg_next as ffmpeg;
 
 use super::audio::AudioCopy;
 use super::pipeline::{CardWatch, Pipeline, Slower};
-use super::spherical;
 use super::video_encoder::VideoEncoder;
+use super::{light, spherical};
 use crate::export::{Format, Job};
 use crate::gpu::render::YuvImage;
 use crate::media::hwdecode::DecodeOn;
@@ -247,8 +247,9 @@ fn export_all(
     Outcome::Completed { bytes, elapsed: progress.lock().unwrap().started.elapsed() }
 }
 
-/// Exports one file and removes its `.part` unless it succeeded: its size, or `None` if cancelled. The
-/// work is done by a thread of its own, which is left behind if the graphics card does not answer.
+/// Exports one file, with its light copy if asked, and removes the `.part` files unless it succeeded: their
+/// size, or `None` if cancelled. The work is done by a thread of its own, which is left behind if the graphics
+/// card does not answer.
 fn export(
     job: Job,
     device: wgpu::Device,
@@ -257,20 +258,18 @@ fn export(
     cancel: &Arc<AtomicBool>,
     wake: &Arc<impl Fn() + Send + Sync + 'static>,
 ) -> Result<Option<u64>, String> {
-    let output = job.output.clone();
-    let mut part = output.as_os_str().to_os_string();
-    part.push(".part");
-    let part = PathBuf::from(part);
+    let light = job.light.then(|| light::path_for(&job.output));
+    let files: Vec<_> = [job.output.clone()].into_iter().chain(light).map(|output| (part_of(&output), output)).collect();
     let watch = Arc::new(Watch::default());
     let drawing = Arc::new(CardWatch::default());
     let (send, done) = mpsc::sync_channel(1);
     let work = {
-        let (part, progress, cancel, wake) = (part.clone(), Arc::clone(progress), Arc::clone(cancel), Arc::clone(wake));
+        let (progress, cancel, wake) = (Arc::clone(progress), Arc::clone(cancel), Arc::clone(wake));
         let (watch, drawing) = (Arc::clone(&watch), Arc::clone(&drawing));
         move || {
             // nobody listens any more if it was left behind
             let shared = Shared { progress: &progress, cancel: &cancel, watch: &watch, drawing: &drawing, wake: &*wake };
-            let _ = send.send(encode(&job, &device, &queue, &part, &shared));
+            let _ = send.send(encode(&job, &device, &queue, &shared));
         }
     };
     let result = match thread::Builder::new().name("encode".into()).spawn(work) {
@@ -281,13 +280,27 @@ fn export(
         if !whole {
             return Ok(None);
         }
-        std::fs::rename(&part, &output).map_err(|e| tr!("error-save-path", path = output.display().to_string(), error = e.to_string()))?;
-        Ok(Some(std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0)))
+        let mut bytes = 0;
+        for (part, output) in &files {
+            std::fs::rename(part, output)
+                .map_err(|e| tr!("error-save-path", path = output.display().to_string(), error = e.to_string()))?;
+            bytes += std::fs::metadata(output).map(|m| m.len()).unwrap_or(0);
+        }
+        Ok(Some(bytes))
     });
     if !matches!(result, Ok(Some(_))) {
-        let _ = std::fs::remove_file(&part);
+        for (part, _) in &files {
+            let _ = std::fs::remove_file(part);
+        }
     }
     result
+}
+
+/// The name of a file until it is complete.
+fn part_of(output: &Path) -> PathBuf {
+    let mut part = output.as_os_str().to_os_string();
+    part.push(".part");
+    PathBuf::from(part)
 }
 
 /// Waits for the thread that encodes, as long as the graphics card answers.
@@ -336,20 +349,76 @@ struct Shared<'a> {
     wake: &'a dyn Fn(),
 }
 
-/// Draws and encodes the spans into `part`, one after the other. `Ok(false)` if cancelled.
-fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, part: &Path, shared: &Shared) -> Result<bool, String> {
+/// A file being written: the video, and the audio copied beside it.
+struct Track {
+    part: PathBuf,
+    // closed before the encoder, for that can take the card
+    output: ffmpeg::format::context::Output,
+    video: VideoEncoder,
+    audio: Option<AudioCopy>,
+}
+
+impl Track {
+    fn open(job: &Job, from: f64, rate: ffmpeg::Rational, watch: &Arc<Watch>) -> Result<Self, String> {
+        let part = part_of(&job.output);
+        let mut output =
+            ffmpeg::format::output_as(&part, "mp4").map_err(|e| tr!("error-create-path", path = part.display().to_string(), error = e.to_string()))?;
+        let video = VideoEncoder::open(job, rate, &mut output, watch)?;
+        let audio = AudioCopy::open(&job.video, from, &mut output)?;
+        if job.format == Format::Spherical {
+            output.set_metadata(ffmpeg::Dictionary::from_iter([("comment", spherical::comment(job.stabilization))]));
+        }
+        output.write_header().map_err(|e| tr!("error-export-header", error = e.to_string()))?;
+        Ok(Self { part, output, video, audio })
+    }
+
+    /// Goes on with the span that begins at `from`; the one before ends at `at` in the file.
+    fn next_span(&mut self, from: f64, at: f64) -> Result<(), String> {
+        if let Some(audio) = &mut self.audio {
+            audio.finish_span(&mut self.output, at)?;
+            audio.seek(from)?;
+        }
+        Ok(())
+    }
+
+    /// Writes frame number `n`, of the moment `time`. `begins`: the first of a span, with the end of the
+    /// span and where it starts in the file.
+    fn send(&mut self, image: &YuvImage, n: u64, time: f64, begins: Option<(f64, f64)>) -> Result<(), String> {
+        self.video.send(image, n as i64, &mut self.output)?;
+        if let Some(audio) = &mut self.audio {
+            if let Some((end, at)) = begins {
+                audio.set_span(time, end, at);
+            }
+            audio.write_until(&mut self.output, time + 1.0)?;
+        }
+        Ok(())
+    }
+
+    /// Closes the file and gives back its path.
+    fn finish(mut self) -> Result<PathBuf, String> {
+        self.video.finish(&mut self.output)?;
+        if let Some(audio) = &mut self.audio {
+            audio.write_until(&mut self.output, f64::MAX)?;
+        }
+        self.output.write_trailer().map_err(|e| tr!("error-export-close", error = e.to_string()))?;
+        Ok(self.part)
+    }
+}
+
+/// Draws and encodes the spans into the `.part` files, one after the other. `Ok(false)` if cancelled.
+fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, shared: &Shared) -> Result<bool, String> {
     let Shared { progress, cancel, watch, drawing, wake } = *shared;
     let first = job.spans.first().ok_or_else(|| tr!("error-export-no-frames"))?;
     let rate = frame_rate(&job.video)?;
     let frames_before = progress.lock().unwrap().frames_before;
 
-    let mut output = ffmpeg::format::output_as(part, "mp4").map_err(|e| tr!("error-create-path", path = part.display().to_string(), error = e.to_string()))?;
-    let mut video = VideoEncoder::open(job, rate, &mut output, watch)?;
-    let mut audio = AudioCopy::open(&job.video, first.0, &mut output)?;
-    if job.format == Format::Spherical {
-        output.set_metadata(ffmpeg::Dictionary::from_iter([("comment", spherical::comment(job.stabilization))]));
-    }
-    output.write_header().map_err(|e| tr!("error-export-header", error = e.to_string()))?;
+    let mut full = Track::open(job, first.0, rate, watch)?;
+    let mut light = if job.light {
+        let small = light::alone(job.clone());
+        Some((light::Shrinker::new(job.size, small.size)?, Track::open(&small, first.0, rate, watch)?))
+    } else {
+        None
+    };
 
     let slower = |slower| progress.lock().unwrap().slower = slower;
     let mut frames = 0u64;
@@ -358,9 +427,11 @@ fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, part: &Path, sh
     for (i, &(a, b)) in job.spans.iter().enumerate() {
         // where the span starts in the output, or the one before ends
         let at = frames as f64 / f64::from(rate);
-        if i > 0 && let Some(audio) = &mut audio {
-            audio.finish_span(&mut output, at)?;
-            audio.seek(a)?;
+        if i > 0 {
+            full.next_span(a, at)?;
+            if let Some((_, light)) = &mut light {
+                light.next_span(a, at)?;
+            }
         }
         {
             let mut p = progress.lock().unwrap();
@@ -381,12 +452,10 @@ fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, part: &Path, sh
             if crate::media::video::faults::hit(super::video_encoder::FAULTY_ENCODER, time) {
                 return Err(super::video_encoder::encoding_error(job.engine == super::Engine::Gpu, ffmpeg::Error::Unknown));
             }
-            video.send(&image, frames as i64, &mut output)?;
-            if let Some(audio) = &mut audio {
-                if !started {
-                    audio.set_span(absolute, b + start_seconds, at);
-                }
-                audio.write_until(&mut output, absolute + 1.0)?;
+            let begins = (!started).then_some((b + start_seconds, at));
+            full.send(&image, frames, absolute, begins)?;
+            if let Some((shrinker, light)) = &mut light {
+                light.send(&shrinker.shrink(&image)?, frames, absolute, begins)?;
             }
             started = true;
             frames += 1;
@@ -409,20 +478,19 @@ fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, part: &Path, sh
 
     progress.lock().unwrap().state = State::Finishing;
     wake();
-    video.finish(&mut output)?;
-    if let Some(audio) = &mut audio {
-        audio.write_until(&mut output, f64::MAX)?;
+    // closing them takes the card too, and nothing may touch the files if this thread was left behind
+    let mut parts = vec![full.finish()?];
+    if let Some((_, light)) = light {
+        parts.push(light.finish()?);
     }
-    output.write_trailer().map_err(|e| tr!("error-export-close", error = e.to_string()))?;
-    drop(output);
-    // closing it takes the card too, and nothing may touch the file if this thread was left behind
-    drop(video);
     if cancel.load(Ordering::Relaxed) {
         return Ok(false);
     }
     if job.format == Format::Spherical {
         // mark it as a 360 video (YouTube, VLC, viewers)
-        spherical::inject(part)?;
+        for part in &parts {
+            spherical::inject(part)?;
+        }
     }
     Ok(true)
 }
@@ -478,6 +546,54 @@ mod tests {
         assert!((frames as i32 - expected).abs() <= 3, "{frames} frames instead of {expected}");
     }
 
+    /// The light copy made with a file does not change it, and has the same frames. In two spans, for the sound.
+    /// `GYREX_VIDEO=… cargo test --release light_copy_in_one_go -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn light_copy_in_one_go() {
+        crate::media::video::init().unwrap();
+        let (device, queue) = crate::gpu::direct::without_window();
+        let out = std::env::temp_dir().join(format!("gyrex-light-{}", std::process::id()));
+        std::fs::create_dir_all(&out).unwrap();
+        let gpu = gpu_encoding().is_some() && std::env::var("GYREX_CPU").is_err();
+        let export = |name: &str, light: bool| {
+            let job = Job {
+                video: PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO")),
+                spans: vec![(0.0, 1.0), (2.0, 4.0)],
+                format: Format::Spherical,
+                size: SPHERICAL_SIZE,
+                framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
+                keyframes: None,
+                codec: Codec::H265,
+                quality: Quality::High,
+                engine: if gpu { Engine::Gpu } else { Engine::Cpu },
+                stabilization: Mode::Horizon,
+                rolling_shutter: true,
+                dynamic_seam: true,
+                color: Default::default(),
+                output: out.join(name),
+                light,
+            };
+            let output = job.output.clone();
+            let exporter = Exporter::start(vec![job], device.clone(), queue.clone(), || {}).unwrap();
+            let outcome = loop {
+                if let Some(o) = exporter.progress().outcome {
+                    break o;
+                }
+                thread::sleep(Duration::from_millis(50));
+            };
+            println!("{outcome:?}");
+            assert!(matches!(outcome, Outcome::Completed { .. }));
+            output
+        };
+        let (without, with) = (export("without_360.mp4", false), export("with_360.mp4", true));
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 3);
+        check(&with, SPHERICAL_SIZE);
+        check(&light::path_for(&with), light::size_for(SPHERICAL_SIZE));
+        assert!(std::fs::read(without).unwrap() == std::fs::read(with).unwrap(), "the full file has changed");
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+
     /// Speed on a longer span (360, GPU encoder if available), with the stage timings:
     /// `GYREX_VIDEO=… GYREX_OUT=/dir GYREX_SECONDS=40 cargo test --release export_speed -- --ignored --nocapture`
     /// (`GYREX_ORIGINAL=1`: as large as the video; `GYREX_H265=1`; `GYREX_CPU=1`: on the processor).
@@ -509,6 +625,7 @@ mod tests {
             dynamic_seam: true,
             color: Default::default(),
             output: out.join("speed_360.mp4"),
+            light: false,
         };
         let exporter = Exporter::start(vec![job], device, queue, || {}).unwrap();
         let mut last = Instant::now();
@@ -558,6 +675,7 @@ mod tests {
             dynamic_seam: true,
             color: Default::default(),
             output: out.join(name),
+            light: false,
         };
         // `cancel_in`: while that span is in progress
         let run = |jobs: Vec<Job>, cancel_in: usize| {
@@ -653,6 +771,7 @@ mod tests {
             dynamic_seam: true,
             color: Default::default(),
             output: out.join("one_file.mp4"),
+            light: false,
         };
         let run = |cancel_in: usize| {
             let _ = std::fs::remove_file(&job.output);
@@ -743,6 +862,7 @@ mod tests {
                 dynamic_seam: true,
                 color: Default::default(),
                 output: out.join(name),
+                light: false,
             };
             let exporter = Exporter::start(vec![job.clone()], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {
@@ -832,6 +952,7 @@ mod tests {
             dynamic_seam: true,
             color: Default::default(),
             output: output.clone(),
+            light: false,
         };
         let exporter = Exporter::start(vec![job], device, queue, || {}).unwrap();
         let (mut last, mut still) = (0, Instant::now());
@@ -892,6 +1013,7 @@ mod tests {
                 dynamic_seam: true,
                 color: Default::default(),
                 output: out.join(format!("{stem}_{name}.mp4")),
+                light: false,
             };
             let exporter = Exporter::start(vec![job], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {
@@ -942,6 +1064,7 @@ mod tests {
                     dynamic_seam: true,
                     color: Default::default(),
                     output: out.join(format!("{stem}_{name}.mp4")),
+                    light: false,
                 };
                 let exporter = Exporter::start(vec![job.clone()], device.clone(), queue.clone(), || {}).unwrap();
                 let outcome = loop {
@@ -981,6 +1104,7 @@ mod tests {
                 dynamic_seam: true,
                 color: Default::default(),
                 output: out.join(format!("{stem}_reframe.mp4")),
+                light: false,
             };
             let exporter = Exporter::start(vec![job.clone()], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {
@@ -1038,6 +1162,7 @@ mod tests {
                 dynamic_seam: true,
                 color: Default::default(),
                 output: PathBuf::from(format!("{}-{name}.mp4", variable("GYREX_OUT"))),
+                light: false,
             };
             let exporter = Exporter::start(vec![job], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {

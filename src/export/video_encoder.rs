@@ -380,8 +380,8 @@ fn fill_nv12(frame: &mut ffmpeg::frame::Video, image: &YuvImage) {
     }
 }
 
-/// Copies the rendered planes into the encoder's frame (which has its own row strides).
-fn fill_frame(frame: &mut ffmpeg::frame::Video, image: &YuvImage) {
+/// Copies the rendered planes into a frame of ffmpeg (which has its own row strides).
+pub(super) fn fill_frame(frame: &mut ffmpeg::frame::Video, image: &YuvImage) {
     debug_assert_eq!((image.width, image.height), (frame.width(), frame.height()));
     let w = image.width as usize;
     for (plane, data, width) in [(0, &image.y, w), (1, &image.u, w / 2), (2, &image.v, w / 2)] {
@@ -438,6 +438,7 @@ mod test {
                 dynamic_seam: false,
                 color: Default::default(),
                 output: path.clone(),
+                light: false,
             };
             let rate = ffmpeg::Rational::new(rate.0, rate.1);
             let mut output = ffmpeg::format::output(&path).unwrap();
