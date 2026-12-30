@@ -95,7 +95,8 @@ impl Audio {
             start: AtomicU64::new(u64::MAX),
             played: AtomicU64::new(0),
             latency_us: AtomicU64::new(0),
-            paused: AtomicBool::new(false),
+            // silent until who opens it says that it plays
+            paused: AtomicBool::new(true),
             volume: AtomicU32::new(1.0f32.to_bits()),
             decoding_done: AtomicBool::new(false),
             failed: AtomicBool::new(false),
@@ -296,6 +297,7 @@ mod test {
         let path = std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO");
         let audio = Audio::open(Path::new(&path), 60.0, 0.0).unwrap().expect("no audio");
         audio.set_volume(0.0);
+        audio.set_paused(false);
         let mut first = None;
         for _ in 0..200 {
             if let Some(t) = audio.time() {

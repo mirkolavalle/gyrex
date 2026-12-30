@@ -339,6 +339,7 @@ impl Playback {
         (self.audio, self.audio_warning) = open_audio(&self.path, self.base, &self.reader);
         if let Some(a) = &self.audio {
             a.set_volume(volume);
+            a.set_paused(self.paused);
         }
     }
 
@@ -775,6 +776,26 @@ mod test {
         v.resume();
         run(&mut v, stopped + 1.5);
         assert!(v.is_playing() && v.position < stopped + 4.0 && v.reader.direct == direct);
+    }
+
+    /// A video that is opened stays silent until it starts to play.
+    /// `GYREX_VIDEO=… cargo test --release silent_until_it_plays -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn silent_until_it_plays() {
+        video::init().unwrap();
+        let path = PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
+        let config = egui_wgpu::WgpuConfiguration { wgpu_setup: crate::gpu::direct::setup().into(), ..Default::default() };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
+        view360::init(&rs);
+        let mut v = Playback::open(&path, Slot::Main, &egui::Context::default(), &rs).unwrap();
+        let audio = v.audio.as_ref().expect("no audio");
+        thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!v.is_playing() && audio.time().is_none(), "heard before it plays, until {:?} s", audio.time());
+        v.resume();
+        thread::sleep(std::time::Duration::from_millis(500));
+        assert!(v.audio.as_ref().unwrap().time().is_some());
     }
 
     /// With an audio that stops, the sound must come back by itself; if it cannot, the video must go
