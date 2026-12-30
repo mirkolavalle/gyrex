@@ -15,6 +15,7 @@ use crate::media::video::{Frame, Picture};
 use crate::tr;
 
 use super::direct::{self, Direct};
+use super::intake::within_memory;
 use super::mips::Mips;
 use super::zoom::{ZoomSlider, wheel_zoom};
 
@@ -325,7 +326,7 @@ pub fn show_picture(rs: &egui_wgpu::RenderState, slot: Slot, picture: &Picture) 
     let size = picture.size();
     let needs_planes = r.slot(&rs.device, slot).planes.as_ref().is_none_or(|p| p.size != size);
     if needs_planes {
-        let planes = create_planes(rs, r, slot, size);
+        let planes = within_memory(&rs.device, || create_planes(rs, r, slot, size)).ok_or_else(|| tr!("error-gpu-memory"))?;
         r.slot(&rs.device, slot).planes = Some(planes);
     }
     let direct = &r.direct;
