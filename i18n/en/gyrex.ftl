@@ -105,7 +105,7 @@ app-clear-keyframes-yes = Yes, remove them
 
 welcome-intro =
     Drag a video or a folder here, or choose one from disk.
-    The original .insv from the Insta360 ONE X2 or an .mp4 will do.
+    Original .insv files from Insta360 cameras and .mp4 files will do.
 # Keyboard shortcut, with the key names of the language
 welcome-open-file-shortcut = Ctrl+O
 welcome-open-folder-shortcut = Ctrl+Shift+O
@@ -526,6 +526,7 @@ error-create-path = could not create { $path }: { $error }
 error-write-path = could not write { $path }: { $error }
 error-read-folder = could not read the folder { $path }: { $error }
 error-no-videos-to-add = no videos to add: only the .insv files of a folder are taken
+error-small-copy-alone = { $name } is the small copy that the camera records beside each video: the original (VID_…) is needed, and it is not in this folder
 error-file-not-found = file not found: { $path }
 error-durations-thread = could not start the thread for the durations: { $error }
 error-no-video-stream = no video stream in the file

@@ -71,6 +71,8 @@ pub struct ExportWindow {
     pub(super) last_outcome: Option<Outcome>,
     /// The files it finished, and how many it had to make.
     pub(super) last_done: (Vec<PathBuf>, usize),
+    /// What it was asked, with all the choices of that moment.
+    pub(super) last_jobs: Vec<Job>,
     /// Closing was asked during the export: "Stop the export?".
     pub(super) confirm_close: bool,
     /// The last export failed to start.
@@ -108,6 +110,7 @@ impl Default for ExportWindow {
             file: None,
             exporter: None,
             last_outcome: None,
+            last_jobs: Vec::new(),
             last_done: (Vec::new(), 0),
             confirm_close: false,
             start_error: None,
@@ -153,6 +156,7 @@ impl ExportWindow {
         self.join = false;
         (self.folder, self.file) = (None, None);
         self.last_outcome = None;
+        self.last_jobs.clear();
         self.start_error = None;
     }
 
@@ -229,6 +233,13 @@ impl ExportWindow {
             output,
         };
         self.files().into_iter().map(job).collect()
+    }
+
+    /// How many files the export would overwrite. Not those that it has just made with these very
+    /// choices: right after an export the warning would look like a problem.
+    pub(super) fn overwritten(&self) -> usize {
+        let just_made = |j: &Job| self.last_done.0.contains(&j.output) && self.last_jobs.contains(j);
+        self.jobs().iter().filter(|j| j.output.exists() && !just_made(j)).count()
     }
 
     /// The flat video follows the keyframes (flat format, and the video has some).
@@ -346,9 +357,11 @@ impl ExportWindow {
     fn start(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState) {
         let ctx = ctx.clone();
         let wake = move || ctx.request_repaint_after(REPAINT_EVERY);
-        match Exporter::start(self.jobs(), rs.device.clone(), rs.queue.clone(), wake) {
+        let jobs = self.jobs();
+        match Exporter::start(jobs.clone(), rs.device.clone(), rs.queue.clone(), wake) {
             Ok(e) => {
                 self.exporter = Some(e);
+                self.last_jobs = jobs;
                 self.snapshot = None;
                 self.last_outcome = None;
                 self.start_error = None;
@@ -395,6 +408,35 @@ mod tests {
             has_readout: true,
             keyframes: Keyframes::new(),
         }
+    }
+
+    /// No warning about the files just made, but it is back as soon as a choice changes.
+    #[test]
+    fn warns_before_overwriting() {
+        let folder = std::env::temp_dir().join(format!("gyrex-overwritten-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut w = window(&[(1.0, 5.0), (10.0, 20.0)], What::Ranges);
+        w.folder = Some(folder.clone());
+        assert_eq!(w.overwritten(), 0);
+        let jobs = w.jobs();
+        for j in &jobs {
+            std::fs::write(&j.output, "").unwrap();
+        }
+        assert_eq!(w.overwritten(), 2, "files of before");
+
+        w.last_done = (jobs.iter().map(|j| j.output.clone()).collect(), 2);
+        w.last_jobs = jobs;
+        assert_eq!(w.overwritten(), 0, "just made");
+        w.quality = if w.quality == Quality::High { Quality::Medium } else { Quality::High };
+        assert_eq!(w.overwritten(), 2, "another quality, same names");
+        w.quality = if w.quality == Quality::High { Quality::Medium } else { Quality::High };
+        w.last_done.0.pop();
+        assert_eq!(w.overwritten(), 1, "stopped before the second");
+
+        w.open_for(source(&View::default(), &[(1.0, 5.0), (10.0, 20.0)]), What::Ranges);
+        w.folder = Some(folder.clone());
+        assert_eq!(w.overwritten(), 2, "opened again");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     fn list(ranges: &[(f64, f64)]) -> Vec<Range> {

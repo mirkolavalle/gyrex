@@ -27,7 +27,8 @@ Everything on this page changes only how the video is shown. The original file i
   single file is also opened, if no video is open.
 
 A video split into two files (`_00_` and `_10_`) opens as one, from either file, as long as both are in the
-same folder.
+same folder. In the same way, if you choose one of the camera's small copies (`LRV_…`), Gyrex opens the video it was
+recorded with; without that video beside it, a small copy is not added.
 
 A video that has just been opened waits up to three seconds, with the notice "Preparing the video…", while
 its first images are read. Press <kbd>Space</kbd> to start it at once.

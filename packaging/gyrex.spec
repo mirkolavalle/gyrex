@@ -40,6 +40,9 @@ install -Dm644 %{gyrex_source}/packaging/gyrex.desktop %{buildroot}%{_datadir}/a
 install -Dm644 %{gyrex_source}/packaging/gyrex.xml %{buildroot}%{_datadir}/mime/packages/gyrex.xml
 install -Dm644 %{gyrex_source}/packaging/gyrex.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/gyrex.svg
 install -Dm644 %{gyrex_source}/packaging/gyrex-256.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/gyrex.png
+install -Dm644 %{gyrex_source}/packaging/gyrex-32.png %{buildroot}%{_datadir}/icons/hicolor/32x32/apps/gyrex.png
+install -Dm644 %{gyrex_source}/packaging/gyrex-24.png %{buildroot}%{_datadir}/icons/hicolor/24x24/apps/gyrex.png
+install -Dm644 %{gyrex_source}/packaging/gyrex-16.png %{buildroot}%{_datadir}/icons/hicolor/16x16/apps/gyrex.png
 install -Dm644 %{gyrex_source}/LICENSE %{buildroot}%{_licensedir}/gyrex/LICENSE
 
 %files
@@ -49,3 +52,6 @@ install -Dm644 %{gyrex_source}/LICENSE %{buildroot}%{_licensedir}/gyrex/LICENSE
 %{_datadir}/mime/packages/gyrex.xml
 %{_datadir}/icons/hicolor/scalable/apps/gyrex.svg
 %{_datadir}/icons/hicolor/256x256/apps/gyrex.png
+%{_datadir}/icons/hicolor/32x32/apps/gyrex.png
+%{_datadir}/icons/hicolor/24x24/apps/gyrex.png
+%{_datadir}/icons/hicolor/16x16/apps/gyrex.png

@@ -269,7 +269,7 @@ impl ExportWindow {
                 if several { self.choose_folder(&files[0]) } else { self.choose_file(&files[0]) }
             }
             // on this row, so that the window keeps its height; during an export they are its own
-            let there = if self.is_running() { 0 } else { files.iter().filter(|f| f.exists()).count() };
+            let there = if self.is_running() { 0 } else { self.overwritten() };
             if there > 0 {
                 let text = if several { tr!("export-files-exist", count = there) } else { tr!("export-file-exists") };
                 let text = egui::RichText::new(format!("{}  {text}", icons::WARNING)).color(crate::theme::colors().warning);

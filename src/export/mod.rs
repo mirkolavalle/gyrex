@@ -228,7 +228,7 @@ pub enum What {
 }
 
 /// Everything needed to export one file, independent of the window (runs in a thread).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Job {
     pub video: PathBuf,
     /// Seconds from and to; if there are several, one after the other in the same file.

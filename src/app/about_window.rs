@@ -17,7 +17,7 @@ const LICENSE: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/LICENSE"
 /// Side of the icon (points).
 const ICON: f32 = 96.0;
 
-/// The window, and its icon once it was needed.
+/// The window, and the icon of the app once it was needed (the start screen shows it too).
 #[derive(Default)]
 pub(super) struct About {
     pub open: bool,
@@ -25,7 +25,7 @@ pub(super) struct About {
 }
 
 impl About {
-    fn icon(&mut self, ctx: &egui::Context) -> egui::TextureHandle {
+    pub fn icon(&mut self, ctx: &egui::Context) -> egui::TextureHandle {
         self.icon
             .get_or_insert_with(|| {
                 let image = eframe::icon_data::from_png_bytes(include_bytes!("../../packaging/gyrex-256.png")).unwrap_or_default();

@@ -28,7 +28,8 @@ impl Gyrex {
                 let text = if listed { tr!("welcome-pick-video") } else { tr!("welcome-no-video") };
                 welcome::hint(ui, hovering, text);
             } else {
-                match welcome::show(ui, hovering) {
+                let icon = self.about.icon(ui.ctx());
+                match welcome::show(ui, hovering, &icon) {
                     Some(welcome::Choice::OpenFile) => asked.command = Some(Command::OpenFile),
                     Some(welcome::Choice::OpenFolder) => asked.command = Some(Command::OpenFolder),
                     None => {}

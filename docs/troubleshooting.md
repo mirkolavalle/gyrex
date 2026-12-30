@@ -30,7 +30,8 @@ Gyrex never changes your original videos: whatever you see here, they are safe.
 ## Finding and opening videos
 
 - **A video is not in the list.** Adding a folder adds the `.insv` files in it, not those in its subfolders. Files
-  that start with `LRV_` are the camera's small copies and are left out on purpose. Files that arrived in the folder
+  that start with `LRV_` are the camera's small copies: they never have a row of their own, Gyrex only uses them to be
+  quicker. Files that arrived in the folder
   later are not added by themselves: add it again. An archived video stays in the
   [archive](watching.md#the-video-list), at the bottom of the panel.
 - **A video is gray, with "file not found".** It was moved, renamed or deleted, or its disk is not connected. See
@@ -125,7 +126,7 @@ gyrex
 or, with the AppImage, from the folder where it is:
 
 ```sh
-./gyrex-0.4.0-x86_64.AppImage
+./gyrex-0.4.1-x86_64.AppImage
 ```
 
 Some messages are harmless. These are the useful ones:

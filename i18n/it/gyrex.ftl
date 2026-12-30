@@ -95,7 +95,7 @@ app-clear-keyframes-yes = Sì, toglili
 
 welcome-intro =
     Trascina qui un video o una cartella, oppure sceglili dal disco.
-    Va bene l'originale .insv della Insta360 ONE X2 o un .mp4.
+    Vanno bene gli .insv originali delle camere Insta360 e gli .mp4.
 welcome-open-file-shortcut = Ctrl+O
 welcome-open-folder-shortcut = Ctrl+Maiusc+O
 welcome-pick-video = Scegli un video dall'elenco a sinistra
@@ -488,6 +488,7 @@ error-create-path = impossibile creare { $path }: { $error }
 error-write-path = impossibile scrivere { $path }: { $error }
 error-read-folder = impossibile leggere la cartella { $path }: { $error }
 error-no-videos-to-add = nessun video da aggiungere: di una cartella si prendono solo i file .insv
+error-small-copy-alone = { $name } è la copia ridotta che la camera registra accanto a ogni video: serve l'originale (VID_…), che in questa cartella non c'è
 error-file-not-found = file non trovato: { $path }
 error-durations-thread = impossibile avviare il thread delle durate: { $error }
 error-no-video-stream = nessun flusso video nel file

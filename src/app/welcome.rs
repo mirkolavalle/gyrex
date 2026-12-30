@@ -6,6 +6,12 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2, epaint};
 
 use crate::{theme, tr};
 
+/// Side of the icon and the space below it (points).
+const ICON: f32 = 120.0;
+const ICON_GAP: f32 = 14.0;
+/// Height of the box without the icon.
+const BOX: f32 = 250.0;
+
 /// What the user chose on the start screen.
 pub enum Choice {
     OpenFile,
@@ -13,8 +19,8 @@ pub enum Choice {
 }
 
 /// Draws the start screen in the available space. `hovering`: files are being dragged
-/// over the window (the box lights up).
-pub fn show(ui: &mut egui::Ui, hovering: bool) -> Option<Choice> {
+/// over the window (the box lights up). In a low window the icon is left out.
+pub fn show(ui: &mut egui::Ui, hovering: bool, icon: &egui::TextureHandle) -> Option<Choice> {
     let colors = theme::colors();
     let rect = ui.max_rect();
     let painter = ui.painter_at(rect);
@@ -22,7 +28,10 @@ pub fn show(ui: &mut egui::Ui, hovering: bool) -> Option<Choice> {
     painter.add(radial_glow(rect));
 
     // the box in the middle
-    let size = Vec2::new(540.0_f32.min(rect.width() - 40.0), 250.0);
+    // the box alone has some room left at the bottom: with the icon it is taken away
+    let full = BOX + ICON + ICON_GAP - 30.0;
+    let with_icon = rect.height() >= full + 40.0;
+    let size = Vec2::new(540.0_f32.min(rect.width() - 40.0), if with_icon { full } else { BOX });
     let frame = Rect::from_center_size(rect.center(), size);
     if hovering {
         painter.rect_filled(frame, 18.0, colors.start_accent.gamma_multiply(0.16));
@@ -34,6 +43,10 @@ pub fn show(ui: &mut egui::Ui, hovering: bool) -> Option<Choice> {
     let inner = frame.shrink2(Vec2::new(40.0, 36.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         ui.vertical_centered(|ui| {
+            if with_icon {
+                ui.add(egui::Image::new((icon.id(), Vec2::splat(ICON))));
+                ui.add_space(ICON_GAP - ui.spacing().item_spacing.y);
+            }
             ui.label(egui::RichText::new("Gyrex").size(24.0).strong().color(colors.start_text));
             ui.add_space(10.0);
             ui.label(

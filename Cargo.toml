@@ -1,6 +1,6 @@
 [package]
 name = "gyrex"
-version = "0.4.1-dev"
+version = "0.4.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "360 video player and exporter for Insta360 cameras"
@@ -55,4 +55,7 @@ assets = [
     ["packaging/gyrex.xml", "usr/share/mime/packages/", "644"],
     ["packaging/gyrex.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
     ["packaging/gyrex-256.png", "usr/share/icons/hicolor/256x256/apps/gyrex.png", "644"],
+    ["packaging/gyrex-32.png", "usr/share/icons/hicolor/32x32/apps/gyrex.png", "644"],
+    ["packaging/gyrex-24.png", "usr/share/icons/hicolor/24x24/apps/gyrex.png", "644"],
+    ["packaging/gyrex-16.png", "usr/share/icons/hicolor/16x16/apps/gyrex.png", "644"],
 ]

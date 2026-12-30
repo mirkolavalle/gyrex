@@ -1,6 +1,6 @@
 //! A list of videos, with durations and thumbnails read in the background: those of a camera
 //! folder (Import window), or those the user is working on, from any folder (main window).
-//! Of a folder it takes every `.insv`; the `LRV_*` small copies are not listed.
+//! Of a folder it takes every `.insv`; the `LRV_*` small copies are never listed (`listed_file`).
 //! In 5.7K some cameras (ONE X, ONE X2, X3) write one file per lens,
 //! `VID_…_00_….insv` and `VID_…_10_….insv`: the pair is one entry of the list.
 
@@ -77,6 +77,33 @@ pub fn proxy_path(path: &Path) -> Option<PathBuf> {
         let stem = parts.join("_");
         [extension, "lrv"].into_iter().map(|e| path.with_file_name(format!("{stem}.{e}"))).find(|p| p.is_file())
     })
+}
+
+/// The video a small copy was recorded with: `LRV_…_01_….insv` or `LRV_…_11_….lrv` →
+/// `VID_…_00_….insv`, whether the file exists or not. `None` if the names are not those of the camera.
+fn original_of_small(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let mut parts: Vec<&str> = name.rsplit_once('.')?.0.split('_').collect();
+    if parts.len() != 5 || !matches!(parts[3], "01" | "11") {
+        return None;
+    }
+    (parts[0], parts[3]) = ("VID", "00");
+    Some(path.with_file_name(format!("{}.insv", parts.join("_"))))
+}
+
+/// The file to list when the user chooses `path`: the `_00_` one for a pair, the video for its
+/// small copy. A small copy alone is not a video to work on: that is an error.
+pub fn listed_file(path: &Path) -> Result<PathBuf, String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let lower = name.to_lowercase();
+    if !(lower.ends_with(".lrv") || lower.starts_with("lrv_") && lower.ends_with(".insv")) {
+        return Ok(main_file(path));
+    }
+    match original_of_small(path) {
+        // both gone: a disk not connected now
+        Some(video) if video.is_file() || !path.exists() => Ok(video),
+        _ => Err(tr!("error-small-copy-alone", name = name)),
+    }
 }
 
 pub struct Entry {
@@ -245,7 +272,8 @@ impl Library {
     /// Adds files, and the videos of folders. Those already listed are not added twice, but what
     /// has changed in them is read again; an archived video stays in the archive. Neither are the
     /// copies of listed videos (`Copies`). A file that does not exist is listed as missing.
-    /// Returns how many videos there were, new or not. An unreadable folder does not stop the others.
+    /// Returns how many videos there were, new or not. An unreadable folder, or a small copy without
+    /// its video, does not stop the others.
     pub fn add(&mut self, paths: &[PathBuf]) -> Result<usize, String> {
         let (mut videos, mut changed, mut first_error) = (0, false, None);
         let mut to_compare = Vec::new();
@@ -258,7 +286,10 @@ impl Library {
                     Files::new()
                 })
             } else {
-                one_video(&path)
+                one_video(&path).unwrap_or_else(|e| {
+                    first_error.get_or_insert(e);
+                    Files::new()
+                })
             };
             for entry in make_entries(files) {
                 videos += 1;
@@ -440,7 +471,7 @@ impl Library {
     /// The missing video `old` is now the file `new`. The other videos gone from its folder are
     /// looked for beside `new`: often the whole folder was moved. Returns the old and new paths.
     pub fn relocate(&mut self, old: &Path, new: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-        let mut moved = vec![(old.to_path_buf(), main_file(new))];
+        let mut moved = vec![(old.to_path_buf(), listed_file(new)?)];
         if let (Some(from), Some(to)) = (old.parent(), new.parent()) {
             let beside = |e: &Entry| (e.path.clone(), to.join(e.path.file_name().unwrap_or_default()));
             let others = self.entries.iter().filter(|e| e.path != old && e.path.parent() == Some(from) && !e.path.is_file());
@@ -566,14 +597,15 @@ fn video_files(folder: &Path) -> std::io::Result<Files> {
     Ok(files)
 }
 
-/// The files of the video that `path` stands for: two for a pair. Nothing if it is not a video.
-fn one_video(path: &Path) -> Files {
+/// The files of the video that `path` stands for (`listed_file`): two for a pair. Nothing if it
+/// is not a video.
+fn one_video(path: &Path) -> Result<Files, String> {
     if !path.extension().is_some_and(|e| VIDEOS.iter().any(|v| e.eq_ignore_ascii_case(v))) {
-        return Files::new();
+        return Ok(Files::new());
     }
-    let main = main_file(path);
+    let main = listed_file(path)?;
     let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-    partner(&main).into_iter().chain([main]).map(|p| (p.clone(), size(&p))).collect()
+    Ok(partner(&main).into_iter().chain([main]).map(|p| (p.clone(), size(&p))).collect())
 }
 
 /// The entries of the list, sorted by name.
@@ -910,6 +942,42 @@ mod test_folder {
         assert_eq!(l.add(std::slice::from_ref(&february)), Ok(1));
         assert_eq!(l.entries.len(), 4);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A small copy chosen by itself gives its video, once; without the video it does not go in.
+    #[test]
+    fn small_copies_are_never_listed() {
+        let root = test_folder("small");
+        let write = |name: &str| {
+            let p = root.join(name);
+            std::fs::write(&p, name).unwrap();
+            p
+        };
+        let x2 = (write("LRV_20250304_153759_01_011.insv"), write("VID_20250304_153759_00_011.insv"));
+        let x3 = (write("LRV_20250304_162000_11_015.lrv"), write("VID_20250304_162000_00_015.insv"));
+        write("VID_20250304_162000_10_015.insv");
+        let alone = [write("LRV_20250304_170000_01_016.insv"), write("LRV_other.lrv")];
+
+        let mut l = Library::new(Order::OldestFirst, || {});
+        assert_eq!(l.add(&[x2.0.clone(), x3.0.clone()]), Ok(2));
+        assert_eq!(l.entries.iter().map(|e| e.path.clone()).collect::<Vec<_>>(), [x2.1.clone(), x3.1.clone()]);
+        assert_eq!(l.entries[1].files.len(), 2);
+        // archived, then the whole folder and the small copy again: still one row, in its place
+        l.set_archived(&x2.1, true);
+        assert_eq!(l.add(std::slice::from_ref(&root)), Ok(2));
+        assert_eq!(l.add(std::slice::from_ref(&x2.0)), Ok(1));
+        assert_eq!((l.entries.len(), l.part(true).count()), (2, 1));
+        // alone: left out, but the others go in
+        l.empty();
+        assert!(l.add(&[alone[0].clone(), alone[1].clone(), x3.0.clone()]).is_err());
+        assert_eq!(l.entries.len(), 2);
+        // a video that was moved is not found in a small copy
+        assert!(l.relocate(&x3.1, &alone[0]).is_err());
+        assert_eq!(l.entries.len(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
+        // the disk is away: the row waits for the video
+        assert_eq!(l.add(std::slice::from_ref(&x2.0)), Ok(1));
+        assert_eq!((l.entries.len(), l.entries[l.index_of(&x2.1).unwrap()].missing), (2, true));
     }
 
     /// The archive: apart from the others, kept when the list is emptied or a folder added again.

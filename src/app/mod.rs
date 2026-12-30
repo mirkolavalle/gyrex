@@ -27,7 +27,7 @@ use crate::gpu::view360;
 use crate::import;
 use crate::marks::Change;
 use crate::media::hwdecode::Card;
-use crate::media::library::{Library, Order};
+use crate::media::library::{Library, Order, listed_file};
 use crate::media::list_order::Sorting;
 use crate::playback::Playback;
 use crate::settings::Settings;
@@ -238,7 +238,8 @@ impl Gyrex {
             self.add_to_list(&listed, ctx);
         }
         if let Some(l) = &mut self.library {
-            archived.iter().for_each(|p| l.set_archived(p, true));
+            // up to version 0.4.0 a small copy could be listed: its video takes its place
+            archived.iter().filter_map(|p| listed_file(p).ok()).for_each(|p| l.set_archived(&p, true));
             l.reveal = None;
         }
         if reopen
@@ -356,9 +357,15 @@ impl Gyrex {
 
     fn open(&mut self, path: &Path, ctx: &egui::Context, frame: &eframe::Frame) {
         let Some(rs) = frame.wgpu_render_state() else { return };
-        // the `_10_` file of a 5.7K pair opens the pair (through its `_00_` file)
+        // the `_10_` file of a 5.7K pair opens the pair (through its `_00_` file), a small copy its video
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        let main = crate::media::library::main_file(&path);
+        let main = match listed_file(&path) {
+            Ok(main) => main,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
         let path = main.as_path();
         if !path.exists() {
             if let Some(l) = &mut self.library {
