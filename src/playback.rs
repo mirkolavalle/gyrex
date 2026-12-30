@@ -882,6 +882,7 @@ mod test {
             dynamic_seam: true,
             color: Default::default(),
             output,
+            light: false,
         };
         let exporter = Exporter::start(vec![job], rs.device.clone(), rs.queue.clone(), || {}).unwrap();
         let outcome = loop {

@@ -231,6 +231,7 @@ impl ExportWindow {
             dynamic_seam: self.dynamic_seam,
             color: self.color,
             output,
+            light: false,
         };
         self.files().into_iter().map(job).collect()
     }

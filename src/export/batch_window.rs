@@ -42,6 +42,7 @@ impl Default for BatchWindow {
         let choices = Choices {
             folder: None,
             original_size: true,
+            light: false,
             codec: Codec::H265,
             quality: Quality::High,
             engine: Engine::Cpu,
@@ -192,6 +193,9 @@ impl BatchWindow {
             })
             .response
             .on_hover_text(if c.original_size { tr!("batch-original-hint") } else { tr!("batch-smaller-hint") });
+            ui.end_row();
+            ui.label("");
+            checkbox(ui, &mut c.light, tr!("batch-light")).on_hover_text(tr!("batch-light-hint"));
             ui.end_row();
 
             codec_row(ui, &mut c.codec, false);

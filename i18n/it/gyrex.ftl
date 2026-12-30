@@ -346,6 +346,9 @@ batch-beside = Accanto a ogni video
 batch-original = Originale (quella di ogni video)
 batch-original-hint = la stessa grandezza di ogni video: 5760×2880 da un 5.7K, 7680×3840 da un 8K
 batch-smaller-hint = o la grandezza del video, se è più piccola
+# The next two are to be translated
+batch-light = Also a light copy (1920×960)
+batch-light-hint = a small file beside the other, NAME_360_light.mp4, to look through the videos and choose the shots: H.264, medium quality. Both are made in one go.
 batch-wide-h265 = Oltre i 4096 pixel di larghezza la scheda video ha bisogno di H.265: per quei video si usa quello.
 batch-redo = Esporta di nuovo i video già fatti
 batch-redo-hint = altrimenti un video si salta se il suo file c'è già, fatto da Gyrex con la stessa stabilizzazione, lungo come il video e non più piccolo. I file non fatti da Gyrex non si sostituiscono mai.

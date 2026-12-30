@@ -15,6 +15,7 @@ mod batch;
 mod batch_window;
 mod footer;
 mod job;
+mod light;
 mod pipeline;
 mod preview;
 mod settings;
@@ -249,6 +250,8 @@ pub struct Job {
     pub dynamic_seam: bool,
     pub color: crate::color::ColorAdjust,
     pub output: PathBuf,
+    /// Also its light copy, made from the same frames (360 only).
+    pub light: bool,
 }
 
 impl Job {
@@ -507,6 +510,7 @@ mod tests {
                 dynamic_seam: true,
                 color,
                 output: out.join(format!("{stem}_{name}.mp4")),
+                light: false,
             };
             let start = std::time::Instant::now();
             let saved = save_test_frames(&job, &device, &queue).unwrap();
@@ -533,6 +537,7 @@ mod tests {
             dynamic_seam: false,
             color: Default::default(),
             output: PathBuf::new(),
+            light: false,
         };
         assert_eq!(job.framing_at(1.0).yaw, 10.0);
         job.keyframes = Some(Keyframes::from_vec(vec![kf(0.0, 0.0), kf(2.0, 90.0)]));
