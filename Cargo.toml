@@ -1,6 +1,6 @@
 [package]
 name = "gyrex"
-version = "0.4.2-dev"
+version = "0.5.0-dev"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "360 video player and exporter for Insta360 cameras"

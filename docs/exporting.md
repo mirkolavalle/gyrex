@@ -110,15 +110,11 @@ all; the ranges and the keyframes are ignored, and each video keeps its own [col
 - **Resolution**: **Original** is as large as each video, for example 5760×2880 from a 5.7K one; with **4K** the larger
   videos become 3840×1920. **Fast** always uses H.265 for the files wider than 4096 pixels, as
   [for a single video](#the-options).
-- **Also a light copy (1920×960)**: beside each `NAME_360.mp4`, a small `NAME_360_light.mp4` to look through the
-  videos and choose the shots, always in H.264 at medium quality. Each video is decoded and stitched only once for
-  both files.
 - **Already done**: a video is skipped if its `NAME_360.mp4` is already there, made by Gyrex with the same
   stabilization and the same length as the video, and not smaller than what you ask for; otherwise it is exported
-  again. With the light copy both files must be there: if only that one is missing, only that one is made. So after
-  stopping an export you can start it again: only the videos not finished are exported, from their start. After
-  changing the colors or the other options, tick **Export again the videos already done**. Files not made by Gyrex
-  are never replaced.
+  again. So after stopping an export you can start it again: only the videos not finished are exported, from their
+  start. After changing the colors or the other options, tick **Export again the videos already done**. Files not made
+  by Gyrex are never replaced.
 - **If a video fails**, the export goes on with the next one. At the end the failed ones are at the top of the list,
   each with the reason. If its disk goes away, Gyrex goes on with the videos on other disks, then waits
   for it to come back, however long it takes, and starts that video again; after three attempts it counts as failed.
