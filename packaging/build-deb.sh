@@ -3,8 +3,7 @@
 #
 #   packaging/build-deb.sh
 #
-# The package needs the FFmpeg version of the system it is built on, which is in its name except for
-# Ubuntu 24.04. To build it for another system: packaging/build-container.sh
+# The package needs the FFmpeg version of the system it is built on, which is in its name. To build it for another system: packaging/build-container.sh
 # While the version in Cargo.toml ends with -dev the package is not to be published: it goes in
 # target/package/dev with date and time in its version, which comes before the final one
 # (0.3.0~dev20270131.0930 < 0.3.0), so each package installs over the previous one.
@@ -34,7 +33,7 @@ rm -f "$out"/gyrex_*.deb "$out/SHA256SUMS"
 revision=$(. /etc/os-release
     case $ID$VERSION_ID in
         debian*) echo "1+deb$VERSION_ID" ;;
-        ubuntu26.04) echo "1+ubuntu$VERSION_ID" ;;
+        ubuntu*) echo "1+ubuntu$VERSION_ID" ;;
         *) echo 1 ;;
     esac)
 case $version in
