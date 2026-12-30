@@ -126,6 +126,11 @@ impl ExportWindow {
         self.exporter.is_some()
     }
 
+    /// Like `is_running`, but false as soon as the export is over, even while nothing is drawn.
+    pub fn is_working(&self) -> bool {
+        self.exporter.as_ref().is_some_and(|e| e.progress().outcome.is_none())
+    }
+
     /// Opens the window for `source`, to export `what`. Format, shape, codec and quality stay as
     /// last chosen, the 360 video starts from 4K; the rest is taken from the player.
     pub fn open_for(&mut self, source: Source, what: What) {

@@ -118,6 +118,10 @@ pub struct Gyrex {
     batch: export::BatchWindow,
     /// "Remove all keyframes…" was chosen: asking for confirmation.
     confirm_clear_keyframes: bool,
+    /// Quitting was asked during an export or a copy: asking for confirmation.
+    confirm_quit: bool,
+    /// The answer was yes.
+    quit: bool,
     /// Photos of the camera models and the Camera information window.
     camera_photos: camera_info::CameraPhotos,
     /// Help → About Gyrex… window.
@@ -163,6 +167,8 @@ impl Gyrex {
             export: Default::default(),
             batch: Default::default(),
             confirm_clear_keyframes: false,
+            confirm_quit: false,
+            quit: false,
             camera_photos: Default::default(),
             about: Default::default(),
             follow: None,
@@ -539,8 +545,44 @@ impl Gyrex {
         }
     }
 
+    /// Quitting stops an export or a copy from the camera: it asks first, as closing their windows does.
+    fn quit_window(&mut self, ctx: &egui::Context) {
+        let (exporting, copying) = (self.is_exporting(), self.import.is_copying());
+        // they may end while it asks
+        self.confirm_quit &= exporting || copying;
+        if !self.confirm_quit {
+            return;
+        }
+        egui::Window::new(tr!("menu-file-quit"))
+            .id(egui::Id::unique("quit"))
+            .order(egui::Order::Foreground)
+            .collapsible(false)
+            .resizable(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
+            .show(ctx, |ui| {
+                if exporting {
+                    ui.colored_label(crate::theme::colors().warning, tr!("export-stop-question"));
+                }
+                if copying {
+                    ui.colored_label(crate::theme::colors().warning, tr!("import-stop-question"));
+                }
+                ui.horizontal(|ui| {
+                    if ui.button(tr!("common-yes-stop")).clicked() {
+                        self.quit = true;
+                        self.confirm_quit = false;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    if ui.button(tr!("common-no")).clicked() {
+                        self.confirm_quit = false;
+                    }
+                });
+            });
+    }
+
     /// The windows over the main one, those that are open.
     fn windows(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        self.quit_window(ctx);
         self.settings_window(ctx);
         self.color_window(ctx);
         self.camera_window(ctx);
@@ -569,6 +611,18 @@ impl Gyrex {
 }
 
 impl eframe::App for Gyrex {
+    /// Unlike `ui`, called also while the window is minimized: there too quitting must ask.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let working = self.export.is_working() || self.batch.is_running() || self.import.is_copying();
+        if working && !self.quit && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            // the question must be seen
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.confirm_quit = true;
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.maximize.update(&ctx);

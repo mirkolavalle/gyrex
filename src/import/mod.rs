@@ -135,6 +135,10 @@ pub struct PlayerState {
 }
 
 impl ImportWindow {
+    pub fn is_copying(&self) -> bool {
+        self.copier.as_ref().is_some_and(|c| c.progress().outcome.is_none())
+    }
+
     /// Shows the window; source chosen by hand and destination are read from and written to `settings`.
     pub fn show(
         &mut self,
