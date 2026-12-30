@@ -1,30 +1,33 @@
-**New in 0.4.1**
+**New in 0.5.0**
 
-- **New icon**, also on the start screen.
-- **The camera's small copies (`LRV_…`) no longer end up in the list.** Choosing one by itself added it as if it were another video, so the same recording showed up twice, once in low resolution. Now Gyrex opens the original video beside it, and corrects the lists saved before.
-- **Export**: no more "already exists" warning about the files that were just exported.
+Thanks to @pbringuier, who wrote the light copies, and found and fixed the two problems below!
 
-**Ubuntu 24.04, Linux Mint 22** (x86_64): download `gyrex_0.4.1-1_amd64.deb` and, from the folder where you saved it, run
+- **Also a light copy (1920×960)** when you export all the videos in 360°: beside each video a small `NAME_360_light.mp4`, to look through the videos and choose the shots. Each video is decoded and stitched only once for both files (#7).
+- **Changing the size of the window during an export** could close Gyrex. Now the export goes on (#5).
+- **Opening a video no longer lets out a bit of its sound** before you press Play (#6).
+- The package for Ubuntu 24.04 now has the system in its name, like the others.
 
-    sudo apt install ./gyrex_0.4.1-1_amd64.deb
+**Ubuntu 24.04, Linux Mint 22** (x86_64): download `gyrex_0.5.0-1+ubuntu24.04_amd64.deb` and, from the folder where you saved it, run
+
+    sudo apt install ./gyrex_0.5.0-1+ubuntu24.04_amd64.deb
 
 **Ubuntu 26.04** (x86_64): it has a package of its own
 
-    sudo apt install ./gyrex_0.4.1-1+ubuntu26.04_amd64.deb
+    sudo apt install ./gyrex_0.5.0-1+ubuntu26.04_amd64.deb
 
 **Debian 13** (x86_64): it has a package of its own
 
-    sudo apt install ./gyrex_0.4.1-1+deb13_amd64.deb
+    sudo apt install ./gyrex_0.5.0-1+deb13_amd64.deb
 
 **Fedora 45** (x86_64): the first command enables the *free* repository of RPM Fusion, needed for the video formats of these cameras; skip it if you already have it
 
     sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-    sudo dnf install ./gyrex-0.4.1-1.fc45.x86_64.rpm
+    sudo dnf install ./gyrex-0.5.0-1.fc45.x86_64.rpm
 
 **Other recent distributions** (x86_64, glibc 2.39 or newer): download the AppImage and run
 
-    chmod +x gyrex-0.4.1-x86_64.AppImage
-    ./gyrex-0.4.1-x86_64.AppImage
+    chmod +x gyrex-0.5.0-x86_64.AppImage
+    ./gyrex-0.5.0-x86_64.AppImage
 
 Works on X11 and Wayland; KDE Plasma on Wayland has not been tried yet. This is an early version: please report problems in Issues.
 

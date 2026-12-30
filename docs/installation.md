@@ -28,15 +28,15 @@ Everything is on the [latest release](https://github.com/mirkolavalle/gyrex/rele
 
 | File | For |
 |---|---|
-| `gyrex_0.4.1-1_amd64.deb` | Ubuntu 24.04, Linux Mint 22 and others based on Ubuntu 24.04 |
-| `gyrex_0.4.1-1+ubuntu26.04_amd64.deb` | Ubuntu 26.04 and others based on it |
-| `gyrex_0.4.1-1+deb13_amd64.deb` | Debian 13 and others based on it |
-| `gyrex-0.4.1-1.fc45.x86_64.rpm` | Fedora 45 |
-| `gyrex-0.4.1-x86_64.AppImage` | any other distribution that is recent enough, such as Arch Linux |
+| `gyrex_0.5.0-1+ubuntu24.04_amd64.deb` | Ubuntu 24.04, Linux Mint 22 and others based on Ubuntu 24.04 |
+| `gyrex_0.5.0-1+ubuntu26.04_amd64.deb` | Ubuntu 26.04 and others based on it |
+| `gyrex_0.5.0-1+deb13_amd64.deb` | Debian 13 and others based on it |
+| `gyrex-0.5.0-1.fc45.x86_64.rpm` | Fedora 45 |
+| `gyrex-0.5.0-x86_64.AppImage` | any other distribution that is recent enough, such as Arch Linux |
 | `SHA256SUMS` | [checking the download](#checking-the-download), optional |
-| `gyrex-0.4.1-x86_64.AppImage.zsync` | used by programs that update AppImages; you do not need to download it |
+| `gyrex-0.5.0-x86_64.AppImage.zsync` | used by programs that update AppImages; you do not need to download it |
 
-The commands on this page use version 0.4.1: with a newer one, change the number.
+The commands on this page use version 0.5.0: with a newer one, change the number.
 
 They all do the same things. The `.deb` and `.rpm` packages are much smaller (6 or 7 MB instead of
 100) because they use the libraries of your system, and they add Gyrex to the applications menu. The
@@ -51,19 +51,19 @@ the folder where you saved it.
 **Ubuntu 24.04, Linux Mint 22**
 
 ```sh
-sudo apt install ./gyrex_0.4.1-1_amd64.deb
+sudo apt install ./gyrex_0.5.0-1+ubuntu24.04_amd64.deb
 ```
 
 **Ubuntu 26.04**
 
 ```sh
-sudo apt install ./gyrex_0.4.1-1+ubuntu26.04_amd64.deb
+sudo apt install ./gyrex_0.5.0-1+ubuntu26.04_amd64.deb
 ```
 
 **Debian 13**
 
 ```sh
-sudo apt install ./gyrex_0.4.1-1+deb13_amd64.deb
+sudo apt install ./gyrex_0.5.0-1+deb13_amd64.deb
 ```
 
 The `./` matters: without it, `apt` looks for a package with that name online. `apt` also downloads the
@@ -102,8 +102,8 @@ If you usually install with `--no-install-recommends`, add the ones you need you
 ### If something goes wrong
 
 - **Some dependencies cannot be installed, such as `libavcodec60`, `libavcodec61` or `libavcodec62`.**
-  The package is for another system. The file name should have `+ubuntu26.04` on Ubuntu 26.04, `+deb13`
-  on Debian 13, and neither on Ubuntu 24.04 and Linux Mint 22. On any other system use the AppImage. On
+  The package is for another system. The file name should have `+ubuntu24.04` on Ubuntu 24.04 and Linux
+  Mint 22, `+ubuntu26.04` on Ubuntu 26.04 and `+deb13` on Debian 13. On any other system use the AppImage. On
   Ubuntu the *universe* repository, where FFmpeg is, may also be turned off:
   `sudo add-apt-repository universe` turns it on.
 - **You moved from Ubuntu 24.04 to 26.04.** Install the package for 26.04: the old one asks for an FFmpeg
@@ -127,7 +127,7 @@ sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-releas
 Then, from the folder where you saved the package:
 
 ```sh
-sudo dnf install ./gyrex-0.4.1-1.fc45.x86_64.rpm
+sudo dnf install ./gyrex-0.5.0-1.fc45.x86_64.rpm
 ```
 
 `dnf` downloads the libraries that are missing. Start **Gyrex** from the applications menu, or
@@ -147,14 +147,14 @@ a computer with Fedora.
 It is a single file, with nothing to install. Make it executable once, then start it:
 
 ```sh
-chmod +x gyrex-0.4.1-x86_64.AppImage
-./gyrex-0.4.1-x86_64.AppImage
+chmod +x gyrex-0.5.0-x86_64.AppImage
+./gyrex-0.5.0-x86_64.AppImage
 ```
 
 To open a video or a folder directly, add its path:
 
 ```sh
-./gyrex-0.4.1-x86_64.AppImage ~/Videos/VID_example.insv
+./gyrex-0.5.0-x86_64.AppImage ~/Videos/VID_example.insv
 ```
 
 - **Update:** download the new file and delete the old one. The file also contains the information that
@@ -208,7 +208,7 @@ tried in the same way, by playing a video.
   package, or do without:
 
   ```sh
-  ./gyrex-0.4.1-x86_64.AppImage --appimage-extract-and-run
+  ./gyrex-0.5.0-x86_64.AppImage --appimage-extract-and-run
   ```
 
   This unpacks it into a temporary folder every time, so it takes a little longer to start.
@@ -373,7 +373,7 @@ sudo dnf install ./target/package/rpm/gyrex-*.rpm
 ```
 
 The package is tied to the FFmpeg version of the system that built it, which is why there are several. To
-build one for another system use `packaging/build-container.sh` with `ubuntu26.04`, `debian13` or
+build one for another system use `packaging/build-container.sh` with `ubuntu24.04`, `ubuntu26.04`, `debian13` or
 `fedora45`: it needs Docker, and leaves the package in `target/`, for example in
 `target/fedora45/package`.
 

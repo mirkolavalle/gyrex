@@ -2,7 +2,7 @@
 # Builds the package for another system in a container, with its checksum, in
 # target/SYSTEM/package.
 #
-#   packaging/build-container.sh debian13|ubuntu26.04|fedora45
+#   packaging/build-container.sh ubuntu24.04|ubuntu26.04|debian13|fedora45
 #
 # Needs docker and, for the .deb packages, cargo-deb: cargo install cargo-deb
 set -euo pipefail
@@ -11,6 +11,7 @@ repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo"
 tools=()
 case ${1:-} in
+    ubuntu24.04) image=ubuntu:24.04 ;;
     debian13) image=debian:13 ;;
     ubuntu26.04) image=ubuntu:26.04 ;;
     fedora45) image=fedora:45 ;;
