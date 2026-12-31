@@ -60,6 +60,8 @@ fn main() -> eframe::Result {
             theme::apply(&cc.egui_ctx, settings.theme);
             let rs = cc.wgpu_render_state.as_ref().ok_or("wgpu not available")?;
             view360::init(rs);
+            let ctx = cc.egui_ctx.clone();
+            system::on_termination(move || ctx.send_viewport_cmd(egui::ViewportCommand::Close));
             Ok(Box::new(app::Gyrex::new(settings, open_at_start)))
         }),
     );

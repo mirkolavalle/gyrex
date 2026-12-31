@@ -269,15 +269,15 @@ impl Playback {
     }
 
     /// After `rest`: ready to play again from the same frame.
-    pub fn wake(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> Result<(), String> {
+    pub fn wake(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> Result<bool, String> {
         // at the end of the video Play starts again from the beginning, with a new decoder
         if !std::mem::take(&mut self.resting) || self.finished {
-            return Ok(());
+            return Ok(false);
         }
         let free_view = self.free_view;
         let result = self.seek(self.position, ctx, rs);
         self.free_view = free_view;
-        result
+        result.map(|()| true)
     }
 
     /// Keeps for the player the memory of its decoder, while it is closed and opened again.

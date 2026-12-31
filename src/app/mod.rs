@@ -405,9 +405,8 @@ impl Gyrex {
     /// Jumps to second `t`.
     fn seek(&mut self, t: f64, ctx: &egui::Context, frame: &eframe::Frame) {
         let (Some(v), Some(rs)) = (&mut self.video, frame.wgpu_render_state()) else { return };
-        if let Err(e) = v.seek(t, ctx, rs) {
-            self.error = Some(e);
-        }
+        // it plays: an error of before, a disk that was away, is over
+        self.error = v.seek(t, ctx, rs).err();
     }
 
     /// Confirmation of "Remove all keyframes…".
@@ -599,9 +598,12 @@ impl Gyrex {
         // it rests during an export
         if !self.is_exporting()
             && let (Some(v), Some(rs)) = (&mut self.video, rs)
-            && let Err(e) = v.wake(ctx, rs)
         {
-            self.error = Some(e);
+            match v.wake(ctx, rs) {
+                Ok(true) => self.error = None,
+                Ok(false) => {}
+                Err(e) => self.error = Some(e),
+            }
         }
     }
 
@@ -614,6 +616,7 @@ impl eframe::App for Gyrex {
     /// Unlike `ui`, called also while the window is minimized: there too quitting must ask.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let working = self.export.is_working() || self.batch.is_running() || self.import.is_copying();
+        self.quit |= crate::system::is_terminating();
         if working && !self.quit && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             // the question must be seen

@@ -59,6 +59,8 @@ Gyrex never changes your original videos: whatever you see here, they are safe.
 - **A notice says that a card does not decode the video well.** Gyrex compares the first image with the one the
   processor gets, and leaves a card that damages it, or gives an error, for another one or for the processor. A newer
   driver may solve it.
+- **A notice says that a card has little free memory.** The video plays, but another card or the processor decodes it.
+  Close the other programs that use that card, then open the video again.
 - **A notice says that the image is reduced.** The frames have to be copied through the computer's memory, and at full
   size they would not arrive in time. Only the player shows them smaller: exports keep the full resolution. If the
   notice names another card, choose it in the [settings](settings.md#graphics-card) to see the video in full.
@@ -126,7 +128,7 @@ gyrex
 or, with the AppImage, from the folder where it is:
 
 ```sh
-./gyrex-0.5.0-x86_64.AppImage
+./gyrex-0.5.1-x86_64.AppImage
 ```
 
 Some messages are harmless. These are the useful ones:

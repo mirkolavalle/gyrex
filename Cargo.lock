@@ -1201,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "gyrex"
-version = "0.5.1-dev"
+version = "0.5.1"
 dependencies = [
  "ash",
  "cpal",

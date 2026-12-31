@@ -501,16 +501,19 @@ impl ImportWindow {
 
     /// Videos of the source, newest first, with a checkbox each; summary and Import button.
     fn video_list(&mut self, ui: &mut egui::Ui, destination: Option<&Path>) {
-        if let Some((_, Err(e))) = &self.list {
-            ui.colored_label(crate::theme::colors().error, e);
-            return;
-        }
         let total = self.entries().len();
-        if self.source.is_none() {
-            return;
-        }
         if total == 0 {
-            ui.colored_label(crate::theme::colors().warning, tr!("import-no-videos"));
+            if let Some((_, Err(e))) = &self.list {
+                ui.colored_label(crate::theme::colors().error, e);
+            } else if self.source.is_some() {
+                ui.colored_label(crate::theme::colors().warning, tr!("import-no-videos"));
+            }
+            // a camera unplugged during the copy: how it is going, or why it stopped, must be seen
+            if self.copier.is_some() {
+                self.footer(ui, destination);
+            } else {
+                self.outcome(ui);
+            }
             return;
         }
 
@@ -665,6 +668,11 @@ impl ImportWindow {
                 }
             });
         });
+        self.outcome(ui);
+    }
+
+    /// How the last copy went, or why it could not start.
+    fn outcome(&mut self, ui: &mut egui::Ui) {
         if let Some(e) = &self.copy_error {
             ui.colored_label(crate::theme::colors().error, e);
         }

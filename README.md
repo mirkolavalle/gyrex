@@ -8,7 +8,7 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.5.0), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.5.1), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
@@ -96,19 +96,19 @@ Download the file for your system and, from the folder where you saved it, run i
 **Ubuntu 24.04, Linux Mint 22**
 
 ```sh
-sudo apt install ./gyrex_0.5.0-1+ubuntu24.04_amd64.deb
+sudo apt install ./gyrex_0.5.1-1+ubuntu24.04_amd64.deb
 ```
 
 **Ubuntu 26.04**
 
 ```sh
-sudo apt install ./gyrex_0.5.0-1+ubuntu26.04_amd64.deb
+sudo apt install ./gyrex_0.5.1-1+ubuntu26.04_amd64.deb
 ```
 
 **Debian 13**
 
 ```sh
-sudo apt install ./gyrex_0.5.0-1+deb13_amd64.deb
+sudo apt install ./gyrex_0.5.1-1+deb13_amd64.deb
 ```
 
 **Fedora 45**
@@ -128,7 +128,7 @@ sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-releas
 Then install Gyrex:
 
 ```sh
-sudo dnf install ./gyrex-0.5.0-1.fc45.x86_64.rpm
+sudo dnf install ./gyrex-0.5.1-1.fc45.x86_64.rpm
 ```
 
 If `dnf` says `nothing provides libavcodec-freeworld`, RPM Fusion is not enabled yet: run the first command.
@@ -138,8 +138,8 @@ If `dnf` says `nothing provides libavcodec-freeworld`, RPM Fusion is not enabled
 **Other distributions as recent as Ubuntu 24.04** (glibc 2.39 or newer): download the AppImage and run
 
 ```sh
-chmod +x gyrex-0.5.0-x86_64.AppImage
-./gyrex-0.5.0-x86_64.AppImage
+chmod +x gyrex-0.5.1-x86_64.AppImage
+./gyrex-0.5.1-x86_64.AppImage
 ```
 
 FFmpeg is inside. The few libraries it takes from the system are already there on most desktops. If one
