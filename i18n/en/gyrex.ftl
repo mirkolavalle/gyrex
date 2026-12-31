@@ -116,6 +116,8 @@ welcome-no-video = No video selected
 
 ## Player
 
+player-back = Back 5 seconds (left arrow)
+player-forward = Forward 5 seconds (right arrow)
 player-pause = Pause (space)
 player-play = Play (space)
 player-preparing = Preparing the video…
@@ -264,6 +266,41 @@ app-paste-keyframes-question =
        *[other] There are already { $count } keyframes where you are pasting. Replace them?
     }
 app-paste-keyframes-yes = Yes, replace
+
+## Ready-made camera moves
+
+menu-framing-moves = Camera moves
+move-seconds = { $seconds } s
+move-spiral = Spiral dive
+move-spiral-hint = from the little planet down to the road, with one turn and a half
+move-bounce = Dive with a bounce
+move-bounce-hint = from the little planet down to the road: a little past it, then back
+move-from-tube = From the tube to the road
+move-from-tube-hint = from the sky in the middle of the screen to the road, with half a turn
+move-take-off = Turning take-off
+move-take-off-hint = from the road up to the little planet, turning as it goes up
+move-rolling-take-off = Rolling take-off
+move-rolling-take-off-hint = from the road up to the little planet, with a barrel roll
+move-planet-turn = Turning planet
+move-planet-turn-hint = a slow turn of the little planet
+move-planet-to-tube = From the planet to the tube
+move-planet-to-tube-hint = the world turns inside out, with the sky in the middle
+move-leap = Leap
+move-leap-hint = up to the little planet, one turn, and back down to the road
+move-full-turn = Full turn
+move-full-turn-hint = one turn around you: half way it rises and slows down
+move-roll = Barrel roll
+move-roll-hint = the view rolls all the way round
+move-added = Move added: press Play to see it. Drag its last diamond to make it slower or faster.
+move-no-room = The video ends too soon: this move needs at least { $seconds } seconds.
+move-remove = Remove the move
+move-line-hint = ready-made move: drag its last diamond to make it slower or faster, right-click to remove it
+app-move-title = Add move
+app-move-question =
+    { $count ->
+        [one] There is already a keyframe during the move. Replace it?
+       *[other] There are already { $count } keyframes during the move. Replace them?
+    }
 
 ## Camera
 

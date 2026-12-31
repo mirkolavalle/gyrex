@@ -1,9 +1,10 @@
-//! Under the video: time and volume, Play and timeline. The keys of the playback.
+//! At the bottom: tools and volume, then the timeline. The keys of the playback.
 
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::menu::{Command, command_key, item};
+use super::moves::{moves_menu, remove_text};
 use super::widgets::{menu_entries, menu_inset, panel_buttons};
 use super::{Asked, Gyrex, timeline};
 use crate::gpu::view360::View;
@@ -12,9 +13,12 @@ use crate::playback::{Playback, format_time};
 use crate::reframe::Framing;
 use crate::tr;
 
+/// Jump of the arrow keys and of the buttons next to Play, seconds.
+pub(super) const STEP: f64 = 5.0;
+
 impl Gyrex {
-    /// Bottom: a thin row with the time on the left and the audio on the right, then play/pause
-    /// next to the timeline (strip of thumbnails, the only progress bar). With a folder
+    /// Bottom: a thin row with the tools on the left and the audio on the right, then the
+    /// timeline (strip of thumbnails). With a folder
     /// open and no video yet it is there but empty, so that nothing moves when one is chosen.
     pub(super) fn bottom_panel(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         if self.video.is_none() && self.library.is_none() {
@@ -22,17 +26,18 @@ impl Gyrex {
         }
         egui::Panel::bottom("player").show(ui, |ui| {
             ui.reset_style();
+            let (top, behind) = (ui.max_rect().top(), ui.painter().add(egui::Shape::Noop));
             ui.add_space(2.0);
-            ui.horizontal(|ui| self.time_and_volume(ui, asked));
-            ui.horizontal(|ui| self.play_and_timeline(ui, asked));
+            let row = ui.horizontal(|ui| self.tools_and_volume(ui, asked)).response.rect;
+            // from side to side of the panel
+            let band = egui::Rect::from_x_y_ranges(ui.clip_rect().x_range(), top - 2.0..=row.bottom() + 4.0);
+            ui.painter().set(behind, egui::Shape::rect_filled(band, 0.0, crate::theme::colors().tools));
+            self.timeline(ui, asked);
             ui.add_space(4.0);
         });
     }
 
-    fn play_and_timeline(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
-        if play_button(ui, self.video.as_ref().map(Playback::is_playing)) {
-            asked.toggle_play = true;
-        }
+    fn timeline(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         let following = self.followed_last();
         let Some((v, duration)) = self.video.as_mut().and_then(|v| v.duration.map(|d| (v, d))) else {
             timeline::show_empty(ui);
@@ -66,46 +71,26 @@ impl Gyrex {
         if dragged_end.is_some() {
             asked.marks = dragged_end;
         }
-        // while dragging: quick preview with the keyframes; precise jump on release
-        if r.dragged()
-            && let Some(t) = at
-        {
-            self.dragging = Some(t);
-            asked.scrub_to = Some(t);
-        }
-        if (r.drag_stopped() || r.clicked())
-            && let Some(t) = at.or(self.dragging)
-        {
-            asked.seek_to = Some(t);
-            self.dragging = None;
-        }
         // right click: range commands at the clicked point
-        for (r, at) in std::iter::once((r, at)).chain(on_handles) {
+        for (r, at) in std::iter::once((r.clone(), at)).chain(on_handles) {
             if r.secondary_clicked() {
                 self.context_time = at;
             }
             let here = self.context_time;
             r.context_menu(|ui| timeline_menu(ui, v, here, &self.view, following.is_some(), self.clipboard.len(), asked));
         }
+        self.dragged_or_clicked(&r, at, asked);
     }
 
-    fn time_and_volume(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
-        match &self.video {
-            Some(v) => {
-                ui.monospace(format!("{} / {}", format_time(self.dragging.unwrap_or(v.position)), format_time(v.duration.unwrap_or(0.0))));
-                ui.add_space(16.0);
-                if self.follow_button(ui) {
-                    asked.command = Some(Command::Follow);
-                }
-                if keyframe_button(ui, self.follow.is_none()) {
-                    asked.command = Some(Command::AddKeyframe);
-                }
-                marked_ranges(ui, v, self.dragging.unwrap_or(v.position), asked);
+    fn tools_and_volume(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
+        if let Some(v) = &self.video {
+            if self.follow_button(ui) {
+                asked.command = Some(Command::Follow);
             }
-            None => {
-                let nothing = format!("{} / {}", format_time(0.0), format_time(0.0));
-                ui.weak(egui::RichText::new(nothing).monospace());
+            if keyframe_button(ui, self.follow.is_none()) {
+                asked.command = Some(Command::AddKeyframe);
             }
+            marked_ranges(ui, v, self.dragging.unwrap_or(v.position), asked);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             volume_controls(ui, &mut self.volume, &mut self.muted);
@@ -141,7 +126,7 @@ impl Gyrex {
         if let Some(v) = &self.video
             && ctx.memory(|m| m.focused().is_none())
         {
-            let step = if ctx.input(|i| i.modifiers.shift) { 30.0 } else { 5.0 };
+            let step = if ctx.input(|i| i.modifiers.shift) { 30.0 } else { STEP };
             if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
                 asked.seek_to = Some(v.position + step);
             }
@@ -175,15 +160,6 @@ impl Gyrex {
             }
         }
     }
-}
-
-/// `playing` is `None` without a video: the button is there, but disabled. `true` = clicked.
-fn play_button(ui: &mut egui::Ui, playing: Option<bool>) -> bool {
-    let (icon, hint) = if playing == Some(true) { (icons::PAUSE, tr!("player-pause")) } else { (icons::PLAY, tr!("player-play")) };
-    let button = egui::Button::new(egui::RichText::new(icon).size(24.0)).min_size(egui::vec2(48.0, timeline::BUTTON_HEIGHT));
-    let r = panel_buttons(ui, |ui| ui.add_enabled(playing.is_some(), button)).on_hover_text(hint);
-    r.surrender_focus();
-    r.clicked()
 }
 
 /// Adds a keyframe at the frame shown, like the F key. Disabled while a subject is chosen or followed:
@@ -230,6 +206,10 @@ fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &
         ui.close();
     }
     if let Some(t) = here {
+        if let Some(m) = moves_menu(ui) {
+            asked.command = Some(Command::AddMove(m, Some(t)));
+            ui.close();
+        }
         if ui.add(item(icons::CROSSHAIR, tr!("timeline-follow-from-here")).shortcut_text("T")).clicked() {
             asked.command = Some(Command::FollowFrom(t));
             ui.close();
@@ -238,7 +218,7 @@ fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &
             asked.command = Some(Command::EndFollow(t));
             ui.close();
         }
-        if v.keyframes.stretch_at(t).is_some() && ui.button(format!("{}  {}", icons::X, tr!("follow-remove"))).clicked() {
+        if v.keyframes.stretch_at(t).is_some() && ui.add(item(icons::X, remove_text(v.keyframes.is_move_at(t)))).clicked() {
             asked.command = Some(Command::RemoveFollowed(t));
             ui.close();
         }
@@ -297,13 +277,25 @@ fn volume_controls(ui: &mut egui::Ui, volume: &mut f32, muted: &mut bool) {
     r.surrender_focus();
 }
 
+/// An icon to click, centred on what is drawn of it: as a text it would sit lower than the rest of the row.
+fn small_icon(ui: &mut egui::Ui, enabled: bool, icon: &str) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let icon = ui.painter().layout_no_wrap(icon.to_owned(), egui::FontId::proportional(15.0), egui::Color32::PLACEHOLDER);
+        let size = egui::vec2(icon.size().x, ui.spacing().interact_size.y);
+        let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        let color = ui.style().interact(&r).text_color();
+        ui.painter().galley(rect.center() - icon.mesh_bounds.center().to_vec2(), icon, color);
+        r
+    })
+    .inner
+}
+
 /// Zoom of the timeline (also Ctrl+wheel on it), from right to left. Disabled without a video.
 fn timeline_zoom_buttons(ui: &mut egui::Ui, v: Option<&mut Playback>) {
     let zoomed = v.as_ref().is_some_and(|v| v.timeline_zoom.is_zoomed());
-    let small = |icon: &str| egui::Button::new(egui::RichText::new(icon).size(15.0)).frame(false);
-    let all = ui.add_enabled(zoomed, small(icons::ARROWS_OUT_LINE_HORIZONTAL)).on_hover_text(tr!("player-zoom-all"));
-    let closer = ui.add_enabled(v.is_some(), small(icons::MAGNIFYING_GLASS_PLUS)).on_hover_text(tr!("player-zoom-in"));
-    let wider = ui.add_enabled(zoomed, small(icons::MAGNIFYING_GLASS_MINUS)).on_hover_text(tr!("player-zoom-out"));
+    let all = small_icon(ui, zoomed, icons::ARROWS_OUT_LINE_HORIZONTAL).on_hover_text(tr!("player-zoom-all"));
+    let closer = small_icon(ui, v.is_some(), icons::MAGNIFYING_GLASS_PLUS).on_hover_text(tr!("player-zoom-in"));
+    let wider = small_icon(ui, zoomed, icons::MAGNIFYING_GLASS_MINUS).on_hover_text(tr!("player-zoom-out"));
     let Some(v) = v else { return };
     let (anchor, duration) = (v.position, v.duration.unwrap_or(0.0));
     if all.clicked() {

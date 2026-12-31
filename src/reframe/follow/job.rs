@@ -183,7 +183,7 @@ impl Following {
         let mut points = keyframes(&path);
         for i in 0..points.len() {
             let next = points.get(i + 1).map_or(points[i].time, |k| k.time);
-            points[i].followed = Some(Followed { stretch: self.stretch, score: self.lowest_score(points[i].time, next) });
+            points[i].followed = Some(Followed { stretch: self.stretch, score: Some(self.lowest_score(points[i].time, next)) });
         }
         keyframes_of_video.write_stretch(self.stretch, points);
         self.written = Some(until);
@@ -308,7 +308,7 @@ mod test {
         f.write(&mut all, 2.0);
         assert_eq!(times(&all), [0.5, 1.0, 2.0, 2.2, 8.0]);
         let made: Vec<Followed> = all.iter().filter_map(|k| k.followed).collect();
-        assert_eq!((made, f.written()), (vec![Followed { stretch: 7, score: 0.5 }; 2], 2.0));
+        assert_eq!((made, f.written()), (vec![Followed { stretch: 7, score: Some(0.5) }; 2], 2.0));
         all.remove_stretch(7);
         assert_eq!(all, before);
         // it was on something else for 2 s, part of them already in the path: those are taken away

@@ -11,8 +11,10 @@ mod library_panel;
 mod list_order;
 pub(crate) mod maximize;
 mod menu;
+mod moves;
 pub(crate) mod overlays;
 mod player;
+mod progress;
 mod settings_window;
 pub(crate) mod timeline;
 mod video_area;
@@ -654,6 +656,7 @@ impl eframe::App for Gyrex {
         if exporting && let Some(v) = &mut self.video {
             v.pause();
         }
+        self.progress_bar(ui, exporting, &mut asked);
         self.video_area(ui, hovering, exporting, &mut asked);
         self.playback_keys(&ctx, frame, &mut asked);
 

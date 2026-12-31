@@ -4,11 +4,13 @@ use eframe::egui::{self, IntoAtoms};
 use eframe::egui::containers::menu::SubMenuButton;
 use egui_phosphor::regular as icons;
 
+use super::moves::{moves_menu, remove_text};
 use super::{Asked, Gyrex, about_window};
 use crate::app::widgets::{checkbox, menu_bar_style, menu_entries, menu_inset};
 use crate::gpu::view360;
 use crate::insta360::stabilization::{Mode, Stabilizer};
 use crate::marks::Change;
+use crate::reframe::Move;
 use crate::tr;
 
 /// Commands of the File menu (also from shortcuts and the start screen).
@@ -35,12 +37,14 @@ pub(super) enum Command {
     PreviousKeyframe,
     NextKeyframe,
     ClearKeyframes,
+    /// A ready-made move from this second, or from the one shown.
+    AddMove(Move, Option<f64>),
     /// Follow subject (key T): choose it here; while it is followed, end here.
     Follow,
     /// The same at a second of the timeline.
     FollowFrom(f64),
     EndFollow(f64),
-    /// Removes the followed path at that second.
+    /// Removes the followed path, or the ready-made move, at that second.
     RemoveFollowed(f64),
 }
 
@@ -225,6 +229,7 @@ impl Gyrex {
     /// Framing menu: the keyframes.
     fn framing_menu(&self, ui: &mut egui::Ui, asked: &mut Asked) {
         let has_video = self.video.is_some();
+        let is_move = self.video.as_ref().is_some_and(|v| v.keyframes.is_move_at(v.position));
         let followed = self.video.as_ref().filter(|v| v.keyframes.stretch_at(v.position).is_some()).map(|v| v.position);
         let (count, here) = match &self.video {
             Some(v) => (v.keyframes.len(), v.keyframes.nearest_within(v.position, super::timeline::HERE).is_some()),
@@ -257,11 +262,14 @@ impl Gyrex {
                 asked.command = Some(Command::NextKeyframe);
             }
             ui.separator();
+            if let Some(m) = moves_menu(ui) {
+                asked.command = Some(Command::AddMove(m, None));
+            }
             let follow = if self.is_following() { tr!("menu-framing-follow-end") } else { tr!("menu-framing-follow") };
             if ui.add(item(icons::CROSSHAIR, follow).shortcut_text("T")).clicked() {
                 asked.command = Some(Command::Follow);
             }
-            if ui.add_enabled(followed.is_some(), item(icons::X, tr!("follow-remove"))).clicked() {
+            if ui.add_enabled(followed.is_some(), item(icons::X, remove_text(is_move))).clicked() {
                 asked.command = followed.map(Command::RemoveFollowed);
             }
             ui.separator();

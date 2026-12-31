@@ -36,19 +36,27 @@ struct KeyframeData {
     curve: Curve,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     followed: Option<Followed>,
+    /// The number of the ready-made move, apart from `followed`: who does not know it reads the
+    /// keyframes as set by hand.
+    #[serde(default, rename = "move", skip_serializing_if = "Option::is_none")]
+    made_by: Option<u32>,
 }
 
 impl From<&Keyframe> for KeyframeData {
     fn from(k: &Keyframe) -> Self {
         let Framing { yaw, pitch, roll, fov } = k.framing;
-        Self { time: k.time, yaw, pitch, roll, fov, curve: k.curve, followed: k.followed }
+        let (followed, made_by) = match k.followed {
+            Some(Followed { stretch, score: None }) => (None, Some(stretch)),
+            followed => (followed, None),
+        };
+        Self { time: k.time, yaw, pitch, roll, fov, curve: k.curve, followed, made_by }
     }
 }
 
 impl From<KeyframeData> for Keyframe {
     fn from(k: KeyframeData) -> Self {
         let framing = Framing { yaw: k.yaw, pitch: k.pitch, roll: k.roll, fov: k.fov };
-        Self { time: k.time, framing, curve: k.curve, followed: k.followed }
+        Self { time: k.time, framing, curve: k.curve, followed: k.followed.or(k.made_by.map(|stretch| Followed { stretch, score: None })) }
     }
 }
 
@@ -250,7 +258,7 @@ mod test {
 
         // a followed stretch, and what it had replaced
         let by_hand = k.clone();
-        let followed = Some(Followed { stretch: 0, score: 0.5 });
+        let followed = Some(Followed { stretch: 0, score: Some(0.5) });
         k.write_stretch(0, [3.0, 5.0].map(|time| Keyframe { time, followed, ..by_hand.as_slice()[0] }).to_vec());
         save_in(&folder, &video, &k).unwrap();
         let mut again = load_in(&folder, &video);

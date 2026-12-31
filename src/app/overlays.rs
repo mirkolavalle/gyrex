@@ -92,7 +92,7 @@ impl Gyrex {
         let Some(v) = &self.video else { return };
         let colors = crate::theme::colors();
         let panel_frame = egui::Frame::new()
-            .fill(colors.window.gamma_multiply(0.94))
+            .fill(colors.window)
             .stroke(egui::Stroke::new(1.0, colors.line))
             .corner_radius(colors.window_rounding)
             .inner_margin(egui::Margin::symmetric(12, 10));
@@ -144,7 +144,7 @@ impl Gyrex {
 /// A notice with its ×: `true` if that was clicked.
 pub(super) fn notice(ui: &egui::Ui, area: egui::Area, width: f32, text: String) -> bool {
     let colors = crate::theme::colors();
-    let frame = egui::Frame::new().fill(colors.window.gamma_multiply(0.94)).stroke(egui::Stroke::new(1.0, colors.line));
+    let frame = egui::Frame::new().fill(colors.window).stroke(egui::Stroke::new(1.0, colors.line));
     let frame = frame.corner_radius(colors.window_rounding).inner_margin(egui::Margin::symmetric(12, 10));
     let row = |ui: &mut egui::Ui| {
         ui.label(icons::INFO);

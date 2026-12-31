@@ -104,6 +104,8 @@ welcome-no-video = Nessun video selezionato
 
 ## Player
 
+player-back = Indietro di 5 secondi (freccia sinistra)
+player-forward = Avanti di 5 secondi (freccia destra)
 player-pause = Pausa (spazio)
 player-play = Play (spazio)
 player-preparing = Preparo il video…
@@ -236,6 +238,41 @@ app-paste-keyframes-question =
        *[other] Dove vuoi incollarli ci sono già { $count } punti chiave. Sostituirli?
     }
 app-paste-keyframes-yes = Sì, sostituisci
+
+## Ready-made camera moves
+
+menu-framing-moves = Movimenti
+move-seconds = { $seconds } s
+move-spiral = Caduta a spirale
+move-spiral-hint = dal pianetino alla strada, con un giro e mezzo
+move-bounce = Caduta con rimbalzo
+move-bounce-hint = dal pianetino alla strada: la supera di poco e torna indietro
+move-from-tube = Dal tubo alla strada
+move-from-tube-hint = dal cielo in mezzo allo schermo fino alla strada, con mezzo giro
+move-take-off = Decollo girando
+move-take-off-hint = dalla strada al pianetino, girando mentre sale
+move-rolling-take-off = Decollo con avvitamento
+move-rolling-take-off-hint = dalla strada al pianetino, con una capriola
+move-planet-turn = Pianetino che gira
+move-planet-turn-hint = un giro lento del pianetino
+move-planet-to-tube = Dal pianetino al tubo
+move-planet-to-tube-hint = il mondo si rovescia e il cielo finisce in mezzo
+move-leap = Salto
+move-leap-hint = sale al pianetino, fa un giro e torna sulla strada
+move-full-turn = Giro completo
+move-full-turn-hint = un giro intorno a te: a metà si alza e rallenta
+move-roll = Capriola
+move-roll-hint = la vista gira su se stessa
+move-added = Movimento aggiunto: premi Play per vederlo. Trascina il suo ultimo rombo per farlo più lento o più veloce.
+move-no-room = Il video finisce prima: per questo movimento servono almeno { $seconds } secondi.
+move-remove = Togli il movimento
+move-line-hint = movimento pronto: trascina l'ultimo rombo per farlo più lento o più veloce, tasto destro per toglierlo
+app-move-title = Aggiungi movimento
+app-move-question =
+    { $count ->
+        [one] Durante il movimento c'è già un punto chiave. Sostituirlo?
+       *[other] Durante il movimento ci sono già { $count } punti chiave. Sostituirli?
+    }
 
 ## Camera
 

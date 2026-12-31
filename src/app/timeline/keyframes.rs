@@ -8,6 +8,7 @@ use super::draw::Label;
 use super::{Interaction, Scale, curves};
 use crate::app::widgets::{menu_entries, menu_inset, menu_options};
 use crate::app::menu::command_key;
+use crate::app::moves::remove_text;
 use crate::playback::format_time;
 use crate::reframe::follow::Trust;
 use crate::reframe::{Curve, Keyframe, Keyframes};
@@ -17,6 +18,8 @@ use crate::tr;
 /// Half-size of a keyframe diamond (normal, under the pointer).
 const DIAMOND: f32 = 5.5;
 const DIAMOND_HOVER: f32 = 7.5;
+/// Of those half way through a ready-made move, which has many.
+const DIAMOND_INNER: f32 = 3.0;
 /// A keyframe this close (seconds, about one frame) to the position is "here": a jump to a
 /// keyframe lands on the first frame at or after its time, up to one frame later.
 pub const HERE: f64 = 0.04;
@@ -70,7 +73,7 @@ pub(super) fn edit(ui: &egui::Ui, lane: egui::Rect, scale: &Scale, keyframes: &m
         }
         if r.dragged()
             && let Some(p) = r.interact_pointer_pos()
-            && let Some(time) = keyframes.move_to(index, scale.time_at(p.x))
+            && let Some(time) = keyframes.drag(index, scale.time_at(p.x))
         {
             result.keyframes_changed = true;
             dragged = Some((time, x));
@@ -101,7 +104,7 @@ pub(super) fn edit(ui: &egui::Ui, lane: egui::Rect, scale: &Scale, keyframes: &m
     Lane { diamonds, dragged }
 }
 
-/// The line of a followed path: what its colours mean, and its menu.
+/// The line of a followed path or of a ready-made move: what it is, and its menu.
 fn followed_line(ui: &egui::Ui, lane: egui::Rect, scale: &Scale, keyframes: &Keyframes, result: &mut Interaction) {
     let r = ui.interact(lane, ui.scope_id().with("followed line"), egui::Sense::click());
     // where the menu was opened, while it stays open
@@ -113,14 +116,14 @@ fn followed_line(ui: &egui::Ui, lane: egui::Rect, scale: &Scale, keyframes: &Key
     if let Some(time) = ui.data(|d| d.get_temp::<Option<f64>>(id)).flatten() {
         r.context_menu(|ui| {
             menu_entries(ui);
-            if ui.button(tr!("follow-remove")).clicked() {
+            if ui.button(remove_text(keyframes.is_move_at(time))).clicked() {
                 result.remove_followed = Some(time);
                 ui.close();
             }
         });
     }
-    if over.is_some() {
-        r.on_hover_text_at_pointer(tr!("follow-colors"));
+    if let Some(time) = over {
+        r.on_hover_text_at_pointer(if keyframes.is_move_at(time) { tr!("move-line-hint") } else { tr!("follow-colors") });
     }
 }
 
@@ -142,7 +145,9 @@ fn menu(diamond: &egui::Response, keyframe: &Keyframe, is_last: bool) -> Option<
             action = Some(Action::Remove);
             ui.close();
         }
-        if keyframe.followed.is_some() && ui.button(tr!("follow-remove")).clicked() {
+        if let Some(made) = keyframe.followed
+            && ui.button(remove_text(made.score.is_none())).clicked()
+        {
             action = Some(Action::RemoveFollowed);
             ui.close();
         }
@@ -171,20 +176,25 @@ impl Lane {
             if xb >= lane.left() && xa <= lane.right() {
                 let points = [egui::pos2(xa, y), egui::pos2(xb, y)];
                 match (pair[0].followed, pair[1].followed) {
-                    (Some(a), Some(b)) if a.stretch == b.stretch => draw_followed(&painter, points, a.score),
+                    (Some(a), Some(b)) if a.stretch == b.stretch => draw_followed(&painter, points, color_of(&pair[0])),
                     _ => draw_segment(&painter, points, pair[0].curve),
                 }
             }
         }
         // still growing, up to the frame shown
         if let Some((a, b, score)) = followed {
-            draw_followed(&painter, [a, b].map(|t| egui::pos2(scale.x_of(t), y)), score);
+            draw_followed(&painter, [a, b].map(|t| egui::pos2(scale.x_of(t), y)), theme::colors().trust(Trust::of(score)));
         }
         for diamond in &self.diamonds {
             let Some(k) = keyframes.get(diamond.index) else { continue };
             // white (or black) = the position is on that keyframe
             let fill = if (k.time - shown).abs() <= HERE { theme::colors().keyframe_here } else { color_of(k) };
-            draw_diamond(&painter, egui::pos2(diamond.x, y), diamond.active, fill);
+            let size = match diamond.active {
+                true => DIAMOND_HOVER,
+                false if keyframes.is_inside_move(diamond.index) => DIAMOND_INNER,
+                false => DIAMOND,
+            };
+            draw_diamond(&painter, egui::pos2(diamond.x, y), size, fill);
         }
         // above the lane, like the time under the pointer
         if let Some((time, x)) = self.dragged {
@@ -195,14 +205,15 @@ impl Lane {
     }
 }
 
-/// Set by hand, or made by following a subject: then how sure it is from there to the next one.
+/// Made by following a subject: how sure it is from there to the next one. The others are all alike.
 fn color_of(k: &Keyframe) -> egui::Color32 {
-    k.followed.map_or(theme::colors().keyframe, |f| theme::colors().trust(Trust::of(f.score)))
+    let score = k.followed.and_then(|f| f.score);
+    score.map_or(theme::colors().keyframe, |s| theme::colors().trust(Trust::of(s)))
 }
 
-/// Where a subject was followed: thicker than the other segments.
-fn draw_followed(painter: &egui::Painter, points: [egui::Pos2; 2], score: f32) {
-    painter.line_segment(points, egui::Stroke::new(5.0, theme::colors().trust(Trust::of(score)).gamma_multiply(0.8)));
+/// Where a subject was followed, or a ready-made move: thicker than the other segments.
+fn draw_followed(painter: &egui::Painter, points: [egui::Pos2; 2], color: egui::Color32) {
+    painter.line_segment(points, egui::Stroke::new(5.0, color.gamma_multiply(0.8)));
 }
 
 /// Thin line between two keyframes: dashed = hard cut, brighter and thicker = continuous.
@@ -222,8 +233,7 @@ fn draw_segment(painter: &egui::Painter, points: [egui::Pos2; 2], curve: Curve) 
     }
 }
 
-fn draw_diamond(painter: &egui::Painter, center: egui::Pos2, active: bool, fill: egui::Color32) {
-    let h = if active { DIAMOND_HOVER } else { DIAMOND };
+fn draw_diamond(painter: &egui::Painter, center: egui::Pos2, h: f32, fill: egui::Color32) {
     let corners = [egui::vec2(-h, 0.0), egui::vec2(0.0, -h), egui::vec2(h, 0.0), egui::vec2(0.0, h)];
     painter.add(egui::Shape::convex_polygon(
         corners.map(|c| center + c).to_vec(),

@@ -70,7 +70,7 @@ impl Gyrex {
             return;
         }
         // these work on the keyframes, or need the whole graphics card: first those of the subject being followed
-        if matches!(command, Command::ExportRange(_) | Command::ExportRanges | Command::ExportAll | Command::ExportBatch | Command::AddKeyframe | Command::RemoveKeyframeHere | Command::PasteKeyframes(_) | Command::ClearKeyframes) {
+        if matches!(command, Command::ExportRange(_) | Command::ExportRanges | Command::ExportAll | Command::ExportBatch | Command::AddKeyframe | Command::RemoveKeyframeHere | Command::PasteKeyframes(_) | Command::AddMove(..) | Command::ClearKeyframes) {
             self.end_follow(None);
         }
         match command {
@@ -95,6 +95,7 @@ impl Gyrex {
             Command::CopyKeyframe(t) => self.copy_keyframe(t, ctx),
             Command::CopyAllKeyframes => self.copy_all_keyframes(ctx),
             Command::PasteKeyframes(t) => self.paste_keyframes(t),
+            Command::AddMove(m, t) => self.add_move(m, t, seek_to),
             Command::PreviousKeyframe => {
                 if let Some(v) = &self.video {
                     *seek_to = v.keyframes.previous_time(v.position, timeline::HERE).or(*seek_to);

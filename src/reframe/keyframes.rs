@@ -49,7 +49,7 @@ pub struct Keyframe {
     pub framing: Framing,
     /// Curve of the segment that starts here, towards the next keyframe.
     pub curve: Curve,
-    /// Made by following a subject; `None` = set by hand.
+    /// Made by following a subject or by a ready-made move; `None` = set by hand.
     pub followed: Option<Followed>,
 }
 
@@ -60,13 +60,13 @@ impl Keyframe {
     }
 }
 
-/// Where a keyframe made by following a subject comes from.
+/// Where a keyframe not set by hand comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Followed {
-    /// The number of the stretch of video in which the subject was followed.
+    /// The number of the stretch of video in which the subject was followed, or of the move.
     pub stretch: u32,
-    /// The lowest score from here to the next keyframe (see `follow::Trust`).
-    pub score: f32,
+    /// The lowest score from here to the next keyframe (see `follow::Trust`); `None` = a ready-made move.
+    pub score: Option<f32>,
 }
 
 /// Keyframes of one video, sorted by time, at least `MIN_GAP` apart.
@@ -78,7 +78,7 @@ pub struct Keyframes {
 }
 
 /// Wraps an angle to (−180, 180].
-fn wrap180(a: f64) -> f64 {
+pub(super) fn wrap180(a: f64) -> f64 {
     let w = (a + 180.0).rem_euclid(360.0) - 180.0;
     if w <= -180.0 { 180.0 } else { w }
 }
@@ -238,6 +238,15 @@ impl Keyframes {
         self.replaced.insert(stretch, out);
     }
 
+    /// How many keyframes `write_stretch` would replace, without those at the start of `points`: there the
+    /// view does not change.
+    pub fn count_replaced(&self, stretch: u32, points: &[Keyframe]) -> usize {
+        let Some(start) = points.iter().find(|k| k.curve != Curve::Cut).map(|k| k.time) else { return 0 };
+        let mut after = self.clone();
+        after.write_stretch(stretch, points.to_vec());
+        after.replaced.get(&stretch).map_or(0, |out| out.iter().filter(|k| (k.time - start).abs() >= MIN_GAP).count())
+    }
+
     /// Takes a stretch away and puts back what it had replaced.
     pub fn remove_stretch(&mut self, stretch: u32) {
         let back = self.replaced.remove(&stretch).unwrap_or_default();
@@ -319,6 +328,44 @@ impl Keyframes {
         Some(t)
     }
 
+    /// Whether the stretch at second `t` is a ready-made move.
+    pub fn is_move_at(&self, t: f64) -> bool {
+        self.stretch_at(t).is_some_and(|s| self.items.iter().any(|k| k.followed == Some(Followed { stretch: s, score: None })))
+    }
+
+    /// Whether a keyframe is neither the first nor the last of a ready-made move.
+    pub fn is_inside_move(&self, index: usize) -> bool {
+        let made = |i: usize| self.items.get(i).and_then(|k| k.followed).filter(|f| f.score.is_none());
+        made(index).is_some() && index > 0 && made(index - 1) == made(index) && made(index + 1) == made(index)
+    }
+
+    /// `move_to`, but the last keyframe of a ready-made move takes the others along: the whole move gets
+    /// slower or faster.
+    pub fn drag(&mut self, index: usize, new_time: f64) -> Option<f64> {
+        let made = self.items.get(index)?.followed;
+        let next = self.items.get(index + 1);
+        if made.is_none_or(|f| f.score.is_some()) || next.is_some_and(|k| k.followed == made) {
+            return self.move_to(index, new_time);
+        }
+        // the framing before the cut stays where it is
+        let Some(first) = self.items[..index].iter().position(|k| k.followed == made && k.curve != Curve::Cut) else {
+            return self.move_to(index, new_time);
+        };
+        let (start, end) = (self.items[first].time, self.items[index].time);
+        let shortest = self.items[first..=index].windows(2).map(|k| k[1].time - k[0].time).fold(f64::INFINITY, f64::min);
+        let low = start + (end - start) * MIN_GAP * 1.01 / shortest;
+        let high = next.map_or(f64::INFINITY, |k| k.time - MIN_GAP);
+        if low > high || !new_time.is_finite() {
+            return Some(end);
+        }
+        let new_end = new_time.clamp(low, high);
+        for k in &mut self.items[first..=index] {
+            k.time = start + (k.time - start) * (new_end - start) / (end - start);
+        }
+        self.items[index].time = new_end;
+        Some(new_end)
+    }
+
     pub fn set_curve(&mut self, index: usize, curve: Curve) {
         if let Some(k) = self.items.get_mut(index) {
             k.curve = curve;
@@ -341,15 +388,19 @@ impl Keyframes {
         let (a, b) = (&self.items[k], &self.items[k + 1]);
         let u = (t - a.time) / (b.time - a.time);
 
-        // Channels per keyframe: yaw unwrapped along the whole sequence (each step takes the
-        // shortest way, so Hermite neighbours are consistent), pitch, roll, ln(fov).
+        // Channels per keyframe: yaw and roll unwrapped along the whole sequence (each step takes the
+        // shortest way, so Hermite neighbours are consistent), pitch, ln(fov).
         let mut ch: Vec<[f64; 4]> = Vec::with_capacity(n);
-        let mut prev_yaw = 0.0;
+        let (mut prev_yaw, mut prev_roll) = (0.0, 0.0);
         for (i, x) in self.items.iter().enumerate() {
             let raw = x.framing.yaw as f64;
             let yaw = if i == 0 { raw } else { prev_yaw + wrap180(raw - prev_yaw) };
             prev_yaw = yaw;
-            ch.push([yaw, x.framing.pitch as f64, x.framing.roll as f64, (x.framing.fov as f64).ln()]);
+            // set by hand it is never more than 45°: only a ready-made move goes all the way round
+            let raw = x.framing.roll as f64;
+            let roll = if i == 0 || (raw - prev_roll).abs() <= 180.0 { raw } else { prev_roll + wrap180(raw - prev_roll) };
+            prev_roll = roll;
+            ch.push([yaw, x.framing.pitch as f64, roll, (x.framing.fov as f64).ln()]);
         }
 
         let mut v = [0.0; 4];
@@ -394,7 +445,8 @@ impl Keyframes {
                 v[j] = ch[k][j] + (ch[k + 1][j] - ch[k][j]) * s;
             }
         }
-        Some(Framing { yaw: wrap180(v[0]) as f32, pitch: v[1] as f32, roll: v[2] as f32, fov: v[3].exp() as f32 })
+        let roll = if v[2].abs() <= 180.0 { v[2] } else { wrap180(v[2]) };
+        Some(Framing { yaw: wrap180(v[0]) as f32, pitch: v[1] as f32, roll: roll as f32, fov: v[3].exp() as f32 })
     }
 }
 
@@ -440,7 +492,7 @@ mod test {
     #[test]
     fn paste_one() {
         let mut k = two(Curve::Smooth);
-        let copied = [Keyframe { time: 9.0, framing: f(90.0, 5.0, 0.0, 60.0), curve: Curve::Cut, followed: Some(Followed { stretch: 0, score: 0.5 }) }];
+        let copied = [Keyframe { time: 9.0, framing: f(90.0, 5.0, 0.0, 60.0), curve: Curve::Cut, followed: Some(Followed { stretch: 0, score: Some(0.5) }) }];
         // where there is none: a new one, as set by hand
         k.paste(&Keyframes::placed(&copied, 1.0, 10.0));
         assert_eq!(k.as_slice()[1], Keyframe { time: 1.0, followed: None, ..copied[0] });
@@ -479,7 +531,7 @@ mod test {
         for t in [2.0, 4.0, 6.0] {
             k.set(t, f(0.0, 0.0, 0.0, 100.0));
         }
-        let followed = |time| Keyframe { time, framing: f(50.0, 0.0, 0.0, 100.0), curve: Curve::Linear, followed: Some(Followed { stretch: 0, score: 0.5 }) };
+        let followed = |time| Keyframe { time, framing: f(50.0, 0.0, 0.0, 100.0), curve: Curve::Linear, followed: Some(Followed { stretch: 0, score: Some(0.5) }) };
         k.write_stretch(0, [1.0, 3.0, 5.0, 7.0].map(followed).to_vec());
         let copied = [2.5, 5.5].map(|t| Keyframe { followed: None, ..followed(t) });
         k.paste(&copied);
@@ -708,7 +760,7 @@ mod test {
     fn stretches_come_and_go() {
         let kf = |t: f64| Keyframe { time: t, framing: f(0.0, 0.0, 0.0, 90.0), curve: Curve::Smooth, followed: None };
         let made = |stretch, times: &[f64]| -> Vec<Keyframe> {
-            times.iter().map(|&t| Keyframe { followed: Some(Followed { stretch, score: 0.5 }), ..kf(t) }).collect()
+            times.iter().map(|&t| Keyframe { followed: Some(Followed { stretch, score: Some(0.5) }), ..kf(t) }).collect()
         };
         let times = |k: &Keyframes| k.iter().map(|x| x.time).collect::<Vec<_>>();
         let by_hand = Keyframes::from_vec(vec![kf(1.0), kf(3.0), kf(6.0), kf(9.0)]);

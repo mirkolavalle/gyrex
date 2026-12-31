@@ -87,8 +87,9 @@ impl Zoom {
         }
     }
 
-    /// While playing, keeps second `shown` in view ("turns the page" at the right edge).
-    pub(super) fn follow(&mut self, shown: f64, duration: f64) {
+    /// Keeps second `shown` in view ("turns the page" at the right edge): while playing, and when the bar
+    /// under the video is used.
+    pub fn follow(&mut self, shown: f64, duration: f64) {
         let (start, length) = self.window(duration);
         if self.is_zoomed() && (shown < start || shown > start + length * 0.98) {
             self.set(shown - length * 0.02, length, duration);

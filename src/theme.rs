@@ -64,9 +64,10 @@ pub struct Colors {
     /// Separators and borders.
     #[serde(deserialize_with = "hex")]
     pub line: Color32,
-    /// Between the panels of the main window: wider than the others, so quieter in the dark themes.
+    /// Between the panels of the main window: colour and thickness.
     #[serde(deserialize_with = "hex")]
     pub divider: Color32,
+    pub divider_width: f32,
     #[serde(deserialize_with = "hex")]
     pub button: Color32,
     #[serde(deserialize_with = "hex")]
@@ -114,6 +115,30 @@ pub struct Colors {
     pub check_chosen: Color32,
     #[serde(deserialize_with = "hex")]
     pub check_tick: Color32,
+    /// The bar under the video: its thickness, the size of the knob, and the colours of the whole, of
+    /// the part already played and of the knob.
+    pub progress_height: f32,
+    /// Empty space on each side of that bar.
+    pub progress_margin: f32,
+    pub progress_knob_size: f32,
+    #[serde(deserialize_with = "hex")]
+    pub progress_track: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub progress_played: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub progress_knob: Color32,
+    /// Background of the row of buttons above the timeline.
+    #[serde(deserialize_with = "hex")]
+    pub tools: Color32,
+    /// The ruler of the timeline: background, times, ticks and the marker of the position.
+    #[serde(deserialize_with = "hex")]
+    pub ruler: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub ruler_text: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub ruler_tick: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub ruler_marker: Color32,
     /// Entries of the menus: room around the text, and background under the mouse.
     pub menu_padding: [f32; 2],
     #[serde(deserialize_with = "hex")]
@@ -145,6 +170,11 @@ pub struct Colors {
     /// Timeline: bar of the whole video, strip of the thumbnails, lane of the keyframes.
     #[serde(deserialize_with = "hex")]
     pub track: Color32,
+    /// On that bar, the part shown when the timeline is zoomed in, and the same under the mouse.
+    #[serde(deserialize_with = "hex")]
+    pub track_visible: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub track_hovered: Color32,
     #[serde(deserialize_with = "hex")]
     pub strip: Color32,
     #[serde(deserialize_with = "hex")]
@@ -213,7 +243,7 @@ const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-/// Thickness of the lines between the panels.
+/// Thickness of a line between the panels under the mouse, if it can be dragged.
 const DIVIDER: f32 = 3.0;
 
 const MINT: Color32 = rgb(0x5ae1c8);
@@ -270,7 +300,7 @@ pub fn colors() -> Colors {
 /// panel, `reset_style` brings back the usual thin lines.
 pub fn divide_panels(ui: &mut egui::Ui) {
     let w = &mut ui.visuals_mut().widgets;
-    w.noninteractive.bg_stroke = Stroke::new(DIVIDER, colors().divider);
+    w.noninteractive.bg_stroke = Stroke::new(colors().divider_width, colors().divider);
     // under the mouse, for those that can be dragged
     w.hovered.fg_stroke = Stroke::new(DIVIDER, colors().start_accent);
     w.active.fg_stroke = w.hovered.fg_stroke;
@@ -397,6 +427,8 @@ mod tests {
                 ("start", c.start_weak, c.start, 4.5),
                 // shapes, not texts
                 // these have a dark outline too
+                ("times of the ruler", c.ruler_text, over(c.ruler, c.panel), 4.5),
+                ("buttons above the timeline", c.text, over(c.tools, c.panel), 4.5),
                 ("keyframes", c.keyframe, c.lane, 2.5),
                 ("followed, sure", c.trust(Trust::Sure), c.lane, 3.0),
                 ("followed, unsure", c.trust(Trust::Unsure), c.lane, 3.0),

@@ -1,4 +1,4 @@
-//! Copy and paste of the keyframes, also from one video to another.
+//! Copy and paste of the keyframes, also from one video to another; the ready-made moves are pasted too.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -10,8 +10,10 @@ use super::{Gyrex, overlays, timeline};
 use crate::reframe::{Keyframe, Keyframes};
 use crate::{theme, tr};
 
-/// How long the notices stay: that something was copied, and that something could not be pasted.
+/// How long the notices stay: that something was copied, how to use a move, and that something could not be
+/// pasted.
 const SHORT: Duration = Duration::from_secs(5);
+const MEDIUM: Duration = Duration::from_secs(8);
 const LONG: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
@@ -24,13 +26,25 @@ pub(super) struct Clipboard {
     notice: Option<(Instant, String)>,
 }
 
-/// Keyframes about to be pasted.
+/// Keyframes about to be written: pasted, or a ready-made move.
 struct Pasting {
     video: PathBuf,
     /// At their new times.
     points: Vec<Keyframe>,
     /// How many would be after the end of the video.
     left_out: usize,
+    /// The number of the stretch, for a move.
+    stretch: Option<u32>,
+}
+
+impl Pasting {
+    /// How many keyframes it replaces.
+    fn count_replaced(&self, keyframes: &Keyframes) -> usize {
+        match self.stretch {
+            Some(stretch) => keyframes.count_replaced(stretch, &self.points),
+            None => keyframes.count_under(&self.points),
+        }
+    }
 }
 
 impl Clipboard {
@@ -77,7 +91,7 @@ impl Gyrex {
         // exactly on the keyframe that is there, if any
         let t = v.keyframes.nearest_within(t, timeline::HERE).and_then(|i| v.keyframes.get(i)).map_or(t, |k| k.time);
         let points = Keyframes::placed(&self.clipboard.copied, t, v.duration.unwrap_or(f64::INFINITY));
-        let pasting = Pasting { video: v.path.clone(), left_out: self.clipboard.len() - points.len(), points };
+        let pasting = Pasting { video: v.path.clone(), left_out: self.clipboard.len() - points.len(), points, stretch: None };
         if self.clipboard.len() > 1 && v.keyframes.count_under(&pasting.points) > 0 {
             self.clipboard.waiting = Some(pasting);
         } else {
@@ -85,13 +99,35 @@ impl Gyrex {
         }
     }
 
+    /// Like `paste_keyframes`, for the keyframes of a ready-made move.
+    pub(super) fn write_move(&mut self, stretch: u32, points: Vec<Keyframe>) {
+        let Some(v) = &self.video else { return };
+        let pasting = Pasting { video: v.path.clone(), points, left_out: 0, stretch: Some(stretch) };
+        if pasting.count_replaced(&v.keyframes) > 0 {
+            self.clipboard.waiting = Some(pasting);
+        } else {
+            self.paste(pasting);
+        }
+    }
+
+    /// Something to say over the video, for a while.
+    pub(super) fn say(&mut self, text: String) {
+        self.clipboard.say(text, LONG);
+    }
+
     fn paste(&mut self, pasting: Pasting) {
         let (Some(v), Some(first)) = (&mut self.video, pasting.points.first()) else { return };
         if (first.time - v.position).abs() <= timeline::HERE {
             v.free_view = false;
         }
-        v.keyframes.paste(&pasting.points);
+        match pasting.stretch {
+            Some(stretch) => v.keyframes.write_stretch(stretch, pasting.points),
+            None => v.keyframes.paste(&pasting.points),
+        }
         v.keyframes_changed();
+        if pasting.stretch.is_some() {
+            self.clipboard.say(tr!("move-added"), MEDIUM);
+        }
         if pasting.left_out > 0 {
             self.clipboard.say(tr!("keyframes-left-out", count = pasting.left_out), LONG);
         }
@@ -101,16 +137,20 @@ impl Gyrex {
     pub(super) fn paste_window(&mut self, ctx: &egui::Context) {
         let Some(waiting) = self.clipboard.waiting.take() else { return };
         let Some(v) = self.video.as_ref().filter(|v| v.path == waiting.video) else { return };
-        let count = v.keyframes.count_under(&waiting.points);
+        let count = waiting.count_replaced(&v.keyframes);
+        let (title, question) = match waiting.stretch {
+            Some(_) => (tr!("app-move-title"), tr!("app-move-question", count = count)),
+            None => (tr!("app-paste-keyframes-title"), tr!("app-paste-keyframes-question", count = count)),
+        };
         let mut answer = None;
-        egui::Window::new(tr!("app-paste-keyframes-title"))
+        egui::Window::new(title)
             .id(egui::Id::unique("paste keyframes"))
             .collapsible(false)
             .resizable(false)
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
-                ui.colored_label(theme::colors().warning, tr!("app-paste-keyframes-question", count = count));
+                ui.colored_label(theme::colors().warning, question);
                 buttons_row(ui, |ui| {
                     if ui.button(tr!("app-paste-keyframes-yes")).clicked() {
                         answer = Some(true);

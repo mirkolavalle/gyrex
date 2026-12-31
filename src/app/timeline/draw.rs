@@ -8,34 +8,30 @@ use crate::marks::Range;
 use crate::playback::format_time;
 use crate::theme;
 
-/// Overview, strip and lane without a video: a line along the strip, where the images will be.
-pub(super) fn empty(ui: &egui::Ui, [overview, strip, lane]: [egui::Rect; 3]) {
+/// Strip and lane without a video: a line along the strip, where the images will be.
+pub(super) fn empty(ui: &egui::Ui, strip: egui::Rect, lane: egui::Rect) {
     let colors = theme::colors();
-    ui.painter().rect_filled(overview, 3.0, colors.track);
     ui.painter().rect_filled(strip, 4.0, colors.strip);
     ui.painter().rect_filled(lane, 3.0, colors.lane);
     let line = egui::Stroke::new(2.0, colors.placeholder);
     ui.painter().hline(strip.shrink(12.0).x_range(), strip.center().y, line);
 }
 
-/// The overview bar: the whole video, with the visible part, the ranges and the position.
-pub(super) fn overview(ui: &egui::Ui, rect: egui::Rect, scale: &Scale, shown: f64, ranges: &[Range]) {
+/// The overview bar: the whole video, with the visible part, the ranges and the position. `taken`: the mouse
+/// is on it.
+pub(super) fn overview(ui: &egui::Ui, rect: egui::Rect, scale: &Scale, shown: f64, ranges: &[Range], taken: bool) {
     let painter = ui.painter_at(rect);
     let x_of = |t: f64| rect.left() + (t / scale.duration) as f32 * rect.width();
-    painter.rect_filled(rect, 3.0, theme::colors().track);
+    let colors = theme::colors();
+    let rounding = rect.height() / 2.0;
+    painter.rect_filled(rect, rounding, colors.track);
+    let visible = egui::Rect::from_x_y_ranges(x_of(scale.start)..=x_of(scale.start + scale.length), rect.y_range());
+    painter.rect_filled(visible, rounding, if taken { colors.track_hovered } else { colors.track_visible });
     for r in ranges {
         let band = egui::Rect::from_x_y_ranges(x_of(r.start)..=x_of(r.end).max(x_of(r.start) + 1.0), rect.y_range());
-        painter.rect_filled(band, 0.0, theme::colors().range.gamma_multiply(0.6));
+        painter.rect_filled(band, 0.0, colors.range.gamma_multiply(0.6));
     }
-    let visible = egui::Rect::from_x_y_ranges(x_of(scale.start)..=x_of(scale.start + scale.length), rect.y_range());
-    painter.rect(
-        visible,
-        3.0,
-        egui::Color32::from_white_alpha(40),
-        egui::Stroke::new(1.0, egui::Color32::from_white_alpha(140)),
-        egui::StrokeKind::Inside,
-    );
-    painter.vline(x_of(shown), rect.y_range(), egui::Stroke::new(2.0, egui::Color32::WHITE));
+    painter.vline(x_of(shown), rect.y_range(), egui::Stroke::new(2.0, colors.ruler_marker));
 }
 
 /// One tile per thumbnail width; the missing ones are asked to the thread, from the centre.
@@ -81,16 +77,10 @@ pub(super) fn pointer(ui: &egui::Ui, scale: &Scale, response: &egui::Response) {
     }
 }
 
-/// Position marker: white line with a small triangle on top.
+/// Position marker: white line over the thumbnails; its head is on the ruler.
 pub(super) fn position(ui: &egui::Ui, scale: &Scale, shown: f64) {
-    let painter = ui.painter_at(scale.strip);
-    let (x, top) = (scale.x_of(shown), scale.strip.top());
-    painter.vline(x, scale.strip.y_range(), egui::Stroke::new(2.0, egui::Color32::WHITE));
-    painter.add(egui::Shape::convex_polygon(
-        vec![egui::pos2(x - 6.0, top), egui::pos2(x + 6.0, top), egui::pos2(x, top + 7.0)],
-        egui::Color32::WHITE,
-        egui::Stroke::NONE,
-    ));
+    let line = egui::Stroke::new(2.0, egui::Color32::WHITE);
+    ui.painter_at(scale.strip).vline(scale.x_of(shown), scale.strip.y_range(), line);
 }
 
 /// White text on a dark, translucent box.
