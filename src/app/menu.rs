@@ -1,10 +1,11 @@
 //! Menu bar (File / View / Framing / Export / Help), its commands and shortcuts.
 
-use eframe::egui;
+use eframe::egui::{self, IntoAtoms};
+use eframe::egui::containers::menu::SubMenuButton;
 use egui_phosphor::regular as icons;
 
 use super::{Asked, Gyrex, about_window};
-use crate::app::widgets::checkbox;
+use crate::app::widgets::{checkbox, menu_bar_style, menu_entries, menu_inset};
 use crate::gpu::view360;
 use crate::insta360::stabilization::{Mode, Stabilizer};
 use crate::marks::Change;
@@ -24,9 +25,13 @@ pub(super) enum Command {
     ExportBatch,
     Settings,
     Quit,
-    /// Framing menu (and keys F, comma, period).
+    /// Framing menu (and keys F, Delete, comma, period).
     AddKeyframe,
     RemoveKeyframeHere,
+    /// Ctrl+C, Ctrl+V and menus: at this second, or at the one shown.
+    CopyKeyframe(Option<f64>),
+    PasteKeyframes(Option<f64>),
+    CopyAllKeyframes,
     PreviousKeyframe,
     NextKeyframe,
     ClearKeyframes,
@@ -71,19 +76,31 @@ pub(super) fn read_shortcuts(ctx: &egui::Context) -> Option<Command> {
         }
     });
     // plain keys of the reframing (no modifiers, no widget with the focus):
-    // F = add/update a keyframe, comma / period = previous / next keyframe, T = follow a subject
+    // F = add/update a keyframe, Delete = remove it, comma / period = previous / next keyframe, T = follow a subject
     // (Shift+arrows are taken: ±30 s)
     if command.is_none() && ctx.memory(|m| m.focused().is_none()) {
+        let text_selected = ctx.plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection();
         ctx.input(|i| {
             if i.modifiers.is_none() {
                 if i.key_pressed(egui::Key::F) {
                     command = Some(Command::AddKeyframe);
+                } else if i.key_pressed(egui::Key::Delete) {
+                    command = Some(Command::RemoveKeyframeHere);
                 } else if i.key_pressed(egui::Key::Comma) {
                     command = Some(Command::PreviousKeyframe);
                 } else if i.key_pressed(egui::Key::Period) {
                     command = Some(Command::NextKeyframe);
                 } else if i.key_pressed(egui::Key::T) {
                     command = Some(Command::Follow);
+                }
+            }
+            // Ctrl+C and Ctrl+V arrive as events of their own; whatever is on the system clipboard, it is
+            // the copied keyframes that are pasted
+            for event in &i.events {
+                match event {
+                    egui::Event::Copy if !text_selected => command = Some(Command::CopyKeyframe(None)),
+                    egui::Event::Paste(_) | egui::Event::PasteImage(_) => command = Some(Command::PasteKeyframes(None)),
+                    _ => {}
                 }
             }
         });
@@ -95,8 +112,18 @@ pub(super) fn read_shortcuts(ctx: &egui::Context) -> Option<Command> {
 const PLANET_FOV: f32 = 330.0;
 
 /// A menu entry: icon and text.
-fn item(icon: &str, label: String) -> egui::Button<'static> {
+pub(super) fn item(icon: &str, label: String) -> egui::Button<'static> {
     egui::Button::new(format!("{icon}  {label}"))
+}
+
+/// The content of a checkbox of a menu: icon, text and, on the right, its key.
+fn option<'a>(icon: &str, label: String, key: &str) -> egui::Atoms<'a> {
+    (format!("{icon}  {label}"), egui::Atom::grow(), egui::RichText::new(key).weak()).into_atoms()
+}
+
+/// The key as in the other entries: copy and paste of the keyframes.
+pub(super) fn command_key(ctx: &egui::Context, key: egui::Key) -> String {
+    ctx.format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key))
 }
 
 impl Gyrex {
@@ -105,16 +132,29 @@ impl Gyrex {
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui, asked: &mut Asked) {
         egui::Panel::top("menu").show(ui, |ui| {
             ui.reset_style();
-            egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button(tr!("menu-file"), |ui| file_menu(ui, asked));
+            egui::MenuBar::new().style(menu_bar_style).ui(ui, |ui| {
+                ui.menu_button(tr!("menu-file"), |ui| {
+                    menu_entries(ui);
+                    file_menu(ui, asked);
+                });
                 ui.menu_button(tr!("menu-view"), |ui| {
+                    menu_entries(ui);
                     self.view_options(ui);
                     ui.separator();
                     self.ready_made_views(ui);
                 });
-                ui.menu_button(tr!("menu-framing"), |ui| self.framing_menu(ui, asked));
-                ui.menu_button(tr!("menu-export"), |ui| self.export_menu(ui, asked));
-                ui.menu_button(tr!("menu-help"), |ui| self.help_menu(ui));
+                ui.menu_button(tr!("menu-framing"), |ui| {
+                    menu_entries(ui);
+                    self.framing_menu(ui, asked);
+                });
+                ui.menu_button(tr!("menu-export"), |ui| {
+                    menu_entries(ui);
+                    self.export_menu(ui, asked);
+                });
+                ui.menu_button(tr!("menu-help"), |ui| {
+                    menu_entries(ui);
+                    self.help_menu(ui);
+                });
             });
         });
     }
@@ -123,7 +163,10 @@ impl Gyrex {
     fn view_options(&mut self, ui: &mut egui::Ui) {
         let has_gyro = self.video.as_ref().is_none_or(|v| v.stabilizer.is_some());
         ui.add_enabled_ui(has_gyro, |ui| {
-            ui.menu_button(format!("{}  {}", icons::CROSSHAIR, tr!("menu-view-stabilization")), |ui| {
+            // the key, then the arrow of the submenus
+            let button = item(icons::CROSSHAIR, tr!("menu-view-stabilization")).shortcut_text(("G", SubMenuButton::arrow_atom(None)));
+            SubMenuButton::from_button(button).ui(ui, |ui| {
+                menu_entries(ui);
                 for m in [Mode::Off, Mode::Horizon, Mode::Locked] {
                     ui.radio_value(&mut self.stabilize, m, m.label());
                 }
@@ -131,20 +174,21 @@ impl Gyrex {
         });
         let has_readout = self.video.as_ref().is_none_or(|v| v.stabilizer.as_ref().is_some_and(Stabilizer::has_readout));
         ui.add_enabled_ui(has_readout && self.stabilize != Mode::Off, |ui| {
-            checkbox(ui, &mut self.rolling_shutter, format!("{}  {}", icons::ROWS, tr!("menu-view-rolling-shutter")));
+            menu_inset(ui, |ui| checkbox(ui, &mut self.rolling_shutter, option(icons::ROWS, tr!("menu-view-rolling-shutter"), "R")));
         });
-        if checkbox(ui, &mut self.view.dynamic_seam, format!("{}  {}", icons::INTERSECT, tr!("menu-view-dynamic-seam"))).changed() {
+        if menu_inset(ui, |ui| checkbox(ui, &mut self.view.dynamic_seam, option(icons::INTERSECT, tr!("menu-view-dynamic-seam"), "K"))).changed() {
             self.view.seam_toggled = Some(std::time::Instant::now());
         }
-        checkbox(ui, &mut self.view.show_seam, format!("{}  {}", icons::EYE, tr!("menu-view-show-seam")));
+        menu_inset(ui, |ui| checkbox(ui, &mut self.view.show_seam, option(icons::EYE, tr!("menu-view-show-seam"), "J")));
         ui.menu_button(format!("{}  {}", icons::FRAME_CORNERS, tr!("menu-view-format")), |ui| {
+            menu_entries(ui);
             ui.radio_value(&mut self.view_aspect, None, tr!("aspect-free"));
             for a in crate::export::Aspect::ALL {
                 ui.radio_value(&mut self.view_aspect, Some(a), a.menu_label());
             }
         });
         ui.separator();
-        checkbox(ui, &mut self.show_settings, format!("{}  {}", icons::SLIDERS_HORIZONTAL, tr!("menu-view-panel")));
+        menu_inset(ui, |ui| checkbox(ui, &mut self.show_settings, format!("{}  {}", icons::SLIDERS_HORIZONTAL, tr!("menu-view-panel"))));
         if ui.add_enabled(self.video.is_some(), item(icons::PALETTE, tr!("menu-view-color"))).clicked() {
             self.color_open = true;
         }
@@ -166,7 +210,7 @@ impl Gyrex {
                 self.view_moved();
             }
         }
-        if ui.button(format!("{}  {}", icons::ARROW_COUNTER_CLOCKWISE, tr!("menu-view-reset"))).clicked() {
+        if ui.add(item(icons::ARROW_COUNTER_CLOCKWISE, tr!("menu-view-reset")).shortcut_text("0")).clicked() {
             let v = self.view;
             self.view = view360::View {
                 show_seam: v.show_seam,
@@ -190,8 +234,20 @@ impl Gyrex {
             if ui.add(item(icons::DIAMOND, tr!("menu-framing-add")).shortcut_text("F")).clicked() {
                 asked.command = Some(Command::AddKeyframe);
             }
-            if ui.add_enabled(here, item(icons::X, tr!("menu-framing-remove-here"))).clicked() {
+            if ui.add_enabled(here, item(icons::X, tr!("menu-framing-remove-here")).shortcut_text(tr!("key-delete"))).clicked() {
                 asked.command = Some(Command::RemoveKeyframeHere);
+            }
+            ui.separator();
+            let (copy, paste) = (command_key(ui.ctx(), egui::Key::C), command_key(ui.ctx(), egui::Key::V));
+            if ui.add_enabled(here, item(icons::COPY, tr!("keyframes-copy")).shortcut_text(copy)).clicked() {
+                asked.command = Some(Command::CopyKeyframe(None));
+            }
+            if ui.add_enabled(count > 0, item(icons::COPY, tr!("keyframes-copy-all"))).clicked() {
+                asked.command = Some(Command::CopyAllKeyframes);
+            }
+            let copied = self.clipboard.len();
+            if ui.add_enabled(copied > 0, item(icons::CLIPBOARD, tr!("keyframes-paste", count = copied)).shortcut_text(paste)).clicked() {
+                asked.command = Some(Command::PasteKeyframes(None));
             }
             ui.separator();
             if ui.add_enabled(count > 0, item(icons::SKIP_BACK, tr!("menu-framing-previous")).shortcut_text(",")).clicked() {

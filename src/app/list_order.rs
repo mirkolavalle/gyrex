@@ -6,6 +6,7 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::Asked;
+use super::widgets::{menu_inset, menu_options};
 use crate::media::list_order::{SortBy, Sorting};
 use crate::{theme, tr};
 
@@ -18,6 +19,7 @@ const SCROLL_SPEED: f32 = 700.0;
 pub(super) fn sort_button(ui: &mut egui::Ui, sorting: Sorting, asked: &mut Asked) {
     let icon = if sorting.descending { icons::SORT_DESCENDING } else { icons::SORT_ASCENDING };
     let menu = ui.menu_button(icon, |ui| {
+        menu_options(ui);
         let mut choice = |ui: &mut egui::Ui, text: String, new: Sorting| {
             if ui.selectable_label(sorting == new, text).clicked() {
                 asked.sorting = Some(new);
@@ -38,7 +40,7 @@ pub(super) fn sort_button(ui: &mut egui::Ui, sorting: Sorting, asked: &mut Asked
         });
         ui.separator();
         choice(ui, tr!("sort-hand"), Sorting { by: SortBy::Hand, ..sorting });
-        ui.weak(tr!("sort-hand-note"));
+        menu_inset(ui, |ui| ui.weak(tr!("sort-hand-note")));
     });
     menu.response.on_hover_text(tr!("sort-hint"));
 }

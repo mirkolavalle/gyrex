@@ -4,7 +4,7 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::Gyrex;
-use super::widgets::checkbox;
+use super::widgets::{checkbox, options_row};
 use crate::export::Aspect;
 use crate::gpu::projection::shown_angle;
 use crate::gpu::view360::View;
@@ -33,6 +33,7 @@ impl Gyrex {
         let badge = self.camera_badge(ui, strip);
         self.information_strip(ui, strip.with_max_x(badge));
         self.decoding_notice(ui, rect);
+        self.clipboard_notice(ui, rect);
         if self.show_settings {
             self.settings_panel(ui, rect);
         }
@@ -93,7 +94,7 @@ impl Gyrex {
         let panel_frame = egui::Frame::new()
             .fill(colors.window.gamma_multiply(0.94))
             .stroke(egui::Stroke::new(1.0, colors.line))
-            .corner_radius(10.0)
+            .corner_radius(colors.window_rounding)
             .inner_margin(egui::Margin::symmetric(12, 10));
         egui::Area::new(egui::Id::unique("view settings"))
             // same level as the windows: one opened later goes in front of the panel
@@ -102,7 +103,7 @@ impl Gyrex {
             .fixed_pos(rect.right_top() + egui::vec2(-12.0, 12.0))
             .show(ui.ctx(), |ui| {
                 panel_frame.show(ui, |ui| {
-                    ui.set_width(240.0);
+                    ui.set_width(260.0);
                     ui.horizontal(|ui| {
                         ui.strong(format!("{}  {}", icons::SLIDERS_HORIZONTAL, tr!("player-panel-title")));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -119,7 +120,7 @@ impl Gyrex {
                         stabilization_choice(ui, &mut self.stabilize);
                         let possible = v.stabilizer.as_ref().is_some_and(Stabilizer::has_readout) && self.stabilize != Mode::Off;
                         ui.add_enabled_ui(possible, |ui| {
-                            let r = checkbox(ui, &mut self.rolling_shutter, format!("{}  {}", icons::ROWS, tr!("menu-view-rolling-shutter")));
+                            let r = checkbox(ui, &mut self.rolling_shutter, format!("{}  {} (R)", icons::ROWS, tr!("menu-view-rolling-shutter")));
                             r.surrender_focus();
                             r.on_hover_text(tr!("player-rolling-shutter-hint")).on_disabled_hover_text(tr!("player-rolling-shutter-unavailable"));
                         });
@@ -129,7 +130,7 @@ impl Gyrex {
                     ui.separator();
                     format_choice(ui, &mut self.view_aspect);
                     ui.separator();
-                    let r = checkbox(ui, &mut self.view.dynamic_seam, format!("{}  {}", icons::INTERSECT, tr!("menu-view-dynamic-seam")))
+                    let r = checkbox(ui, &mut self.view.dynamic_seam, format!("{}  {} (K)", icons::INTERSECT, tr!("menu-view-dynamic-seam")))
                         .on_hover_text(tr!("player-dynamic-seam-hint"));
                     if r.changed() {
                         self.view.seam_toggled = Some(std::time::Instant::now());
@@ -141,10 +142,10 @@ impl Gyrex {
 }
 
 /// A notice with its ×: `true` if that was clicked.
-fn notice(ui: &egui::Ui, area: egui::Area, width: f32, text: String) -> bool {
+pub(super) fn notice(ui: &egui::Ui, area: egui::Area, width: f32, text: String) -> bool {
     let colors = crate::theme::colors();
     let frame = egui::Frame::new().fill(colors.window.gamma_multiply(0.94)).stroke(egui::Stroke::new(1.0, colors.line));
-    let frame = frame.corner_radius(10.0).inner_margin(egui::Margin::symmetric(12, 10));
+    let frame = frame.corner_radius(colors.window_rounding).inner_margin(egui::Margin::symmetric(12, 10));
     let row = |ui: &mut egui::Ui| {
         ui.label(icons::INFO);
         ui.vertical(|ui| {
@@ -233,7 +234,7 @@ fn information(v: &Playback, view: &View, aspect: Option<Aspect>) -> egui::text:
 
 fn stabilization_choice(ui: &mut egui::Ui, mode: &mut Mode) {
     ui.label(tr!("player-stabilize"));
-    ui.horizontal(|ui| {
+    options_row(ui, |ui| {
         for m in [Mode::Off, Mode::Horizon, Mode::Locked] {
             let r = ui.selectable_label(*mode == m, m.label());
             if r.clicked() {
@@ -247,7 +248,7 @@ fn stabilization_choice(ui: &mut egui::Ui, mode: &mut Mode) {
 /// Shape of the view.
 fn format_choice(ui: &mut egui::Ui, aspect: &mut Option<Aspect>) {
     ui.label(tr!("player-format"));
-    ui.horizontal_wrapped(|ui| {
+    options_row(ui, |ui| {
         let r = ui.selectable_label(aspect.is_none(), tr!("aspect-free"));
         if r.clicked() {
             *aspect = None;

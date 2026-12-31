@@ -12,7 +12,7 @@ use super::batch::{Batch, Choices, State, Status};
 use super::settings::{codec_row, named_size, quality_row, resolution_menu, speed_row};
 use super::video_encoder::gpu_encoding;
 use super::{Codec, Engine, Quality, SPHERICAL_SIZE};
-use crate::app::widgets::checkbox;
+use crate::app::widgets::{buttons_row, checkbox, main_button, options_row};
 use crate::insta360::stabilization::Mode;
 use crate::media::library::{Entry, format_size, is_video_name};
 use crate::playback::{Playback, format_time};
@@ -122,11 +122,11 @@ impl BatchWindow {
                     ui.colored_label(crate::theme::colors().error, format!("{}  {e}", icons::WARNING));
                 }
                 ui.add_space(4.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                buttons_row(ui, |ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if state.is_none() {
-                        let button = egui::Button::new(format!("{}  {}", icons::EXPORT, tr!("export-button")));
+                        let export = format!("{}  {}", icons::EXPORT, tr!("export-button"));
                         let some = videos.iter().any(|v| !self.choices.left_out.contains(&v.path));
-                        let button = ui.add_enabled(some && rs.is_some(), button);
+                        let button = main_button(ui, some && rs.is_some(), export);
                         start = if videos.is_empty() { button } else { button.on_disabled_hover_text(tr!("batch-choose")) }.clicked();
                     }
                     if let Some(b) = self.batch.as_ref().filter(|_| running)
@@ -135,7 +135,7 @@ impl BatchWindow {
                         b.cancel();
                     }
                     close = ui.button(tr!("common-close")).clicked();
-                });
+                }));
             });
         if start && let Some(rs) = rs {
             // the graphics card is all for the export
@@ -171,9 +171,9 @@ impl BatchWindow {
         ui.label(tr!("batch-note"));
         ui.add_space(6.0);
         let c = &mut self.choices;
-        egui::Grid::new("batch options").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+        egui::Grid::new("batch options").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
             ui.label(tr!("export-folder"));
-            ui.horizontal(|ui| {
+            options_row(ui, |ui| {
                 ui.selectable_value(&mut c.folder, None, tr!("batch-beside"));
                 if ui.button(format!("{}  {}", icons::FOLDER_OPEN, tr!("common-choose"))).clicked()
                     && let Some(folder) = rfd::FileDialog::new().set_title(tr!("export-folder-title")).pick_folder()
@@ -208,7 +208,7 @@ impl BatchWindow {
             }
 
             ui.label(tr!("export-stabilization"));
-            ui.horizontal(|ui| {
+            options_row(ui, |ui| {
                 for m in [Mode::Horizon, Mode::Locked] {
                     ui.selectable_value(&mut c.stabilization, m, m.label());
                 }
@@ -236,7 +236,7 @@ impl BatchWindow {
             ui.label(text);
         }
         if self.confirm_close {
-            ui.horizontal(|ui| {
+            buttons_row(ui, |ui| {
                 ui.colored_label(crate::theme::colors().warning, tr!("export-stop-question"));
                 if ui.button(tr!("common-yes-stop")).clicked() {
                     if let Some(b) = &self.batch {

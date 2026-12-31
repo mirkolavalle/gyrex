@@ -324,9 +324,8 @@ impl ExportWindow {
                     let column = ui.vertical(|ui| {
                         ui.set_width(SETTINGS_WIDTH);
                         ui.add_enabled_ui(!running, |ui| self.settings(ui, player_view));
-                        ui.add_space(6.0);
+                        ui.add_space(2.0);
                         self.footer(ui);
-                        ui.add_space(4.0);
                         pressed = self.buttons(ui, rs.is_some());
                     });
                     ui.separator();

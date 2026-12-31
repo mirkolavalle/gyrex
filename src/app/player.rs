@@ -3,7 +3,8 @@
 use eframe::egui;
 use egui_phosphor::regular as icons;
 
-use super::menu::Command;
+use super::menu::{Command, command_key, item};
+use super::widgets::{menu_entries, menu_inset, panel_buttons};
 use super::{Asked, Gyrex, timeline};
 use crate::gpu::view360::View;
 use crate::marks::{Change, Range};
@@ -46,10 +47,14 @@ impl Gyrex {
             on_handles,
             seek_to,
             keyframes_changed,
+            copy,
             remove_followed,
         } = timeline::show(ui, v.filmstrip.as_ref(), &mut v.timeline_zoom, duration, shown, &ranges, follow, &mut v.keyframes, following);
         if keyframes_changed {
             v.keyframes_changed();
+        }
+        if copy.is_some() {
+            asked.command = Some(Command::CopyKeyframe(copy));
         }
         if let Some(t) = remove_followed {
             asked.command = Some(Command::RemoveFollowed(t));
@@ -80,7 +85,7 @@ impl Gyrex {
                 self.context_time = at;
             }
             let here = self.context_time;
-            r.context_menu(|ui| timeline_menu(ui, v, here, &self.view, following.is_some(), asked));
+            r.context_menu(|ui| timeline_menu(ui, v, here, &self.view, following.is_some(), self.clipboard.len(), asked));
         }
     }
 
@@ -175,12 +180,8 @@ impl Gyrex {
 /// `playing` is `None` without a video: the button is there, but disabled. `true` = clicked.
 fn play_button(ui: &mut egui::Ui, playing: Option<bool>) -> bool {
     let (icon, hint) = if playing == Some(true) { (icons::PAUSE, tr!("player-pause")) } else { (icons::PLAY, tr!("player-play")) };
-    let r = ui
-        .add_enabled(
-            playing.is_some(),
-            egui::Button::new(egui::RichText::new(icon).size(24.0)).min_size(egui::vec2(48.0, timeline::BUTTON_HEIGHT)),
-        )
-        .on_hover_text(hint);
+    let button = egui::Button::new(egui::RichText::new(icon).size(24.0)).min_size(egui::vec2(48.0, timeline::BUTTON_HEIGHT));
+    let r = panel_buttons(ui, |ui| ui.add_enabled(playing.is_some(), button)).on_hover_text(hint);
     r.surrender_focus();
     r.clicked()
 }
@@ -189,22 +190,24 @@ fn play_button(ui: &mut egui::Ui, playing: Option<bool>) -> bool {
 /// the keyframes are added by themselves then.
 fn keyframe_button(ui: &mut egui::Ui, enabled: bool) -> bool {
     let text = format!("{}  {}", icons::DIAMOND, tr!("keyframe-button"));
-    let r = ui.add_enabled(enabled, egui::Button::selectable(false, text)).on_hover_text(tr!("keyframe-button-hint"));
+    let r = panel_buttons(ui, |ui| ui.add_enabled(enabled, egui::Button::selectable(false, text))).on_hover_text(tr!("keyframe-button-hint"));
     r.surrender_focus();
     r.clicked()
 }
 
 /// Right click on the timeline: range, keyframe and export at the clicked second (`here`).
-fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &View, following: bool, asked: &mut Asked) {
+/// `copied`: how many keyframes can be pasted.
+fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &View, following: bool, copied: usize, asked: &mut Asked) {
+    menu_entries(ui);
     let range = here.and_then(|t| v.marks().meant_at(t));
     if let Some(t) = here {
-        ui.weak(tr!("timeline-menu-at-time", time = format_time(t)));
+        menu_inset(ui, |ui| ui.weak(tr!("timeline-menu-at-time", time = format_time(t))));
     }
-    if ui.button(format!("{}  {}", icons::BRACKETS_SQUARE, tr!("timeline-mark-in-here"))).clicked() {
+    if ui.add(item(icons::BRACKETS_SQUARE, tr!("timeline-mark-in-here")).shortcut_text("I")).clicked() {
         asked.marks = here.map(Change::MarkStart);
         ui.close();
     }
-    if ui.button(format!("{}  {}", icons::BRACKETS_SQUARE, tr!("timeline-mark-out-here"))).clicked() {
+    if ui.add(item(icons::BRACKETS_SQUARE, tr!("timeline-mark-out-here")).shortcut_text("O")).clicked() {
         asked.marks = here.map(Change::MarkEnd);
         ui.close();
     }
@@ -213,7 +216,7 @@ fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &
         ui.close();
     }
     ui.separator();
-    if ui.add_enabled(here.is_some(), egui::Button::new(format!("{}  {}", icons::DIAMOND, tr!("timeline-add-keyframe-here")))).clicked() {
+    if ui.add_enabled(here.is_some(), item(icons::DIAMOND, tr!("timeline-add-keyframe-here")).shortcut_text("F")).clicked() {
         // the current framing of the view, at the clicked time
         if let Some(t) = here {
             v.keyframes.set(t, Framing::from_view(view));
@@ -221,8 +224,13 @@ fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &
         }
         ui.close();
     }
+    let paste = item(icons::CLIPBOARD, tr!("keyframes-paste-here", count = copied)).shortcut_text(command_key(ui.ctx(), egui::Key::V));
+    if ui.add_enabled(here.is_some() && copied > 0, paste).clicked() {
+        asked.command = Some(Command::PasteKeyframes(here));
+        ui.close();
+    }
     if let Some(t) = here {
-        if ui.button(format!("{}  {}", icons::CROSSHAIR, tr!("timeline-follow-from-here"))).clicked() {
+        if ui.add(item(icons::CROSSHAIR, tr!("timeline-follow-from-here")).shortcut_text("T")).clicked() {
             asked.command = Some(Command::FollowFrom(t));
             ui.close();
         }
@@ -281,8 +289,7 @@ fn volume_controls(ui: &mut egui::Ui, volume: &mut f32, muted: &mut bool) {
     let r = ui.add(egui::Slider::new(volume, 0.0..=1.0).show_value(false).trailing_fill(true));
     r.surrender_focus();
     let speaker = if *muted { icons::SPEAKER_SLASH } else { icons::SPEAKER_HIGH };
-    let r = ui
-        .selectable_label(*muted, egui::RichText::new(speaker).size(16.0))
+    let r = panel_buttons(ui, |ui| ui.selectable_label(*muted, egui::RichText::new(speaker).size(16.0)))
         .on_hover_text(tr!("player-mute"));
     if r.clicked() {
         *muted = !*muted;

@@ -4,6 +4,7 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::Gyrex;
+use super::widgets::buttons_row;
 use crate::color::ColorAdjust;
 use crate::tr;
 
@@ -44,7 +45,7 @@ impl Gyrex {
                     }
                 });
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
+                buttons_row(ui, |ui| {
                     let changed = !v.color.is_neutral();
                     let hold = ui
                         .add_enabled(changed, egui::Button::new(format!("{}  {}", icons::EYE, tr!("color-compare"))))

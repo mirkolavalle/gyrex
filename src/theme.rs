@@ -71,6 +71,56 @@ pub struct Colors {
     pub button: Color32,
     #[serde(deserialize_with = "hex")]
     pub button_hovered: Color32,
+    /// Buttons of the windows, options and drop-down menus: room around the text (at the sides,
+    /// above and below), and size of the text.
+    pub button_padding: [f32; 2],
+    pub button_text_size: f32,
+    /// The chosen one in a row of options, in a menu or among the buttons of the panels: text, and
+    /// background (only in a row of options).
+    #[serde(deserialize_with = "hex")]
+    pub chosen: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub chosen_fill: Color32,
+    /// Background of an option under the mouse: with `none` it could be mistaken for the chosen one.
+    #[serde(deserialize_with = "hex")]
+    pub choice_hovered: Color32,
+    /// Text under the mouse where there is nothing to choose: menus, buttons of the panels.
+    #[serde(deserialize_with = "hex")]
+    pub hovered_text: Color32,
+    /// Background of the buttons of the panels: Play, those of the list, those above the timeline.
+    #[serde(deserialize_with = "hex")]
+    pub panel_button: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub panel_button_hovered: Color32,
+    /// The one that is on: mute, "Follow subject".
+    #[serde(deserialize_with = "hex")]
+    pub panel_button_chosen: Color32,
+    /// The button that does what a window is for: Export, Import.
+    #[serde(deserialize_with = "hex")]
+    pub main_button: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub main_button_hovered: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub main_button_text: Color32,
+    /// The box of the options that are on or off: its side and corners; background and line when it
+    /// is empty; background and tick when it is not.
+    pub check_size: f32,
+    pub check_rounding: f32,
+    #[serde(deserialize_with = "hex")]
+    pub check_fill: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub check_line: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub check_chosen: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub check_tick: Color32,
+    /// Entries of the menus: room around the text, and background under the mouse.
+    pub menu_padding: [f32; 2],
+    #[serde(deserialize_with = "hex")]
+    pub menu_hovered: Color32,
+    /// Background of the entry in use.
+    #[serde(deserialize_with = "hex")]
+    pub menu_chosen: Color32,
     /// Normal text, text of buttons, titles.
     #[serde(deserialize_with = "hex")]
     pub text: Color32,
@@ -130,14 +180,16 @@ pub struct Colors {
     pub start_line: Color32,
     #[serde(deserialize_with = "hex")]
     pub start_accent: Color32,
+    /// Corners of buttons and entries, and of windows, menus and panels over the video.
     pub rounding: u8,
+    pub window_rounding: u8,
     /// Keeps the look that the interface library gives to its widgets, with only the colours of
-    /// the warnings from here.
+    /// the warnings and the corners from here, and without borders under the mouse.
     #[serde(default)]
     library_look: bool,
 }
 
-/// A colour written as `#rrggbb`, or `#rrggbbaa` if it lets something through.
+/// A colour written as `#rrggbb`, `#rrggbbaa` if it lets something through, or `none`.
 fn hex<'de, D: Deserializer<'de>>(file: D) -> Result<Color32, D::Error> {
     color(&String::deserialize(file)?)
 }
@@ -149,6 +201,9 @@ fn hexes<'de, D: Deserializer<'de>, const N: usize>(file: D) -> Result<[Color32;
 }
 
 fn color<E: serde::de::Error>(text: &str) -> Result<Color32, E> {
+    if text == "none" {
+        return Ok(Color32::TRANSPARENT);
+    }
     Color32::from_hex(text).map_err(|_| E::custom(format!("\u{201c}{text}\u{201d} is not a colour")))
 }
 
@@ -243,6 +298,17 @@ impl Colors {
         let mut v = if self.dark { Visuals::dark() } else { Visuals::light() };
         v.warn_fg_color = self.warning;
         v.error_fg_color = self.error;
+        // no borders: under the mouse, or with the keyboard focus, only the background changes
+        for state in [&mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+            state.bg_stroke = Stroke::NONE;
+        }
+        let corners = CornerRadius::same(self.rounding);
+        v.window_corner_radius = CornerRadius::same(self.window_rounding);
+        v.menu_corner_radius = v.window_corner_radius;
+        let w = &mut v.widgets;
+        for state in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+            state.corner_radius = corners;
+        }
         if self.library_look {
             return v;
         }
@@ -253,9 +319,6 @@ impl Colors {
         v.hyperlink_color = self.link;
         v.selection.bg_fill = self.accent;
         v.selection.stroke = Stroke::new(1.0, self.on_accent);
-        let corners = CornerRadius::same(self.rounding);
-        v.window_corner_radius = CornerRadius::same(self.rounding + 2);
-        v.menu_corner_radius = v.window_corner_radius;
         if !self.dark {
             // grey on white fades sooner than grey on black
             v.weak_text_alpha = 0.8;
@@ -263,9 +326,6 @@ impl Colors {
         }
 
         let w = &mut v.widgets;
-        for state in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-            state.corner_radius = corners;
-        }
         w.noninteractive.bg_fill = self.panel;
         w.noninteractive.weak_bg_fill = self.panel;
         w.noninteractive.bg_stroke.color = self.line;
@@ -275,15 +335,12 @@ impl Colors {
         w.inactive.fg_stroke.color = self.button_text;
         w.hovered.bg_fill = self.button_hovered;
         w.hovered.weak_bg_fill = self.button_hovered;
-        w.hovered.bg_stroke.color = self.text;
         w.hovered.fg_stroke.color = self.strong;
-        w.active.bg_fill = self.button;
-        w.active.weak_bg_fill = self.button;
-        w.active.bg_stroke.color = self.strong;
+        w.active.bg_fill = self.button_hovered;
+        w.active.weak_bg_fill = self.button_hovered;
         w.active.fg_stroke.color = self.strong;
         w.open.bg_fill = self.panel;
         w.open.weak_bg_fill = self.button;
-        w.open.bg_stroke.color = self.line;
         w.open.fg_stroke.color = self.button_text;
         v
     }
@@ -303,6 +360,11 @@ mod tests {
         a.max(b) / a.min(b)
     }
 
+    /// What is seen behind a text: `fill`, or what is around it if there is none.
+    fn over(fill: Color32, around: Color32) -> Color32 {
+        around.blend(fill)
+    }
+
     #[test]
     fn texts_are_readable() {
         for theme in Theme::all() {
@@ -318,6 +380,16 @@ mod tests {
                 ("panels from each other", c.divider, c.panel, 1.2),
                 ("buttons", c.button_text, c.button, 4.5),
                 ("chosen", c.on_accent, c.accent, 4.5),
+                ("chosen option", c.chosen, over(c.chosen_fill, c.window), 4.5),
+                ("chosen button of a panel", c.chosen, over(c.panel_button_chosen, c.panel), 4.5),
+                ("chosen entry of a menu", c.chosen, over(c.menu_chosen, c.window), 4.5),
+                ("option under the mouse", c.strong, over(c.choice_hovered, c.window), 4.5),
+                ("button of a panel under the mouse", c.hovered_text, over(c.panel_button_hovered, c.panel), 4.5),
+                ("main button", c.main_button_text, c.main_button, 4.5),
+                ("main button under the mouse", c.main_button_text, c.main_button_hovered, 4.5),
+                ("tick of a box", c.check_tick, c.check_chosen, 3.0),
+                ("empty box", c.check_line, c.window, 3.0),
+                ("menu under the mouse", c.hovered_text, over(c.menu_hovered, c.window), 4.5),
                 ("ok", c.ok, c.window, 4.5),
                 ("warning", c.warning, c.window, 4.5),
                 ("error", c.error, c.window, 4.5),
@@ -353,7 +425,7 @@ mod tests {
         let read = |text: &str| serde_json::from_str::<Colors>(text).map_err(|e| e.to_string());
         assert!(read(&good).is_ok());
         assert!(read(&good.replace("\"panel\"", "\"pannel\"")).unwrap_err().contains("pannel"));
-        assert!(read(&good.replace("  \"rounding\": 6", "  \"dark\": true")).is_err());
+        assert!(read(&good.replace("  \"rounding\": 3", "  \"dark\": true")).is_err());
         assert!(read(&good.replace("#202326", "blue")).unwrap_err().contains("blue"));
         assert!(read(&good.replace("\"rows\": [", "\"rows\": [\"#000000\", ")).unwrap_err().contains("3 colours"));
     }

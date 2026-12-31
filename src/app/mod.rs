@@ -3,6 +3,7 @@
 
 mod about_window;
 mod camera_info;
+mod clipboard;
 mod color_window;
 mod commands;
 mod follow;
@@ -118,6 +119,8 @@ pub struct Gyrex {
     batch: export::BatchWindow,
     /// "Remove all keyframes…" was chosen: asking for confirmation.
     confirm_clear_keyframes: bool,
+    /// Copied keyframes.
+    clipboard: clipboard::Clipboard,
     /// Quitting was asked during an export or a copy: asking for confirmation.
     confirm_quit: bool,
     /// The answer was yes.
@@ -167,6 +170,7 @@ impl Gyrex {
             export: Default::default(),
             batch: Default::default(),
             confirm_clear_keyframes: false,
+            clipboard: Default::default(),
             confirm_quit: false,
             quit: false,
             camera_photos: Default::default(),
@@ -428,7 +432,7 @@ impl Gyrex {
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
                 ui.colored_label(crate::theme::colors().warning, tr!("app-clear-keyframes-question", count = count));
-                ui.horizontal(|ui| {
+                widgets::buttons_row(ui, |ui| {
                     if ui.button(tr!("app-clear-keyframes-yes")).clicked() {
                         clear = true;
                         self.confirm_clear_keyframes = false;
@@ -528,8 +532,9 @@ impl Gyrex {
 
     /// Saves keyframes and color adjustments of the video, shortly after their last change.
     fn save_video_edits(&mut self, ctx: &egui::Context) {
-        // this window comes first: it can remove all the keyframes
+        // these windows come first: they can change the keyframes
         self.clear_keyframes_window(ctx);
+        self.paste_window(ctx);
         if let Some(v) = &mut self.video {
             if let Some(wait) = v.save_keyframes_if_due() {
                 ctx.request_repaint_after(wait);
@@ -566,7 +571,7 @@ impl Gyrex {
                 if copying {
                     ui.colored_label(crate::theme::colors().warning, tr!("import-stop-question"));
                 }
-                ui.horizontal(|ui| {
+                widgets::buttons_row(ui, |ui| {
                     if ui.button(tr!("common-yes-stop")).clicked() {
                         self.quit = true;
                         self.confirm_quit = false;

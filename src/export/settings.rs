@@ -10,7 +10,7 @@ use egui_phosphor::regular as icons;
 use super::video_encoder::gpu_encoding;
 use super::window::ExportWindow;
 use super::{Aspect, Codec, Engine, Format, Framing, Quality, SPHERICAL_SIZE, spherical_size};
-use crate::app::widgets::checkbox;
+use crate::app::widgets::{buttons_row, checkbox, dropdown, options_row};
 use crate::gpu::projection::{fov_showing, shown_angle};
 use crate::gpu::view360::{FOV_MAX, FOV_MIN, View};
 use crate::insta360::stabilization::Mode;
@@ -24,13 +24,13 @@ impl ExportWindow {
     /// All the choices. `player_view` is the player's current view ("Take from player").
     pub(super) fn settings(&mut self, ui: &mut egui::Ui, player_view: &View) {
         self.source_choice(ui);
-        ui.add_space(6.0);
+        ui.add_space(3.0);
         ui.separator();
 
         self.format_choice(ui);
         ui.add_space(4.0);
 
-        egui::Grid::new("export options").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+        egui::Grid::new("export options").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
             if self.format == Format::Flat {
                 self.shape_row(ui);
             }
@@ -45,7 +45,7 @@ impl ExportWindow {
             self.stabilization_row(ui);
             self.seam_row(ui);
         });
-        ui.add_space(4.0);
+        ui.add_space(2.0);
         ui.separator();
 
         self.output_choice(ui);
@@ -54,13 +54,13 @@ impl ExportWindow {
     /// The video, and whether all of it or only its ranges, which are listed next to it (`range_list`).
     fn source_choice(&mut self, ui: &mut egui::Ui) {
         let name = self.video.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        egui::Grid::new("export source").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        egui::Grid::new("export source").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
             ui.label(tr!("export-video"));
             ui.monospace(name);
             ui.end_row();
 
             ui.label(tr!("export-what"));
-            ui.horizontal(|ui| {
+            options_row(ui, |ui| {
                 ui.add_enabled_ui(!self.ranges.is_empty(), |ui| {
                     let range = format!("{}  {}", icons::BRACKETS_SQUARE, tr!("export-what-ranges"));
                     ui.selectable_value(&mut self.only_ranges, true, range).on_disabled_hover_text(tr!("export-what-ranges-disabled"));
@@ -131,7 +131,7 @@ impl ExportWindow {
 
     /// 360 or flat, with a note that says plainly what comes out.
     fn format_choice(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        options_row(ui, |ui| {
             ui.label(tr!("export-format"));
             ui.selectable_value(&mut self.format, Format::Spherical, format!("{}  360", icons::GLOBE));
             ui.selectable_value(&mut self.format, Format::Flat, format!("{}  {}", icons::MONITOR, tr!("export-format-flat")));
@@ -152,7 +152,7 @@ impl ExportWindow {
     fn shape_row(&mut self, ui: &mut egui::Ui) {
         ui.label(tr!("export-shape"));
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
+            options_row(ui, |ui| {
                 for a in Aspect::ALL {
                     ui.selectable_value(&mut self.aspect, a, a.label()).on_hover_text(a.hint());
                 }
@@ -235,7 +235,7 @@ impl ExportWindow {
     fn stabilization_row(&mut self, ui: &mut egui::Ui) {
         ui.label(tr!("export-stabilization"));
         ui.add_enabled_ui(self.has_gyro, |ui| {
-            ui.horizontal(|ui| {
+            options_row(ui, |ui| {
                 for m in [Mode::Off, Mode::Horizon, Mode::Locked] {
                     ui.selectable_value(&mut self.stabilization, m, m.label());
                 }
@@ -263,7 +263,7 @@ impl ExportWindow {
     fn output_choice(&mut self, ui: &mut egui::Ui) {
         let files: Vec<PathBuf> = self.files().into_iter().map(|(_, f)| f).collect();
         let several = files.len() > 1;
-        ui.horizontal(|ui| {
+        buttons_row(ui, |ui| {
             ui.label(if several { tr!("export-folder") } else { tr!("export-file") });
             if ui.add_enabled(!files.is_empty(), egui::Button::new(format!("{}  {}", icons::FOLDER_OPEN, tr!("common-choose")))).clicked() {
                 if several { self.choose_folder(&files[0]) } else { self.choose_file(&files[0]) }
@@ -337,7 +337,7 @@ pub(super) fn resolution_menu(ui: &mut egui::Ui, chosen: &mut bool, choices: Vec
         ui.label(shown);
         return;
     }
-    egui::ComboBox::from_id_salt("resolution").width(220.0).selected_text(shown).show_ui(ui, |ui| {
+    dropdown(ui, "resolution", Some(220.0), shown, |ui| {
         for (value, text) in choices {
             ui.selectable_value(chosen, value, text);
         }
@@ -347,7 +347,7 @@ pub(super) fn resolution_menu(ui: &mut egui::Ui, chosen: &mut bool, choices: Vec
 /// With `only_h265` the choice stays as it is, for when it counts again.
 pub(super) fn codec_row(ui: &mut egui::Ui, codec: &mut Codec, only_h265: bool) {
     ui.label("Codec:");
-    ui.horizontal(|ui| {
+    options_row(ui, |ui| {
         if only_h265 {
             ui.add_enabled(false, egui::Button::selectable(false, "H.264")).on_disabled_hover_text(tr!("export-codec-only-h265"));
             let _ = ui.selectable_label(true, "H.265").on_hover_text(tr!("export-codec-only-h265"));
@@ -361,7 +361,7 @@ pub(super) fn codec_row(ui: &mut egui::Ui, codec: &mut Codec, only_h265: bool) {
 
 pub(super) fn quality_row(ui: &mut egui::Ui, quality: &mut Quality) {
     ui.label(tr!("export-quality"));
-    ui.horizontal(|ui| {
+    options_row(ui, |ui| {
         ui.selectable_value(quality, Quality::High, tr!("export-quality-high"))
             .on_hover_text(tr!("export-quality-high-hint"));
         ui.selectable_value(quality, Quality::Medium, tr!("export-quality-medium"))
@@ -372,7 +372,7 @@ pub(super) fn quality_row(ui: &mut egui::Ui, quality: &mut Quality) {
 
 pub(super) fn speed_row(ui: &mut egui::Ui, engine: &mut Engine) {
     ui.label(tr!("export-speed"));
-    ui.horizontal(|ui| {
+    options_row(ui, |ui| {
         ui.selectable_value(engine, Engine::Cpu, tr!("export-speed-cpu")).on_hover_text(tr!("export-speed-cpu-hint"));
         ui.add_enabled_ui(gpu_encoding().is_some(), |ui| {
             ui.selectable_value(engine, Engine::Gpu, tr!("export-speed-gpu")).on_hover_text(tr!("export-speed-gpu-hint"));

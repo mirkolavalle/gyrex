@@ -64,8 +64,13 @@ impl Gyrex {
     }
 
     fn run(&mut self, command: Command, seek_to: &mut Option<f64>, ctx: &egui::Context, frame: &eframe::Frame) {
+        // a key pressed where there is nothing to do must not stop a subject being followed
+        let here = self.video.as_ref().is_some_and(|v| v.keyframe_here().is_some());
+        if matches!(command, Command::RemoveKeyframeHere) && !here || matches!(command, Command::PasteKeyframes(_)) && self.clipboard.len() == 0 {
+            return;
+        }
         // these work on the keyframes, or need the whole graphics card: first those of the subject being followed
-        if matches!(command, Command::ExportRange(_) | Command::ExportRanges | Command::ExportAll | Command::ExportBatch | Command::AddKeyframe | Command::RemoveKeyframeHere | Command::ClearKeyframes) {
+        if matches!(command, Command::ExportRange(_) | Command::ExportRanges | Command::ExportAll | Command::ExportBatch | Command::AddKeyframe | Command::RemoveKeyframeHere | Command::PasteKeyframes(_) | Command::ClearKeyframes) {
             self.end_follow(None);
         }
         match command {
@@ -87,6 +92,9 @@ impl Gyrex {
             Command::ExportAll => self.open_export(What::WholeVideo),
             Command::AddKeyframe => self.add_keyframe(),
             Command::RemoveKeyframeHere => self.remove_keyframe_here(),
+            Command::CopyKeyframe(t) => self.copy_keyframe(t, ctx),
+            Command::CopyAllKeyframes => self.copy_all_keyframes(ctx),
+            Command::PasteKeyframes(t) => self.paste_keyframes(t),
             Command::PreviousKeyframe => {
                 if let Some(v) = &self.video {
                     *seek_to = v.keyframes.previous_time(v.position, timeline::HERE).or(*seek_to);

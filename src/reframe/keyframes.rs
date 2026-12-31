@@ -100,6 +100,12 @@ fn monotone_tangent(d0: f64, d1: f64, h0: f64, h1: f64) -> f64 {
     (w0 + w1) / (w0 / d0 + w1 / d1)
 }
 
+/// Whether `k` is between the first and the last of `points`, or as good as on one of the two.
+fn is_under(k: &Keyframe, points: &[Keyframe]) -> bool {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else { return false };
+    k.time > first.time - MIN_GAP && k.time < last.time + MIN_GAP
+}
+
 impl Keyframes {
     pub fn new() -> Self {
         Self::default()
@@ -163,6 +169,34 @@ impl Keyframes {
         }
         self.items.insert(i, Keyframe { time, framing, curve: Curve::Smooth, followed: None });
         i
+    }
+
+    /// Copied keyframes at the times they have when the first is pasted at `time`, without those after
+    /// `end`. They are as set by hand, also where a subject was followed.
+    pub fn placed(copied: &[Keyframe], time: f64, end: f64) -> Vec<Keyframe> {
+        let shift = copied.first().map_or(0.0, |first| time.max(0.0) - first.time);
+        copied.iter().map(|k| Keyframe { time: k.time + shift, followed: None, ..*k }).filter(|k| k.time <= end).collect()
+    }
+
+    /// How many keyframes there are where `points` (in order of time) would be pasted.
+    pub fn count_under(&self, points: &[Keyframe]) -> usize {
+        self.items.iter().filter(|k| is_under(k, points)).count()
+    }
+
+    /// Writes `points` (in order of time) in place of the keyframes between the first and the last. One
+    /// alone updates the keyframe that is there, like `set`, and gives it its curve.
+    pub fn paste(&mut self, points: &[Keyframe]) {
+        if let [k] = points {
+            let i = self.set(k.time, k.framing);
+            self.set_curve(i, k.curve);
+            return;
+        }
+        // also those that would come back in the middle of them, with the followed path removed
+        for items in std::iter::once(&mut self.items).chain(self.replaced.values_mut()) {
+            items.retain(|k| !is_under(k, points));
+        }
+        self.items.extend(points);
+        self.items.sort_by(|a, b| a.time.total_cmp(&b.time));
     }
 
     /// Index of the keyframe nearest to `t`, if it is within `tolerance` seconds.
@@ -401,6 +435,57 @@ mod test {
         assert!(k.reached_between(4.98, 5.0));
         assert!(!k.reached_between(5.0, 5.03));
         assert!(!k.reached_between(4.9, 4.98));
+    }
+
+    #[test]
+    fn paste_one() {
+        let mut k = two(Curve::Smooth);
+        let copied = [Keyframe { time: 9.0, framing: f(90.0, 5.0, 0.0, 60.0), curve: Curve::Cut, followed: Some(Followed { stretch: 0, score: 0.5 }) }];
+        // where there is none: a new one, as set by hand
+        k.paste(&Keyframes::placed(&copied, 1.0, 10.0));
+        assert_eq!(k.as_slice()[1], Keyframe { time: 1.0, followed: None, ..copied[0] });
+        // on one: framing and curve change, its time does not
+        k.paste(&Keyframes::placed(&copied, 0.01, 10.0));
+        assert_eq!((k.len(), k.as_slice()[0].time), (3, 0.0));
+        assert_eq!((k.as_slice()[0].framing, k.as_slice()[0].curve), (copied[0].framing, Curve::Cut));
+    }
+
+    #[test]
+    fn paste_many() {
+        let mut from = Keyframes::new();
+        for (t, yaw) in [(3.0, 10.0), (4.0, 20.0), (6.0, 30.0)] {
+            let i = from.set(t, f(yaw, 0.0, 0.0, 100.0));
+            from.set_curve(i, Curve::Linear);
+        }
+        let mut k = Keyframes::new();
+        for t in [9.0, 10.0, 11.5, 13.0, 14.0] {
+            k.set(t, f(0.0, 0.0, 0.0, 100.0));
+        }
+        let points = Keyframes::placed(from.as_slice(), 10.0, 60.0);
+        assert_eq!(k.count_under(&points), 3);
+        k.paste(&points);
+        let times: Vec<f64> = k.iter().map(|k| k.time).collect();
+        assert_eq!(times, [9.0, 10.0, 11.0, 13.0, 14.0]);
+        assert_eq!(k.as_slice()[1..4], points);
+        assert_eq!((k.as_slice()[0].curve, k.as_slice()[3].curve), (Curve::Smooth, Curve::Linear));
+        // what would be after the end is left out
+        assert_eq!(Keyframes::placed(from.as_slice(), 10.0, 12.0).len(), 2);
+        assert!(Keyframes::placed(&[], 10.0, 12.0).is_empty());
+    }
+
+    #[test]
+    fn paste_over_a_followed_path() {
+        let mut k = Keyframes::new();
+        for t in [2.0, 4.0, 6.0] {
+            k.set(t, f(0.0, 0.0, 0.0, 100.0));
+        }
+        let followed = |time| Keyframe { time, framing: f(50.0, 0.0, 0.0, 100.0), curve: Curve::Linear, followed: Some(Followed { stretch: 0, score: 0.5 }) };
+        k.write_stretch(0, [1.0, 3.0, 5.0, 7.0].map(followed).to_vec());
+        let copied = [2.5, 5.5].map(|t| Keyframe { followed: None, ..followed(t) });
+        k.paste(&copied);
+        k.remove_stretch(0);
+        // the old one at 4 s does not come back among the pasted ones
+        assert_eq!(k.iter().map(|k| k.time).collect::<Vec<_>>(), [2.0, 2.5, 5.5, 6.0]);
     }
 
     #[test]

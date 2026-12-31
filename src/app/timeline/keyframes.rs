@@ -5,7 +5,9 @@
 use eframe::egui;
 
 use super::draw::Label;
-use super::{Interaction, Scale};
+use super::{Interaction, Scale, curves};
+use crate::app::widgets::{menu_entries, menu_inset, menu_options};
+use crate::app::menu::command_key;
 use crate::playback::format_time;
 use crate::reframe::follow::Trust;
 use crate::reframe::{Curve, Keyframe, Keyframes};
@@ -19,38 +21,10 @@ const DIAMOND_HOVER: f32 = 7.5;
 /// keyframe lands on the first frame at or after its time, up to one frame later.
 pub const HERE: f64 = 0.04;
 
-const CURVES: [Curve; 10] = [
-    Curve::Smooth,
-    Curve::Linear,
-    Curve::EaseIn,
-    Curve::EaseOut,
-    Curve::Quick,
-    Curve::Cut,
-    Curve::Continuous,
-    Curve::Back,
-    Curve::Elastic,
-    Curve::ContinuousElastic,
-];
-
-/// Name of a curve (menu).
-fn curve_label(curve: Curve) -> String {
-    match curve {
-        Curve::Smooth => tr!("timeline-curve-smooth"),
-        Curve::Linear => tr!("timeline-curve-linear"),
-        Curve::EaseIn => tr!("timeline-curve-ease-in"),
-        Curve::EaseOut => tr!("timeline-curve-ease-out"),
-        Curve::Quick => tr!("timeline-curve-quick"),
-        Curve::Cut => tr!("timeline-curve-cut"),
-        Curve::Continuous => tr!("timeline-curve-continuous"),
-        Curve::Back => tr!("timeline-curve-back"),
-        Curve::Elastic => tr!("timeline-curve-elastic"),
-        Curve::ContinuousElastic => tr!("timeline-curve-continuous-elastic"),
-    }
-}
-
 /// What the context menu of a diamond asked.
 enum Action {
     Goto,
+    Copy,
     Remove,
     /// The whole followed path it belongs to.
     RemoveFollowed,
@@ -108,9 +82,11 @@ pub(super) fn edit(ui: &egui::Ui, lane: egui::Rect, scale: &Scale, keyframes: &m
             action = Some((index, chosen));
         }
         diamonds.push(Diamond { index, x, active: r.hovered() || r.dragged() });
+        r.on_hover_ui(|ui| curves::popup(ui, keyframe, before.get(index + 1).map(|k| k.time)));
     }
     match action {
         Some((i, Action::Goto)) => result.seek_to = Some(before[i].time),
+        Some((i, Action::Copy)) => result.copy = Some(before[i].time),
         Some((i, Action::Remove)) => {
             keyframes.remove(i);
             result.keyframes_changed = true;
@@ -136,6 +112,7 @@ fn followed_line(ui: &egui::Ui, lane: egui::Rect, scale: &Scale, keyframes: &Key
     }
     if let Some(time) = ui.data(|d| d.get_temp::<Option<f64>>(id)).flatten() {
         r.context_menu(|ui| {
+            menu_entries(ui);
             if ui.button(tr!("follow-remove")).clicked() {
                 result.remove_followed = Some(time);
                 ui.close();
@@ -151,12 +128,17 @@ fn followed_line(ui: &egui::Ui, lane: egui::Rect, scale: &Scale, keyframes: &Key
 fn menu(diamond: &egui::Response, keyframe: &Keyframe, is_last: bool) -> Option<Action> {
     let mut action = None;
     diamond.context_menu(|ui| {
-        ui.weak(tr!("timeline-keyframe-at", time = format_time(keyframe.time)));
+        menu_entries(ui);
+        menu_inset(ui, |ui| ui.weak(tr!("timeline-keyframe-at", time = format_time(keyframe.time))));
         if ui.button(tr!("timeline-keyframe-go")).clicked() {
             action = Some(Action::Goto);
             ui.close();
         }
-        if ui.button(tr!("timeline-keyframe-remove")).clicked() {
+        if ui.add(egui::Button::new(tr!("keyframes-copy")).shortcut_text(command_key(ui.ctx(), egui::Key::C))).clicked() {
+            action = Some(Action::Copy);
+            ui.close();
+        }
+        if ui.add(egui::Button::new(tr!("timeline-keyframe-remove")).shortcut_text(tr!("key-delete"))).clicked() {
             action = Some(Action::Remove);
             ui.close();
         }
@@ -166,11 +148,10 @@ fn menu(diamond: &egui::Response, keyframe: &Keyframe, is_last: bool) -> Option<
         }
         ui.add_enabled_ui(!is_last, |ui| {
             ui.menu_button(tr!("timeline-keyframe-curve"), |ui| {
-                for c in CURVES {
-                    if ui.radio(keyframe.curve == c, curve_label(c)).clicked() {
-                        action = Some(Action::SetCurve(c));
-                        ui.close();
-                    }
+                menu_options(ui);
+                if let Some(c) = curves::menu(ui, keyframe.curve) {
+                    action = Some(Action::SetCurve(c));
+                    ui.close();
                 }
             });
         });

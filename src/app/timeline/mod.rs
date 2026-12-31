@@ -7,6 +7,7 @@
 //! `show` first reads the mouse, then draws. The parts: `zoom` (what is visible), `range`,
 //! `keyframes`, `filmstrip` (the thumbnails) and `draw` (what only needs drawing).
 
+mod curves;
 mod draw;
 mod filmstrip;
 mod keyframes;
@@ -48,6 +49,8 @@ pub struct Interaction {
     pub seek_to: Option<f64>,
     /// The keyframes were changed (moved, removed, curve) and must be saved.
     pub keyframes_changed: bool,
+    /// "Copy keyframe" was chosen on the one at this second.
+    pub copy: Option<f64>,
     /// "Remove the followed path" was chosen, at this second.
     pub remove_followed: Option<f64>,
 }
@@ -94,7 +97,7 @@ pub fn show(
     let overview = ui.interact(overview_rect, ui.scope_id().with("overview"), egui::Sense::click_and_drag());
     let response = ui.interact(strip_rect, ui.scope_id().with("strip"), egui::Sense::click_and_drag());
     let mut result =
-        Interaction { response, pointer_time: None, dragged_end: None, on_handles: Vec::new(), seek_to: None, keyframes_changed: false, remove_followed: None };
+        Interaction { response, pointer_time: None, dragged_end: None, on_handles: Vec::new(), seek_to: None, keyframes_changed: false, copy: None, remove_followed: None };
     if duration <= 0.0 {
         return result;
     }

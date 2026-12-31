@@ -6,7 +6,7 @@ use egui_phosphor::regular as icons;
 use super::Gyrex;
 use std::time::{Duration, Instant};
 
-use crate::app::widgets::checkbox;
+use crate::app::widgets::{buttons_row, checkbox, dropdown};
 use crate::i18n::Language;
 use crate::media::hwdecode::{self, Card};
 use crate::settings::Settings;
@@ -37,17 +37,14 @@ fn card_row(ui: &mut egui::Ui, cards: &[Card], choice: &mut Option<String>) {
     // a card no longer there counts as "automatic"
     let chosen = cards.iter().find(|c| Some(&c.id) == choice.as_ref());
     ui.strong(tr!("settings-card"));
-    egui::ComboBox::from_id_salt("graphics-card")
-        .width(ui.available_width())
-        .selected_text(chosen.map_or_else(|| tr!("settings-card-auto"), card_label))
-        .show_ui(ui, |ui| {
-            ui.selectable_value(choice, None, tr!("settings-card-auto"));
-            for c in cards {
-                ui.selectable_value(choice, Some(c.id.clone()), card_label(c));
-            }
-        })
-        .response
-        .on_hover_text(tr!("settings-card-hint"));
+    let (width, shown) = (ui.available_width(), chosen.map_or_else(|| tr!("settings-card-auto"), card_label));
+    dropdown(ui, "graphics-card", Some(width), shown, |ui| {
+        ui.selectable_value(choice, None, tr!("settings-card-auto"));
+        for c in cards {
+            ui.selectable_value(choice, Some(c.id.clone()), card_label(c));
+        }
+    })
+    .on_hover_text(tr!("settings-card-hint"));
     if let Some(used) = cards.iter().find(|c| c.in_use) {
         ui.small(tr!("settings-card-in-use", name = used.name.as_str()));
     }
@@ -76,22 +73,22 @@ impl Gyrex {
             .default_pos(ctx.content_rect().center())
             .show(ctx, |ui| {
                 ui.set_width(460.0);
-                ui.horizontal(|ui| {
+                egui::Grid::new("language and theme").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
                     ui.strong(tr!("settings-language"));
-                    egui::ComboBox::from_id_salt("language").selected_text(edited.language.label()).show_ui(ui, |ui| {
+                    dropdown(ui, "language", Some(180.0), edited.language.label(), |ui| {
                         for l in Language::all() {
                             let label = l.label();
                             ui.selectable_value(&mut edited.language, l, label);
                         }
                     });
-                });
-                ui.horizontal(|ui| {
+                    ui.end_row();
                     ui.strong(tr!("settings-theme"));
-                    egui::ComboBox::from_id_salt("theme").selected_text(edited.theme.label()).show_ui(ui, |ui| {
+                    dropdown(ui, "theme", Some(180.0), edited.theme.label(), |ui| {
                         for t in Theme::all() {
                             ui.selectable_value(&mut edited.theme, t, t.label());
                         }
                     });
+                    ui.end_row();
                 });
                 if let Some((_, cards)) = &self.cards {
                     card_row(ui, cards, &mut edited.graphics_card);
@@ -108,7 +105,7 @@ impl Gyrex {
                 ui.add_space(8.0);
 
                 ui.strong(tr!("settings-import"));
-                ui.horizontal(|ui| {
+                buttons_row(ui, |ui| {
                     ui.label(tr!("settings-destination"));
                     if ui.button(format!("{}  {}", icons::FOLDER_OPEN, tr!("common-choose"))).clicked()
                         && let Some(folder) = rfd::FileDialog::new()
@@ -125,7 +122,7 @@ impl Gyrex {
                 ui.add_space(8.0);
                 ui.separator();
 
-                ui.horizontal(|ui| {
+                buttons_row(ui, |ui| {
                     if self.confirm_reset {
                         ui.label(tr!("settings-reset-question"));
                         if ui.button(tr!("settings-reset-yes")).clicked() {

@@ -96,8 +96,8 @@ impl Gyrex {
             Some(Follow::Choosing { .. }) => tr!("follow-button-cancel"),
             Some(Follow::Following { .. }) => tr!("menu-framing-follow-end"),
         };
-        let r = ui
-            .selectable_label(self.follow.is_some(), format!("{}  {text}", icons::CROSSHAIR))
+        let text = format!("{}  {text}", icons::CROSSHAIR);
+        let r = super::widgets::panel_buttons(ui, |ui| ui.selectable_label(self.follow.is_some(), text))
             .on_hover_text(tr!("follow-button-hint"));
         r.surrender_focus();
         r.clicked()

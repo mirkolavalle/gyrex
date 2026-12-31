@@ -18,7 +18,7 @@ use crate::insta360::seam::{SECTORS, Shift};
 use crate::settings::Settings;
 use crate::insta360::stabilization::Mode;
 use crate::gpu::view360::{self, Slot, View};
-use crate::app::widgets::{checkbox, library_row};
+use crate::app::widgets::{buttons_row, checkbox, dropdown, library_row, main_button};
 use crate::tr;
 
 /// Size of the 360 preview, to the right of the list.
@@ -446,7 +446,7 @@ impl ImportWindow {
 
     /// Source and destination.
     fn header(&mut self, ui: &mut egui::Ui, settings: &mut Settings, sources: &[PathBuf]) {
-        ui.horizontal(|ui| {
+        buttons_row(ui, |ui| {
             ui.strong(tr!("import-source"));
             if ui.button(format!("{}  {}", icons::FOLDER_OPEN, tr!("common-choose"))).clicked()
                 && let Some(folder) = rfd::FileDialog::new().set_title(tr!("import-source-title")).pick_folder()
@@ -465,19 +465,17 @@ impl ImportWindow {
             }
             _ => {
                 let current = self.source.as_ref().map(|s| source_label(s, &self.detected)).unwrap_or_default();
-                egui::ComboBox::from_id_salt("source")
-                    .width(ui.available_width())
-                    .selected_text(current)
-                    .show_ui(ui, |ui| {
-                        for s in sources {
-                            ui.selectable_value(&mut self.source, Some(s.clone()), source_label(s, &self.detected));
-                        }
-                    });
+                let width = ui.available_width();
+                dropdown(ui, "source", Some(width), current, |ui| {
+                    for s in sources {
+                        ui.selectable_value(&mut self.source, Some(s.clone()), source_label(s, &self.detected));
+                    }
+                });
             }
         }
         ui.add_space(8.0);
 
-        ui.horizontal(|ui| {
+        buttons_row(ui, |ui| {
             ui.strong(tr!("import-destination"));
             let label = if settings.import_destination.is_some() { tr!("import-destination-change") } else { tr!("common-choose") };
             if ui.button(format!("{}  {label}", icons::FOLDER_OPEN)).clicked()
@@ -517,7 +515,7 @@ impl ImportWindow {
             return;
         }
 
-        // The part at the bottom has a fixed height (the most it can need: three rows), so
+        // The part at the bottom has a fixed height (the most it can need), so
         // list + bottom never exceed the window: if they did, the resizable window would
         // grow at every frame.
         let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
@@ -540,7 +538,7 @@ impl ImportWindow {
     /// Selection buttons and the scrolling list of the videos, leaving `below` free at the bottom.
     fn list_body(&mut self, ui: &mut egui::Ui, total: usize, below: f32) {
         let copying = self.copier.is_some();
-        ui.add_enabled_ui(!copying, |ui| ui.horizontal(|ui| {
+        ui.add_enabled_ui(!copying, |ui| buttons_row(ui, |ui| {
             ui.label(tr!("import-select"));
             if ui.button(tr!("import-select-all")).clicked() {
                 self.selected = self.entries().iter().map(|e| e.path.clone()).collect();
@@ -615,7 +613,7 @@ impl ImportWindow {
             let p = c.progress();
             let fraction = if p.total_bytes > 0 { p.done_bytes as f32 / p.total_bytes as f32 } else { 0.0 };
             ui.add(egui::ProgressBar::new(fraction).show_percentage());
-            ui.horizontal(|ui| {
+            buttons_row(ui, |ui| {
                 let index = (p.index + 1) as u64;
                 let mut text = if p.checking {
                     tr!("import-verifying", index = index, total = p.files, name = p.current.as_str())
@@ -636,7 +634,7 @@ impl ImportWindow {
                 });
             });
             if self.confirm_close {
-                ui.horizontal(|ui| {
+                buttons_row(ui, |ui| {
                     ui.colored_label(crate::theme::colors().warning, tr!("import-stop-question"));
                     if ui.button(tr!("common-yes-stop")).clicked() {
                         c.cancel();
@@ -651,13 +649,12 @@ impl ImportWindow {
             return;
         }
 
-        ui.horizontal(|ui| {
+        buttons_row(ui, |ui| {
             let bytes: u64 = self.entries().iter().filter(|e| self.selected.contains(&e.path)).flat_map(|e| e.to_import(!self.without_small)).map(|(_, b)| b).sum();
             ui.label(tr!("import-selected", count = self.selected.len(), size = library::format_size(bytes)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let ready = !self.selected.is_empty() && destination.is_some();
-                let r = ui
-                    .add_enabled(ready, egui::Button::new(format!("{}  {}", icons::DOWNLOAD_SIMPLE, tr!("import-button"))))
+                let r = main_button(ui, ready, format!("{}  {}", icons::DOWNLOAD_SIMPLE, tr!("import-button")))
                     .on_disabled_hover_text(if destination.is_none() {
                         tr!("import-disabled-destination")
                     } else {
@@ -677,7 +674,7 @@ impl ImportWindow {
             ui.colored_label(crate::theme::colors().error, e);
         }
         if let Some((outcome, took)) = &self.last_copy {
-            ui.horizontal(|ui| {
+            buttons_row(ui, |ui| {
                 match outcome {
                     Outcome::Completed { copied, skipped, bytes, repaired } => {
                         let mut text = format!(
@@ -715,8 +712,8 @@ impl ImportWindow {
     }
 }
 
-/// Rows of the part below the list (selection or progress, then error/outcome or confirmation).
-const FOOTER_ROWS: f32 = 3.0;
+/// Height, in rows of text, of the part below the list (selection or progress, then error/outcome or confirmation).
+const FOOTER_ROWS: f32 = 4.0;
 
 /// Space kept free on the right of a row for the preview eye.
 const EYE_SPACE: f32 = 40.0;

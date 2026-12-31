@@ -10,6 +10,7 @@ common-no = No
 common-yes-stop = Sì, interrompi
 common-time-left = mancano { $time }
 common-view-drag-hint = trascina per girare, rotella per lo zoom
+key-delete = Canc
 
 ## File menu
 
@@ -23,17 +24,17 @@ menu-file-quit = Esci
 ## View menu
 
 menu-view = Vista
-menu-view-stabilization = Stabilizzazione (G)
-menu-view-rolling-shutter = Correzione rolling shutter (R)
-menu-view-dynamic-seam = Cucitura dinamica (K)
-menu-view-show-seam = Mostra la giunzione (J)
+menu-view-stabilization = Stabilizzazione
+menu-view-rolling-shutter = Correzione rolling shutter
+menu-view-dynamic-seam = Cucitura dinamica
+menu-view-show-seam = Mostra la giunzione
 menu-view-format = Formato
 menu-view-panel = Pannello impostazioni
 menu-view-color = Regolazioni colore…
 menu-view-camera-info = Informazioni sulla camera…
 menu-view-planet = Pianetino
 menu-view-tunnel = Tubo
-menu-view-reset = Vista al centro (0)
+menu-view-reset = Vista al centro
 
 ## Framing menu
 
@@ -175,6 +176,18 @@ timeline-curve-continuous = Continuo
 timeline-curve-back = Rimbalzo
 timeline-curve-elastic = Elastico
 timeline-curve-continuous-elastic = Continuo elastico
+timeline-curve-smooth-hint = parte piano, accelera e rallenta prima di arrivare
+timeline-curve-linear-hint = sempre alla stessa velocità, con partenza e arrivo netti
+timeline-curve-ease-in-hint = parte piano e arriva veloce
+timeline-curve-ease-out-hint = parte veloce e arriva piano
+timeline-curve-quick-hint = come Morbido, ma più rapido al centro
+timeline-curve-cut-hint = resta fermo, poi salta all'inquadratura successiva
+timeline-curve-continuous-hint = passa per i punti chiave senza fermarsi
+timeline-curve-back-hint = supera un po' il punto di arrivo, poi torna indietro
+timeline-curve-elastic-hint = oscilla come una molla prima di fermarsi
+timeline-curve-continuous-elastic-hint = come Continuo, ma può andare un po' oltre un punto chiave
+timeline-keyframe-last = ultimo punto chiave: da qui la vista resta ferma
+timeline-keyframe-stretch = { $from } { $arrow } { $to } · { $seconds } s
 timeline-menu-at-time = a { $time }
 timeline-mark-in-here = Segna inizio qui
 timeline-mark-out-here = Segna fine qui
@@ -188,6 +201,41 @@ timeline-keyframe-go = Vai al punto
 timeline-keyframe-remove = Togli il punto
 timeline-keyframe-curve = Curva verso il punto successivo
 timeline-zoom-hint = Ctrl + rotella per ingrandire
+
+## Copy and paste of the keyframes
+
+keyframes-copy = Copia punto chiave
+keyframes-copy-all = Copia tutti i punti chiave
+keyframes-paste =
+    { $count ->
+        [0] Incolla punto chiave
+        [one] Incolla il punto chiave
+       *[other] Incolla i { $count } punti chiave
+    }
+keyframes-paste-here =
+    { $count ->
+        [0] Incolla punto chiave qui
+        [one] Incolla il punto chiave qui
+       *[other] Incolla i { $count } punti chiave da qui
+    }
+keyframes-copied =
+    { $count ->
+        [one] Punto chiave copiato
+       *[other] { $count } punti chiave copiati
+    }
+keyframes-none-here = Per copiare un punto chiave fermati sul suo rombo.
+keyframes-left-out =
+    { $count ->
+        [one] Un punto chiave non è stato incollato: andrebbe oltre la fine del video.
+       *[other] { $count } punti chiave non sono stati incollati: andrebbero oltre la fine del video.
+    }
+app-paste-keyframes-title = Incolla punti chiave
+app-paste-keyframes-question =
+    { $count ->
+        [one] Dove vuoi incollarli c'è già un punto chiave. Sostituirlo?
+       *[other] Dove vuoi incollarli ci sono già { $count } punti chiave. Sostituirli?
+    }
+app-paste-keyframes-yes = Sì, sostituisci
 
 ## Camera
 

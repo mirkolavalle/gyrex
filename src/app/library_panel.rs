@@ -6,7 +6,7 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::list_order::{drag_row, dragged, sort_button};
-use super::widgets::library_row;
+use super::widgets::{library_row, menu_entries, menu_inset, panel_buttons};
 use super::{Asked, Gyrex};
 use crate::media::library::Entry;
 use crate::reframe;
@@ -60,7 +60,7 @@ impl Gyrex {
             egui::Frame::new().inner_margin(TITLE_MARGIN).show(ui, |ui| ui.horizontal(|ui| {
                 ui.reset_style();
                 ui.strong(tr!("app-library-title", count = count));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| panel_buttons(ui, |ui| {
                     ui.add_enabled_ui(!locked && count > 0, |ui| empty_button(ui, asked));
                     let remove = ui.add_enabled(selected.is_some() && !locked, egui::Button::new(icons::TRASH));
                     if remove.on_hover_text(tr!("library-remove-hint")).clicked() {
@@ -71,7 +71,7 @@ impl Gyrex {
                         asked.archive = selected.map(|e| (e.path.clone(), !e.archived));
                     }
                     ui.add_enabled_ui(library.entries.len() > 1, |ui| sort_button(ui, library.sorting(), asked));
-                });
+                }));
             }));
             let archived = library.part(true).count();
             if archived > 0 {
@@ -131,6 +131,7 @@ fn row(ui: &mut egui::Ui, entry: &Entry, selected: bool, removable: bool, asked:
         asked.open = Some(entry.path.clone());
     }
     r.context_menu(|ui| {
+        menu_entries(ui);
         if entry.missing && ui.button(format!("{}  {}", icons::MAGNIFYING_GLASS, tr!("library-find"))).clicked() {
             asked.find = Some(entry.path.clone());
         }
@@ -149,7 +150,8 @@ fn row(ui: &mut egui::Ui, entry: &Entry, selected: bool, removable: bool, asked:
 /// Empties the list; it asks for confirmation in a small menu.
 fn empty_button(ui: &mut egui::Ui, asked: &mut Asked) {
     let menu = ui.menu_button(icons::BROOM, |ui| {
-        ui.weak(tr!("library-empty-note"));
+        menu_entries(ui);
+        menu_inset(ui, |ui| ui.weak(tr!("library-empty-note")));
         if ui.button(tr!("library-empty-yes")).clicked() {
             asked.empty_list = true;
             ui.close();

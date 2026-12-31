@@ -8,6 +8,7 @@ use super::SETTINGS_WIDTH;
 use super::job::{Outcome, Progress, State};
 use super::pipeline::Slower;
 use super::window::ExportWindow;
+use crate::app::widgets::{buttons_row, main_button};
 use crate::media::hwdecode::DecodeOn;
 use crate::media::library::format_size;
 use crate::playback::format_time;
@@ -46,7 +47,7 @@ impl ExportWindow {
         let p = e.progress();
         let fraction = if p.frames_total > 0 { (p.frames_done as f32 / p.frames_total as f32).min(1.0) } else { 0.0 };
         ui.add(egui::ProgressBar::new(fraction).show_percentage());
-        ui.horizontal(|ui| {
+        buttons_row(ui, |ui| {
             ui.add(egui::Label::new(progress_text(&p)).truncate());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button(format!("{}  {}", icons::X_CIRCLE, tr!("common-cancel"))).clicked() {
@@ -64,7 +65,7 @@ impl ExportWindow {
 
     /// "Stop the export?": yes also closes the window.
     fn stop_question(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        buttons_row(ui, |ui| {
             ui.colored_label(crate::theme::colors().warning, tr!("export-stop-question"));
             let stop = ui.button(tr!("common-yes-stop")).clicked();
             if ui.button(tr!("common-no")).clicked() {
@@ -100,7 +101,7 @@ impl ExportWindow {
                 };
                 let text = egui::RichText::new(format!("{}  {done}", icons::CHECK_CIRCLE)).color(crate::theme::colors().ok);
                 ui.add(egui::Label::new(text).truncate());
-                if ui.button(open).clicked() {
+                if buttons_row(ui, |ui| ui.button(open)).inner.clicked() {
                     crate::system::open(target);
                 }
             }
@@ -124,11 +125,11 @@ impl ExportWindow {
         let running = self.is_running();
         let ready = ready && !self.files().is_empty();
         let mut pressed = None;
-        ui.horizontal(|ui| {
+        buttons_row(ui, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let button = egui::Button::new(format!("{}  {}", icons::EXPORT, tr!("export-button")));
+                let export = format!("{}  {}", icons::EXPORT, tr!("export-button"));
                 let why_not = if running { tr!("export-in-progress") } else { tr!("export-choose-range") };
-                if ui.add_enabled(ready && !running, button).on_disabled_hover_text(why_not).clicked() {
+                if main_button(ui, ready && !running, export).on_disabled_hover_text(why_not).clicked() {
                     pressed = Some(Pressed::Export);
                 }
                 if ui.button(tr!("common-close")).clicked() {

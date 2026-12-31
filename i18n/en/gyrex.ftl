@@ -14,6 +14,8 @@ common-yes-stop = Yes, stop
 # Part of a progress line, after " · "
 common-time-left = { $time } left
 common-view-drag-hint = drag to look around, mouse wheel to zoom
+# The Delete key, as written on the keyboard
+key-delete = Del
 
 ## File menu
 
@@ -27,18 +29,18 @@ menu-file-quit = Quit
 ## View menu
 
 menu-view = View
-menu-view-stabilization = Stabilization (G)
+menu-view-stabilization = Stabilization
 # Also in the settings panel over the video
-menu-view-rolling-shutter = Rolling shutter correction (R)
-menu-view-dynamic-seam = Dynamic seam (K)
-menu-view-show-seam = Show the seam (J)
+menu-view-rolling-shutter = Rolling shutter correction
+menu-view-dynamic-seam = Dynamic seam
+menu-view-show-seam = Show the seam
 menu-view-format = Aspect ratio
 menu-view-panel = Settings panel
 menu-view-color = Color adjustments…
 menu-view-camera-info = Camera info…
 menu-view-planet = Little planet
 menu-view-tunnel = Tunnel
-menu-view-reset = Reset view (0)
+menu-view-reset = Reset view
 
 ## Framing menu
 
@@ -196,6 +198,20 @@ timeline-curve-continuous = Continuous
 timeline-curve-back = Overshoot
 timeline-curve-elastic = Elastic
 timeline-curve-continuous-elastic = Continuous elastic
+# How the view moves with each curve (popup of a keyframe)
+timeline-curve-smooth-hint = starts gently, speeds up, and slows down before it arrives
+timeline-curve-linear-hint = always at the same speed, with a sudden start and stop
+timeline-curve-ease-in-hint = starts slowly and arrives fast
+timeline-curve-ease-out-hint = starts fast and arrives gently
+timeline-curve-quick-hint = like Smooth, but faster in the middle
+timeline-curve-cut-hint = stays still, then jumps to the next framing
+timeline-curve-continuous-hint = passes through the keyframes without stopping
+timeline-curve-back-hint = goes a little past the target, then comes back
+timeline-curve-elastic-hint = swings like a spring before it settles
+timeline-curve-continuous-elastic-hint = like Continuous, but it may go a little past a keyframe
+timeline-keyframe-last = last keyframe: from here the view stays still
+# From one keyframe to the next, and how long it takes
+timeline-keyframe-stretch = { $from } { $arrow } { $to } · { $seconds } s
 # Header of the context menu: the clicked time
 timeline-menu-at-time = at { $time }
 timeline-mark-in-here = Set start here
@@ -210,6 +226,44 @@ timeline-keyframe-go = Go to keyframe
 timeline-keyframe-remove = Remove keyframe
 timeline-keyframe-curve = Curve to the next keyframe
 timeline-zoom-hint = Ctrl + mouse wheel to zoom in
+
+## Copy and paste of the keyframes
+
+keyframes-copy = Copy keyframe
+keyframes-copy-all = Copy all keyframes
+# Nothing was copied yet: 0, and the entry is disabled
+keyframes-paste =
+    { $count ->
+        [0] Paste keyframe
+        [one] Paste the keyframe
+       *[other] Paste the { $count } keyframes
+    }
+# The first at the clicked time, the others after it
+keyframes-paste-here =
+    { $count ->
+        [0] Paste keyframe here
+        [one] Paste the keyframe here
+       *[other] Paste the { $count } keyframes from here
+    }
+# Notices over the video
+keyframes-copied =
+    { $count ->
+        [one] Keyframe copied
+       *[other] { $count } keyframes copied
+    }
+keyframes-none-here = To copy a keyframe, stop on its diamond.
+keyframes-left-out =
+    { $count ->
+        [one] One keyframe was not pasted: it would be after the end of the video.
+       *[other] { $count } keyframes were not pasted: they would be after the end of the video.
+    }
+app-paste-keyframes-title = Paste keyframes
+app-paste-keyframes-question =
+    { $count ->
+        [one] There is already a keyframe where you are pasting. Replace it?
+       *[other] There are already { $count } keyframes where you are pasting. Replace them?
+    }
+app-paste-keyframes-yes = Yes, replace
 
 ## Camera
 
