@@ -587,6 +587,7 @@ theme-classic = Classic
 theme-midnight = Midnight
 theme-graphite = Graphite
 theme-slate = Slate
+theme-amber = Amber
 theme-black = Black
 theme-dusk = Dusk
 theme-light = Light

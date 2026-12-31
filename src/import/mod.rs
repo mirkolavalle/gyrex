@@ -733,14 +733,18 @@ fn hint(ui: &egui::Ui, rect: egui::Rect, icon: &str, text: String) {
     painter.galley(egui::pos2(rect.center().x, below), text, color);
 }
 
-/// The "preview" eye on the right of a row, after the texts: on hover, and fixed (blue)
+/// The "preview" eye on the right of a row, after the texts: on hover, and fixed (colored)
 /// on the row being previewed.
 fn preview_eye(ui: &egui::Ui, row: egui::Rect, active: bool) {
     let painter = ui.painter();
     let center = egui::pos2(row.right() - EYE_SPACE / 2.0, row.center().y);
-    let fill = if active { ui.visuals().selection.bg_fill } else { egui::Color32::from_black_alpha(170) };
+    let (fill, eye) = if active {
+        (ui.visuals().selection.bg_fill, crate::theme::colors().on_accent_strong)
+    } else {
+        (egui::Color32::from_black_alpha(170), egui::Color32::WHITE)
+    };
     painter.circle_filled(center, 15.0, fill);
-    painter.text(center, egui::Align2::CENTER_CENTER, icons::EYE, egui::FontId::proportional(18.0), egui::Color32::WHITE);
+    painter.text(center, egui::Align2::CENTER_CENTER, icons::EYE, egui::FontId::proportional(18.0), eye);
 }
 
 /// How a source is shown: detected cards with the name of their volume.

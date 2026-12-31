@@ -45,6 +45,7 @@
   "strong": "#12161c",
   "accent": "#2163c4",
   "on_accent": "#eaf2ff",
+  "on_accent_strong": "#ffffff",
   "link": "#1a5fc4",
   "ok": "#1c7a3e",
   "warning": "#9a5b00",

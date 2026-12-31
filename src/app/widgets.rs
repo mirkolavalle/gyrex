@@ -253,9 +253,9 @@ pub fn library_row(
     }
     let body = egui::TextStyle::Body.resolve(ui.style());
     let small = egui::FontId::proportional(body.size * 0.85);
-    // on the blue background of the selected row the usual greys are hard to read
+    // on the background of the selected row the usual greys are hard to read
     let (strong, weak) = if selected {
-        (egui::Color32::WHITE, ui.visuals().selection.stroke.color)
+        (theme::colors().on_accent_strong, ui.visuals().selection.stroke.color)
     } else {
         let strong = if entry.missing { ui.visuals().weak_text_color() } else { ui.visuals().strong_text_color() };
         (strong, ui.visuals().weak_text_color())

@@ -159,6 +159,9 @@ pub struct Colors {
     /// Text on `accent`.
     #[serde(deserialize_with = "hex")]
     pub on_accent: Color32,
+    /// The name of the selected video, on the same background.
+    #[serde(deserialize_with = "hex")]
+    pub on_accent_strong: Color32,
     #[serde(deserialize_with = "hex")]
     pub link: Color32,
     #[serde(deserialize_with = "hex")]
@@ -410,6 +413,7 @@ mod tests {
                 ("panels from each other", c.divider, c.panel, 1.2),
                 ("buttons", c.button_text, c.button, 4.5),
                 ("chosen", c.on_accent, c.accent, 4.5),
+                ("name of the chosen video", c.on_accent_strong, c.accent, 4.5),
                 ("chosen option", c.chosen, over(c.chosen_fill, c.window), 4.5),
                 ("chosen button of a panel", c.chosen, over(c.panel_button_chosen, c.panel), 4.5),
                 ("chosen entry of a menu", c.chosen, over(c.menu_chosen, c.window), 4.5),

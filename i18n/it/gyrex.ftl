@@ -542,6 +542,7 @@ theme-classic = Classico
 theme-midnight = Notte
 theme-graphite = Grafite
 theme-slate = Ardesia
+theme-amber = Ambra
 theme-black = Nero
 theme-dusk = Tramonto
 theme-light = Chiaro
