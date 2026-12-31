@@ -20,9 +20,7 @@ pub(super) enum Command {
     Import,
     /// Export window for the marked range at this second (the only one, wherever it is), or for all.
     ExportRange(f64),
-    ExportRanges,
-    /// Export window for the whole video.
-    ExportAll,
+    ExportVideo,
     /// Window to export all the videos of the list.
     ExportBatch,
     Settings,
@@ -52,9 +50,7 @@ pub(super) const OPEN_FILE: egui::KeyboardShortcut = egui::KeyboardShortcut::new
 pub(super) const OPEN_FOLDER: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT), egui::Key::O);
 pub(super) const IMPORT: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::I);
-pub(super) const EXPORT_RANGES: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E);
-pub(super) const EXPORT_ALL: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT), egui::Key::E);
+pub(super) const EXPORT: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::E);
 pub(super) const SETTINGS: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Comma);
 pub(super) const QUIT: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Q);
 
@@ -69,10 +65,8 @@ pub(super) fn read_shortcuts(ctx: &egui::Context) -> Option<Command> {
             command = Some(Command::OpenFile);
         } else if i.consume_shortcut(&IMPORT) {
             command = Some(Command::Import);
-        } else if i.consume_shortcut(&EXPORT_ALL) {
-            command = Some(Command::ExportAll);
-        } else if i.consume_shortcut(&EXPORT_RANGES) {
-            command = Some(Command::ExportRanges);
+        } else if i.consume_shortcut(&EXPORT) {
+            command = Some(Command::ExportVideo);
         } else if i.consume_shortcut(&SETTINGS) {
             command = Some(Command::Settings);
         } else if i.consume_shortcut(&QUIT) {
@@ -315,18 +309,9 @@ impl Gyrex {
             asked.marks = Some(Change::Clear);
         }
         ui.separator();
-        if ui
-            .add_enabled(ranges > 0, item(icons::EXPORT, tr!("menu-export-range")).shortcut_text(shortcut(&EXPORT_RANGES)))
-            .on_disabled_hover_text(tr!("menu-export-range-disabled"))
-            .clicked()
-        {
-            asked.command = Some(Command::ExportRanges);
-        }
-        if ui
-            .add_enabled(position.is_some(), item(icons::EXPORT, tr!("menu-export-all")).shortcut_text(shortcut(&EXPORT_ALL)))
-            .clicked()
-        {
-            asked.command = Some(Command::ExportAll);
+        let export = item(icons::EXPORT, tr!("menu-export-video")).shortcut_text(shortcut(&EXPORT));
+        if ui.add_enabled(position.is_some(), export).clicked() {
+            asked.command = Some(Command::ExportVideo);
         }
         if ui.add(item(icons::STACK, tr!("menu-export-batch"))).clicked() {
             asked.command = Some(Command::ExportBatch);

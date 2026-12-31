@@ -229,9 +229,9 @@ pub struct Source<'a> {
 /// What the window is opened to export; it can be changed there.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum What {
-    WholeVideo,
-    /// All the marked ranges, or only the one with this number.
-    Ranges,
+    /// The marked ranges or, without any, the whole video.
+    Video,
+    /// Only the range with this number.
     Range(usize),
 }
 

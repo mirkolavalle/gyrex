@@ -147,7 +147,7 @@ impl ExportWindow {
         self.original_size = false;
         self.center = 0.0;
         self.duration = source.duration;
-        self.only_ranges = what != What::WholeVideo && !source.ranges.is_empty();
+        self.only_ranges = !source.ranges.is_empty();
         let ticked = |i: usize| !matches!(what, What::Range(only) if only != i);
         self.ranges = source.ranges.into_iter().enumerate().map(|(i, range)| RangeChoice { range, export: ticked(i) }).collect();
         self.framing = Framing::from(source.view);
@@ -425,7 +425,7 @@ mod tests {
     fn warns_before_overwriting() {
         let folder = std::env::temp_dir().join(format!("gyrex-overwritten-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let mut w = window(&[(1.0, 5.0), (10.0, 20.0)], What::Ranges);
+        let mut w = window(&[(1.0, 5.0), (10.0, 20.0)], What::Video);
         w.folder = Some(folder.clone());
         assert_eq!(w.overwritten(), 0);
         let jobs = w.jobs();
@@ -443,7 +443,7 @@ mod tests {
         w.last_done.0.pop();
         assert_eq!(w.overwritten(), 1, "stopped before the second");
 
-        w.open_for(source(&View::default(), &[(1.0, 5.0), (10.0, 20.0)]), What::Ranges);
+        w.open_for(source(&View::default(), &[(1.0, 5.0), (10.0, 20.0)]), What::Video);
         w.folder = Some(folder.clone());
         assert_eq!(w.overwritten(), 2, "opened again");
         std::fs::remove_dir_all(&folder).unwrap();
@@ -463,7 +463,8 @@ mod tests {
 
     #[test]
     fn suggested_names() {
-        let mut w = window(&[(135.0, 220.4)], What::WholeVideo);
+        let mut w = window(&[(135.0, 220.4)], What::Video);
+        w.only_ranges = false;
         assert_eq!(names(&w), ["_360.mp4"]);
         w.only_ranges = true;
         w.format = Format::Flat;
@@ -485,7 +486,7 @@ mod tests {
     fn a_file_for_each_range() {
         let ranges = [(5.0, 15.0), (20.1, 20.4), (20.5, 20.9), (60.0, 90.0)];
         assert_eq!(ticks(&window(&ranges, What::Range(2))), [false, false, true, false]);
-        let mut w = window(&ranges, What::Ranges);
+        let mut w = window(&ranges, What::Video);
         assert_eq!(names(&w), ["_360_0m05s-0m15s.mp4", "_360_0m20s-0m20s.mp4", "_360_0m20s-0m20s_2.mp4", "_360_1m00s-1m30s.mp4"]);
         w.ranges[1].export = false;
         w.ranges[3].export = false;
@@ -501,13 +502,13 @@ mod tests {
         assert!(w.files().is_empty());
         w.only_ranges = false;
         assert_eq!(w.files().len(), 1);
-        assert_eq!(window(&[], What::Ranges).files()[0].0, [(0.0, 343.0)]);
+        assert_eq!(window(&[], What::Video).files()[0].0, [(0.0, 343.0)]);
     }
 
     /// Never larger than the video, 4K unless asked; flat in 4K only from a 4K video.
     #[test]
     fn sizes() {
-        let mut w = window(&[], What::WholeVideo);
+        let mut w = window(&[], What::Video);
         let mut size = |video, format, large| {
             (w.video_size, w.format, w.original_size, w.uhd) = (video, format, large, large);
             w.jobs()[0].size
@@ -518,28 +519,28 @@ mod tests {
             assert_eq!([size(video, Format::Flat, false), size(video, Format::Flat, true)], [[1920, 1080], flat]);
         }
         // the window opens on 4K, whatever was chosen before
-        w.open_for(source(&View::default(), &[]), What::WholeVideo);
+        w.open_for(source(&View::default(), &[]), What::Video);
         assert!(!w.original_size);
     }
 
     /// The center is only of the 360 video, and is straight ahead each time the window opens.
     #[test]
     fn center_of_the_360() {
-        let mut w = window(&[], What::WholeVideo);
+        let mut w = window(&[], What::Video);
         w.framing.yaw = 30.0;
         assert_eq!(w.jobs()[0].framing.yaw, 0.0);
         w.center = -120.0;
         assert_eq!(w.jobs()[0].framing, Framing::center(-120.0));
         w.format = Format::Flat;
         assert_eq!(w.jobs()[0].framing.yaw, 30.0);
-        w.open_for(source(&View::default(), &[]), What::WholeVideo);
+        w.open_for(source(&View::default(), &[]), What::Video);
         assert_eq!(w.center, 0.0);
     }
 
     /// The ticked ranges in one file; it only matters with at least two.
     #[test]
     fn one_file_for_all() {
-        let mut w = window(&[(5.0, 15.0), (20.0, 30.0), (60.0, 90.0)], What::Ranges);
+        let mut w = window(&[(5.0, 15.0), (20.0, 30.0), (60.0, 90.0)], What::Video);
         assert_eq!(w.files().len(), 3);
         w.join = true;
         assert_eq!(names(&w), ["_360_3_ranges.mp4"]);
@@ -558,7 +559,7 @@ mod tests {
     /// The ranges changed in the player while the window is open.
     #[test]
     fn follows_the_player() {
-        let mut w = window(&[(5.0, 15.0), (20.0, 30.0)], What::Ranges);
+        let mut w = window(&[(5.0, 15.0), (20.0, 30.0)], What::Video);
         w.ranges[1].export = false;
         w.follow_ranges(&list(&[(5.0, 15.0), (20.0, 25.0), (40.0, 50.0)]));
         assert_eq!(ticks(&w), [true, false, true]);

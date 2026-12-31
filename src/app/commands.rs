@@ -70,7 +70,7 @@ impl Gyrex {
             return;
         }
         // these work on the keyframes, or need the whole graphics card: first those of the subject being followed
-        if matches!(command, Command::ExportRange(_) | Command::ExportRanges | Command::ExportAll | Command::ExportBatch | Command::AddKeyframe | Command::RemoveKeyframeHere | Command::PasteKeyframes(_) | Command::AddMove(..) | Command::ClearKeyframes) {
+        if matches!(command, Command::ExportRange(_) | Command::ExportVideo | Command::ExportBatch | Command::AddKeyframe | Command::RemoveKeyframeHere | Command::PasteKeyframes(_) | Command::AddMove(..) | Command::ClearKeyframes) {
             self.end_follow(None);
         }
         match command {
@@ -78,7 +78,7 @@ impl Gyrex {
             Command::OpenFolder => self.pick_folder(ctx),
             Command::Import => self.import.open = true,
             // one export at a time
-            Command::ExportRange(_) | Command::ExportRanges | Command::ExportAll if self.batch.is_running() => self.batch.open = true,
+            Command::ExportRange(_) | Command::ExportVideo if self.batch.is_running() => self.batch.open = true,
             Command::ExportBatch if self.export.is_running() => self.export.open = true,
             Command::ExportBatch => {
                 self.export.open = false;
@@ -86,10 +86,9 @@ impl Gyrex {
             }
             Command::ExportRange(t) => {
                 let range = self.video.as_ref().and_then(|v| v.marks().meant_at(t));
-                self.open_export(range.map_or(What::Ranges, What::Range));
+                self.open_export(range.map_or(What::Video, What::Range));
             }
-            Command::ExportRanges => self.open_export(What::Ranges),
-            Command::ExportAll => self.open_export(What::WholeVideo),
+            Command::ExportVideo => self.open_export(What::Video),
             Command::AddKeyframe => self.add_keyframe(),
             Command::RemoveKeyframeHere => self.remove_keyframe_here(),
             Command::CopyKeyframe(t) => self.copy_keyframe(t, ctx),
