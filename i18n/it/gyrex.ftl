@@ -354,6 +354,10 @@ export-shape-cropped = un po' meno ai lati rispetto al 16:9, e di più sopra e s
 export-resolution = Risoluzione:
 # Seguito dalla grandezza: Originale (5760×2880)
 export-original = Originale
+export-center = Si apre verso:
+export-center-hint = da che parte guarda il video quando si apre: 0° = davanti
+export-center-take-hint = si apre dalla parte in cui guarda adesso il lettore
+export-center-drag = oppure trascina l'anteprima a destra o a sinistra
 export-framing = Inquadratura:
 export-framing-follows =
     { $count ->
@@ -420,7 +424,7 @@ export-preview-exported-to = esportato fino a { $time }
 export-preview-no-video = nessun video
 export-preview-keyframes-hint = inquadratura dai punti chiave
 export-preview-follows = l'inquadratura segue i punti chiave
-export-preview-spherical = tutto intorno, in un rettangolo 2:1
+export-preview-spherical = nel riquadro, quello che si vede all'apertura
 export-preview-frame = mostra il fotogramma del lettore
 
 ## Export of all the videos

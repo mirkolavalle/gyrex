@@ -31,7 +31,7 @@ impl Projection {
 /// What to draw for one frame.
 pub struct Params {
     pub projection: Projection,
-    /// View direction in degrees (flat only; 0 for the 360).
+    /// View direction in degrees; for the 360 the center of the image (yaw).
     pub yaw: f32,
     pub pitch: f32,
     pub roll: f32,

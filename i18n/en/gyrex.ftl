@@ -391,6 +391,11 @@ export-shape-cropped = a little less at the sides than 16:9, and more above and 
 export-resolution = Resolution:
 # Followed by the size: Original (5760×2880)
 export-original = Original
+# Where the 360 video looks when it opens.
+export-center = Opens facing:
+export-center-hint = where the video looks when it opens: 0° = ahead
+export-center-take-hint = it opens on the side the player is looking at now
+export-center-drag = or drag the preview left or right
 export-framing = Framing:
 export-framing-follows =
     { $count ->
@@ -462,7 +467,7 @@ export-preview-exported-to = exported up to { $time }
 export-preview-no-video = no video
 export-preview-keyframes-hint = framing from the keyframes
 export-preview-follows = the framing follows the keyframes
-export-preview-spherical = all around, in a 2:1 rectangle
+export-preview-spherical = in the frame, what is seen when it opens
 export-preview-frame = shows the frame of the player
 
 ## Export of all the videos

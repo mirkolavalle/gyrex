@@ -48,6 +48,8 @@ pub struct ExportWindow {
     /// 360 video as large as the original instead of 4K.
     pub(super) original_size: bool,
     pub(super) framing: Framing,
+    /// Where the 360 video looks when it opens (degrees, 0 = ahead).
+    pub(super) center: f32,
     /// Keyframes of the video: when there are some, the flat export always follows them.
     pub(super) keyframes: Keyframes,
     pub(super) codec: Codec,
@@ -96,6 +98,7 @@ impl Default for ExportWindow {
             uhd: false,
             original_size: false,
             framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
+            center: 0.0,
             keyframes: Keyframes::new(),
             codec: Codec::H264,
             quality: Quality::High,
@@ -132,7 +135,7 @@ impl ExportWindow {
     }
 
     /// Opens the window for `source`, to export `what`. Format, shape, codec and quality stay as
-    /// last chosen, the 360 video starts from 4K; the rest is taken from the player.
+    /// last chosen, the 360 video starts from 4K and looks ahead; the rest is taken from the player.
     pub fn open_for(&mut self, source: Source, what: What) {
         self.open = true;
         if self.exporter.is_some() {
@@ -142,6 +145,7 @@ impl ExportWindow {
         self.video = source.video.to_path_buf();
         self.video_size = source.size;
         self.original_size = false;
+        self.center = 0.0;
         self.duration = source.duration;
         self.only_ranges = what != What::WholeVideo && !source.ranges.is_empty();
         let ticked = |i: usize| !matches!(what, What::Range(only) if only != i);
@@ -226,7 +230,7 @@ impl ExportWindow {
             spans,
             format: self.format,
             size: self.size(),
-            framing: self.framing,
+            framing: if self.format == Format::Spherical { Framing::center(self.center) } else { self.framing },
             keyframes: self.follows_keyframes().then(|| self.keyframes.clone()),
             codec: if self.only_h265() { Codec::H265 } else { self.codec },
             quality: self.quality,
@@ -516,6 +520,20 @@ mod tests {
         // the window opens on 4K, whatever was chosen before
         w.open_for(source(&View::default(), &[]), What::WholeVideo);
         assert!(!w.original_size);
+    }
+
+    /// The center is only of the 360 video, and is straight ahead each time the window opens.
+    #[test]
+    fn center_of_the_360() {
+        let mut w = window(&[], What::WholeVideo);
+        w.framing.yaw = 30.0;
+        assert_eq!(w.jobs()[0].framing.yaw, 0.0);
+        w.center = -120.0;
+        assert_eq!(w.jobs()[0].framing, Framing::center(-120.0));
+        w.format = Format::Flat;
+        assert_eq!(w.jobs()[0].framing.yaw, 30.0);
+        w.open_for(source(&View::default(), &[]), What::WholeVideo);
+        assert_eq!(w.center, 0.0);
     }
 
     /// The ticked ranges in one file; it only matters with at least two.

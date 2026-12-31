@@ -291,7 +291,7 @@ impl Stages<'_> {
             None => [Shift::default(); SECTORS],
         };
         let (projection, [yaw, pitch, roll]) = match job.format {
-            Format::Spherical => (Projection::Equirectangular, [0.0; 3]),
+            Format::Spherical => (Projection::Equirectangular, [job.framing.yaw, 0.0, 0.0]),
             Format::Flat => {
                 let f = job.framing_at(time);
                 (Projection::flat(f.fov, job.size), [f.yaw, f.pitch, f.roll])

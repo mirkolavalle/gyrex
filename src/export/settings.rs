@@ -37,6 +37,8 @@ impl ExportWindow {
             self.resolution_row(ui);
             if self.format == Format::Flat {
                 self.framing_row(ui, player_view);
+            } else {
+                self.center_row(ui, player_view);
             }
             let only_h265 = self.only_h265();
             codec_row(ui, &mut self.codec, only_h265);
@@ -203,6 +205,21 @@ impl ExportWindow {
         ui.end_row();
     }
 
+    /// Where the 360 video looks when it opens.
+    fn center_row(&mut self, ui: &mut egui::Ui, player_view: &View) {
+        ui.label(tr!("export-center"));
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.add(degrees(&mut self.center, -180.0..=180.0)).on_hover_text(tr!("export-center-hint"));
+                if take_button(ui, self.center != player_view.yaw, tr!("export-center-take-hint")) {
+                    self.center = player_view.yaw;
+                }
+            });
+            ui.weak(tr!("export-center-drag"));
+        });
+        ui.end_row();
+    }
+
     fn framing_numbers(&mut self, ui: &mut egui::Ui) {
         let f = &mut self.framing;
         ui.horizontal(|ui| {
@@ -221,13 +238,7 @@ impl ExportWindow {
 
     fn take_from_player(&mut self, ui: &mut egui::Ui, player_view: &View) {
         let player = Framing::from(player_view);
-        let button = egui::Button::new(format!("{}  {}", icons::CROSSHAIR, tr!("export-framing-take")));
-        let taken = ui
-            .add_enabled(self.framing != player, button)
-            .on_hover_text(tr!("export-framing-take-hint"))
-            .on_disabled_hover_text(tr!("export-framing-take-same"))
-            .clicked();
-        if taken {
+        if take_button(ui, self.framing != player, tr!("export-framing-take-hint")) {
             self.framing = player;
         }
     }
@@ -318,6 +329,12 @@ impl ExportWindow {
             self.file = Some(path);
         }
     }
+}
+
+/// "Take from player", gray if there is nothing to take: `true` if clicked.
+fn take_button(ui: &mut egui::Ui, different: bool, hint: String) -> bool {
+    let button = egui::Button::new(format!("{}  {}", icons::CROSSHAIR, tr!("export-framing-take")));
+    ui.add_enabled(different, button).on_hover_text(hint).on_disabled_hover_text(tr!("export-framing-take-same")).clicked()
 }
 
 /// Number field for an angle.

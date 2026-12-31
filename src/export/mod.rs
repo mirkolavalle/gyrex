@@ -184,13 +184,20 @@ impl Quality {
     }
 }
 
-/// Fixed framing of the flat video, in degrees (as `View`).
+/// Fixed framing of the flat video, in degrees (as `View`); of the 360 one only the yaw, its center.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Framing {
     pub yaw: f32,
     pub pitch: f32,
     pub roll: f32,
     pub fov: f32,
+}
+
+impl Framing {
+    /// Of a 360 video that opens towards `yaw`.
+    pub fn center(yaw: f32) -> Self {
+        Self { yaw, pitch: 0.0, roll: 0.0, fov: 100.0 }
+    }
 }
 
 impl From<&View> for Framing {
@@ -237,7 +244,7 @@ pub struct Job {
     pub format: Format,
     /// Output size in pixels.
     pub size: [u32; 2],
-    /// Fixed framing of the flat video (used when `keyframes` is `None`).
+    /// Fixed framing of the flat video (used when `keyframes` is `None`), or center of the 360 one.
     pub framing: Framing,
     /// Flat video that follows these keyframes (snapshot taken when the export starts).
     pub keyframes: Option<Keyframes>,

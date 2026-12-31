@@ -13,9 +13,13 @@ use crate::insta360::stabilization::Mode;
 use crate::playback::{Playback, format_time};
 use crate::tr;
 
+/// Part of the sphere seen when a 360 video opens, across and down: about 90° × 50°.
+const OPENING_VIEW: egui::Vec2 = egui::vec2(90.0 / 360.0, 50.0 / 180.0);
+
 impl ExportWindow {
     /// Preview of what will come out, with the real shape, on the frame shown by the player:
-    /// in the flat video drag to turn and wheel to zoom (they change the framing). Above it, the ranges.
+    /// in the flat video drag to turn and wheel to zoom (they change the framing), in the 360 one drag to
+    /// choose where it looks when it opens. Above it, the ranges.
     pub(super) fn preview(&mut self, ui: &mut egui::Ui, player: Option<&Playback>, settings_height: f32) {
         // the box takes the width left by the settings and their height, minus the lines of
         // text around it. Not the available height: in a resizable window, content that
@@ -45,12 +49,17 @@ impl ExportWindow {
             let editable = self.format == Format::Flat && !self.follows_keyframes();
             if editable {
                 self.drag_framing(ui, &response, tpp);
+            } else if self.format == Format::Spherical && response.dragged() {
+                self.center = turned(self.center, response.drag_delta().x / rect.width() * 360.0);
             }
             match player {
                 // the player is not drawn, to leave the GPU to the export
                 Some(_) if self.is_running() => self.exported_frame(ui, rect),
                 Some(v) => self.player_frame(ui, rect, v, shown, tpp),
                 None => message(ui, rect, tr!("export-preview-no-video")),
+            }
+            if self.format == Format::Spherical && player.is_some() && !self.is_running() {
+                opening_view(ui, rect);
             }
             ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(1.0, ui.visuals().weak_text_color()), egui::StrokeKind::Outside);
             if self.follows_keyframes() {
@@ -60,6 +69,7 @@ impl ExportWindow {
                 response.on_hover_cursor(egui::CursorIcon::Grab);
                 ui.weak(tr!("common-view-drag-hint"));
             } else {
+                response.on_hover_cursor(egui::CursorIcon::ResizeHorizontal).on_hover_text(tr!("export-center-hint"));
                 ui.weak(tr!("export-preview-spherical"));
             }
             ui.weak(tr!("export-preview-frame"));
@@ -83,7 +93,7 @@ impl ExportWindow {
         if response.dragged() {
             let degrees = tpp.atan().to_degrees();
             let d = response.drag_delta() * ui.ctx().pixels_per_point();
-            f.yaw = (f.yaw - d.x * degrees + 180.0).rem_euclid(360.0) - 180.0;
+            f.yaw = turned(f.yaw, d.x * degrees);
             f.pitch = (f.pitch + d.y * degrees).clamp(-90.0, 90.0);
         }
         if response.hovered() {
@@ -121,13 +131,26 @@ impl ExportWindow {
         let center = rect.center() * ppp;
         let (tpp, eye, [yaw, pitch, roll]) = match self.format {
             Format::Flat => (tpp, projection::eye(shown.fov), [shown.yaw, shown.pitch, shown.roll].map(f32::to_radians)),
-            Format::Spherical => (TAU / (rect.width() * ppp), view360::EQUIRECTANGULAR, [0.0; 3]),
+            Format::Spherical => (TAU / (rect.width() * ppp), view360::EQUIRECTANGULAR, [self.center.to_radians(), 0.0, 0.0]),
         };
         let head = [center.x, center.y, tpp, eye, yaw, pitch, roll, view360::blend()];
         let mode = if self.has_gyro { self.stabilization } else { Mode::Off };
         let seam = if self.dynamic_seam { player.seam_shifts } else { [Shift::default(); SECTORS] };
         view360::show_frame_of(ui, rect, Slot::Export, Slot::Main, head, player.correction(mode, self.rolling_shutter), seam);
     }
+}
+
+/// The yaw of a view dragged to the right by `degrees`.
+fn turned(yaw: f32, degrees: f32) -> f32 {
+    (yaw - degrees + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// Outlines, on the whole sphere in `rect`, about what is seen when the video opens.
+fn opening_view(ui: &egui::Ui, rect: egui::Rect) {
+    let seen = egui::Rect::from_center_size(rect.center(), rect.size() * OPENING_VIEW);
+    let line = |width, color| egui::Stroke::new(width, color);
+    ui.painter().rect_stroke(seen, 2.0, line(3.0, egui::Color32::from_black_alpha(90)), egui::StrokeKind::Middle);
+    ui.painter().rect_stroke(seen, 2.0, line(1.0, egui::Color32::from_white_alpha(200)), egui::StrokeKind::Middle);
 }
 
 /// The largest rectangle with the shape of `size` that fits in `space`.
