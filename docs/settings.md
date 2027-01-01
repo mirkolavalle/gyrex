@@ -30,6 +30,7 @@ The colors of the interface. The change is immediate.
 | **Graphite** | softer, lighter gray |
 | **Midnight** | dark blue |
 | **Classic** | neutral dark gray, the look of Gyrex up to version 0.1.5 |
+| **Amber** | almost black, with yellow; the ranges on the timeline are blue |
 | **Black** | as little light as possible around the video |
 | **Dusk** | warm brown and orange |
 | **Light** | dark text on a light background |

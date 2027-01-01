@@ -42,11 +42,12 @@ its first images are read. Press <kbd>Space</kbd> to start it at once.
   looking and the camera. In a small window it is cut: hold the mouse over it to read it all.
 - **At the top right of the view**, a small [settings panel](#the-settings-panel). The × closes it; **View →
   Settings panel** brings it back.
-- **Above the timeline**, a row with the time, the buttons to [follow a subject](following.md) and to add a
+- **Under the view**, a bar with the whole video, the time, and the buttons to play and to go back or forward.
+- **Above the timeline**, a row with the buttons to [follow a subject](following.md) and to add a
   [keyframe](keyframes.md), the [ranges to export](exporting.md#choosing-the-part-to-export) if you marked any, the
   zoom of the timeline and the volume.
-- **At the bottom**, Play and the timeline. The white bar is the frame you are watching; the lane under the thumbnails
-  holds the keyframes.
+- **At the bottom**, the timeline, with the times on its ruler. The white bar is the frame you are watching; the lane
+  under the thumbnails holds the keyframes.
 
 You can drag the line between the list and the view to change the width of the list.
 
@@ -108,17 +109,18 @@ the new one, so after moving a whole folder it is enough to find one.
 
 | To | Do this |
 |---|---|
-| Play or pause | <kbd>Space</kbd>, or the button |
-| Go to a point | click the timeline |
-| Search for a point | drag along the timeline: the images change as you move |
-| Go back or forward 5 seconds | <kbd>←</kbd> <kbd>→</kbd> (30 seconds with <kbd>Shift</kbd>) |
+| Play or pause | <kbd>Space</kbd>, or the button under the view |
+| Go to a point | click the bar under the view, or the timeline |
+| Search for a point | drag along the bar or the timeline: the images change as you move |
+| Go back or forward 5 seconds | <kbd>←</kbd> <kbd>→</kbd> (30 seconds with <kbd>Shift</kbd>), or the buttons beside Play |
 | Mute | <kbd>M</kbd> |
 
 While you drag, the picture may be less sharp than usual; it becomes sharp again when you let go.
 
 **To see a part of the timeline in detail**, hold <kbd>Ctrl</kbd> and turn the wheel over it, or use the
-magnifying glasses above it, on the right. Then the wheel alone moves along the video. The thin bar above the timeline shows
-which part you are seeing: click or drag it to move, double-click it to go back to the whole video.
+magnifying glasses above it, on the right. Then the wheel alone moves along the video. A thin bar appears above the timeline and shows
+which part you are seeing: click or drag it to move, double-click it to go back to the whole video. The bar under the
+view always covers the whole video.
 
 If the strip says "dropped" followed by a number, the computer could not keep up and skipped that many
 frames. This only affects what you see: an export always contains every frame. See

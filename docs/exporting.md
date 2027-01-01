@@ -9,6 +9,7 @@
 - [All the videos at once](#all-the-videos-at-once)
 - [The options](#the-options)
 - [The framing of a flat video](#the-framing-of-a-flat-video)
+- [Where a 360° video looks](#where-a-360-video-looks)
 - [During the export](#during-the-export)
 - [Which settings to use](#which-settings-to-use)
 - [If something goes wrong](#if-something-goes-wrong)
@@ -61,9 +62,9 @@ how long they are in all. Gyrex remembers the ranges of each video, until you re
 
 ## Exporting, step by step
 
-1. Open the window from the **Export** menu: **Export ranges…** (<kbd>Ctrl</kbd>+<kbd>E</kbd>) or **Export whole
-   video…** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>). For one range only, right-click it on the timeline and choose
-   **Export this range…**.
+1. Choose **Export → Export video…** (<kbd>Ctrl</kbd>+<kbd>E</kbd>). If you marked some ranges they are already
+   selected; otherwise it is the whole video. You can change it in the first row of the window. For one range only,
+   right-click it on the timeline and choose **Export this range…**.
 2. Choose **360** or **Flat**. The box below says exactly what will come out.
 3. Check the options. They start from what you see in the player: stabilization, seam, framing and, if you chose
    one, the shape.
@@ -181,6 +182,15 @@ number of frames per second stays that of the original.
 
 To see the exact framing while you prepare it, choose the same shape in the player too: what you see there is what
 you get.
+
+## Where a 360° video looks
+
+Whoever opens a 360° video first sees the middle of it, which is normally what was in front of the camera. To make it
+open on something else, choose **360** and drag the preview left or right: the frame in the middle shows about what
+will be seen at the start. You can also write the angle in **Opens facing**, or press **Take from player** to use the
+side the player is looking at. The people watching can still look wherever they want.
+
+It is the same for the whole video, and goes back to 0°, straight ahead, each time you open the window.
 
 ## During the export
 
