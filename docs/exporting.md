@@ -1,6 +1,6 @@
 # Exporting
 
-[Manual](README.md) · previous: [Following a subject](following.md) · next: [Keyboard shortcuts](shortcuts.md)
+[Manual](README.md) · previous: [Speed changes](speed.md) · next: [Keyboard shortcuts](shortcuts.md)
 
 - [360° or flat?](#360-or-flat)
 - [Choosing the part to export](#choosing-the-part-to-export)
@@ -70,10 +70,13 @@ how long they are in all. Gyrex remembers the ranges of each video, until you re
    one, the shape.
 4. Check the **file**: Gyrex suggests a name next to the original, such as `NAME_360.mp4` or
    `NAME_flat_9x16_reframe.mp4`; the name of a range also has its times. **Choose…** changes name and folder, for this
-   time only. If a file with that name is already there, a warning says so, and exporting replaces it.
+   time only; a name of your own stays as it is when you change the other settings. If a file with that name is
+   already there, a warning says so, and Gyrex asks before replacing it.
 5. Press **Export**.
 
-When it ends, **Open in the system player** shows the result; with several files, **Open the folder** shows where they are.
+When it ends, **Open in the system player** shows the result and **Open the folder** shows where it is: useful for a 360°
+video, if the usual player shows it flat and you want to open it with another program. With several files there is only the
+folder.
 
 ![The Export window, set for a vertical video that follows the keyframes: the options on the left, the list of the ranges and the preview on the right](site/images/export.jpg)
 
@@ -104,7 +107,7 @@ export them separately. When there are several files, **Choose…** asks only fo
 
 **Export → Export all the videos in 360…** exports the camera videos of the list as stabilized 360° videos, one after
 the other. The archived ones are left out, and you can untick those you do not want. You choose the options once, for
-all; the ranges and the keyframes are ignored, and each video keeps its own [colors](watching.md#colors).
+all; the ranges, the keyframes and the speed changes are ignored, and each video keeps its own [colors](watching.md#colors).
 
 ![The window that exports all the videos: the options at the top, the list of the videos with their ticks below](site/images/export-all.jpg)
 
@@ -169,8 +172,11 @@ H.264 is grayed out. Some cards do not go beyond 8K at all: Gyrex says so, and y
 **Stabilization**, **Rolling shutter correction** and **Dynamic seam** work as in the player:
 see [Watching](watching.md#stabilization). What you change here applies only to the export.
 
-The [color adjustments](watching.md#colors) of the video are always applied. The sound is copied as it is, and the
-number of frames per second stays that of the original.
+**Apply the speed changes** appears when there are some in what you export: see
+[Speed changes](speed.md#in-the-exported-video).
+
+The [color adjustments](watching.md#colors) of the video are always applied. The number of frames per second stays that of
+the original, and the sound is copied as it is, unless a speed change is applied.
 
 ## The framing of a flat video
 
@@ -247,6 +253,9 @@ day.
   export again.
 - **The 360° video appears flat and stretched.** The player does not support 360° video. VLC does; on YouTube, wait
   for the processing to finish.
+- **A vertical or square video is black in VLC.** The file is good: it happens with some Intel drivers, when VLC decodes
+  the video on the graphics card. In VLC choose **Tools → Preferences → Input / Codecs**, set **Hardware-accelerated
+  decoding** to **Disable** and restart it; or export in H.265.
 - **The export is slow.** Choose the **Fast** speed. If it cannot be selected, see
   [Checking that they work](installation.md#checking-that-they-work). If a line under the bar says that it may take
   longer, see [During the export](#during-the-export).

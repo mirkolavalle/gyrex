@@ -1,5 +1,6 @@
 //! Audio: AAC decoding with ffmpeg in a thread, output with cpal.
-//! The number of samples played acts as the playback clock.
+//! The number of samples played acts as the playback clock, also where the speed changes: there the sound
+//! gives way to a silence exactly as long as that part lasts, and starts again from its end.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -14,6 +15,7 @@ use ffmpeg::format::Sample;
 use ffmpeg::format::sample::Type as SampleLayout;
 use ffmpeg::software::resampling::Context as Resampler;
 use ffmpeg_next as ffmpeg;
+use crate::reframe::speed::Speeds;
 use crate::tr;
 
 /// How much decoded audio to keep ready (seconds).
@@ -42,11 +44,31 @@ struct Shared {
     stop: AtomicBool,
 }
 
+impl Shared {
+    fn new(channels: usize, sample_rate: u32) -> Self {
+        Self {
+            queue: Mutex::new(VecDeque::new()),
+            channels,
+            sample_rate,
+            start: AtomicU64::new(u64::MAX),
+            played: AtomicU64::new(0),
+            latency_us: AtomicU64::new(0),
+            // silent until who opens it says that it plays
+            paused: AtomicBool::new(true),
+            volume: AtomicU32::new(1.0f32.to_bits()),
+            decoding_done: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+        }
+    }
+}
+
 /// Playback of a file's audio starting from a given instant.
 /// Dropping it stops both the output and the decoding.
 pub struct Audio {
     _output: cpal::Stream,
     c: Arc<Shared>,
+    speeds: Speeds,
 }
 
 impl Drop for Audio {
@@ -59,24 +81,10 @@ impl Audio {
     /// Opens the file's audio from second `from`. `video_start` is the time (s) of the video stream
     /// that corresponds to 0, so audio and video use the same reference.
     /// Returns `Ok(None)` if the file has no audio.
-    pub fn open(path: &Path, from: f64, video_start: f64) -> Result<Option<Self>, String> {
-        let mut input = ffmpeg::format::input(path)
-            .map_err(|e| tr!("error-audio-open", error = e.to_string()))?;
-        let Some(stream) = input.streams().best(ffmpeg::media::Type::Audio) else {
-            return Ok(None);
-        };
-        let index = stream.index();
-        let time_base = f64::from(stream.time_base());
-        let decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
-            .and_then(|c| c.decoder().audio())
-            .map_err(|e| tr!("error-audio-decoder", error = e.to_string()))?;
-
+    pub fn open(path: &Path, from: f64, video_start: f64, speeds: &Speeds) -> Result<Option<Self>, String> {
+        let Some(mut track) = Track::open(path, video_start)? else { return Ok(None) };
         if from > 0.0 {
-            // SAFETY: `input` is an open, valid context; only one field is read.
-            let file_start = unsafe { (*input.as_ptr()).start_time };
-            let base = if file_start != ffmpeg::ffi::AV_NOPTS_VALUE { file_start } else { 0 };
-            let ts = base + (from * f64::from(ffmpeg::ffi::AV_TIME_BASE)) as i64;
-            input.seek(ts, ..ts).map_err(|e| tr!("error-audio-seek", error = e.to_string()))?;
+            track.seek(from)?;
         }
 
         // audio output: default device, f32 samples
@@ -88,20 +96,7 @@ impl Audio {
             .map_err(|e| tr!("error-audio-config", error = e.to_string()))?
             .into();
 
-        let c = Arc::new(Shared {
-            queue: Mutex::new(VecDeque::new()),
-            channels: config.channels as usize,
-            sample_rate: config.sample_rate,
-            start: AtomicU64::new(u64::MAX),
-            played: AtomicU64::new(0),
-            latency_us: AtomicU64::new(0),
-            // silent until who opens it says that it plays
-            paused: AtomicBool::new(true),
-            volume: AtomicU32::new(1.0f32.to_bits()),
-            decoding_done: AtomicBool::new(false),
-            failed: AtomicBool::new(false),
-            stop: AtomicBool::new(false),
-        });
+        let c = Arc::new(Shared::new(config.channels as usize, config.sample_rate));
 
         let cc = Arc::clone(&c);
         let output = device
@@ -115,11 +110,11 @@ impl Audio {
         output.play().map_err(|e| tr!("error-audio-output-start", error = e.to_string()))?;
 
         let cd = Arc::clone(&c);
+        let changes = speeds.clone();
         thread::Builder::new()
             .name("audio".into())
             .spawn(move || {
-                let timing = (time_base, video_start, from);
-                if let Err(e) = decode(input, decoder, index, timing, &cd) {
+                if let Err(e) = decode(track, from, &changes, &cd) {
                     eprintln!("audio: decoding stopped: {e}");
                     cd.failed.store(true, Ordering::Relaxed);
                 }
@@ -127,7 +122,7 @@ impl Audio {
             })
             .map_err(|e| tr!("error-audio-thread", error = e.to_string()))?;
 
-        Ok(Some(Self { _output: output, c }))
+        Ok(Some(Self { _output: output, c, speeds: speeds.clone() }))
     }
 
     /// Time (s) of what is being heard now; `None` until the audio has started.
@@ -138,7 +133,7 @@ impl Audio {
         }
         let played = self.c.played.load(Ordering::Relaxed) as f64 / f64::from(self.c.sample_rate);
         let latency = self.c.latency_us.load(Ordering::Relaxed) as f64 / 1e6;
-        Some(f64::from_bits(start) + (played - latency).max(0.0))
+        Some(self.speeds.after(f64::from_bits(start), played - latency))
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -181,24 +176,137 @@ fn play(c: &Shared, out: &mut [f32], info: &cpal::OutputCallbackInfo) {
     c.played.fetch_add((n / c.channels) as u64, Ordering::Relaxed);
 }
 
-/// Decoding thread: fills the queue keeping about `BUFFER_SECONDS` seconds ready.
-fn decode(
-    mut input: ffmpeg::format::context::Input,
-    mut decoder: ffmpeg::decoder::Audio,
+/// The audio of an open file.
+struct Track {
+    input: ffmpeg::format::context::Input,
+    decoder: ffmpeg::decoder::Audio,
     index: usize,
-    (time_base, video_start, from): (f64, f64, f64),
-    c: &Shared,
-) -> Result<(), String> {
+    time_base: f64,
+    /// Time (s) of the video stream that corresponds to 0.
+    video_start: f64,
+}
+
+impl Track {
+    fn open(path: &Path, video_start: f64) -> Result<Option<Self>, String> {
+        let input = ffmpeg::format::input(path)
+            .map_err(|e| tr!("error-audio-open", error = e.to_string()))?;
+        let Some(stream) = input.streams().best(ffmpeg::media::Type::Audio) else {
+            return Ok(None);
+        };
+        let index = stream.index();
+        let time_base = f64::from(stream.time_base());
+        let decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
+            .and_then(|c| c.decoder().audio())
+            .map_err(|e| tr!("error-audio-decoder", error = e.to_string()))?;
+        Ok(Some(Self { input, decoder, index, time_base, video_start }))
+    }
+
+    /// Jumps a little before second `t`.
+    fn seek(&mut self, t: f64) -> Result<(), String> {
+        // SAFETY: `input` is an open, valid context; only one field is read.
+        let file_start = unsafe { (*self.input.as_ptr()).start_time };
+        let base = if file_start != ffmpeg::ffi::AV_NOPTS_VALUE { file_start } else { 0 };
+        let ts = base + (t * f64::from(ffmpeg::ffi::AV_TIME_BASE)) as i64;
+        self.input.seek(ts, ..ts).map_err(|e| tr!("error-audio-seek", error = e.to_string()))?;
+        self.decoder.flush();
+        Ok(())
+    }
+}
+
+/// Puts samples in the queue, keeping about `BUFFER_SECONDS` seconds ready.
+struct Filler<'a> {
+    c: &'a Shared,
+    /// Audio frames put in the queue until now.
+    sent: u64,
+}
+
+impl Filler<'_> {
+    /// `time`: that of the first sample. `false` if nobody wants them any more.
+    fn push(&mut self, time: f64, samples: impl ExactSizeIterator<Item = f32>) -> bool {
+        let c = self.c;
+        let buffer = (BUFFER_SECONDS * f64::from(c.sample_rate)) as usize * c.channels;
+        // wait for the sound card to consume, if the buffer is already full
+        while c.queue.lock().unwrap().len() > buffer {
+            if c.stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        self.sent += (samples.len() / c.channels) as u64;
+        let mut queue = c.queue.lock().unwrap();
+        if c.start.load(Ordering::Relaxed) == u64::MAX {
+            c.start.store(time.to_bits(), Ordering::Relaxed);
+        }
+        queue.extend(samples);
+        !c.stop.load(Ordering::Relaxed)
+    }
+
+    /// Silence from second `time` until the moment when second `to` must be heard. Counted from the first
+    /// sample of all: however many the changes, the roundings do not add up.
+    fn silence(&mut self, time: f64, to: f64, speeds: &Speeds) -> bool {
+        let start = match self.c.start.load(Ordering::Relaxed) {
+            u64::MAX => time,
+            bits => f64::from_bits(bits),
+        };
+        let rate = f64::from(self.c.sample_rate);
+        let until = (speeds.lasting(start, to) * rate).round() as u64;
+        while self.sent < until {
+            let n = (until - self.sent).min(u64::from(self.c.sample_rate) / 10) as usize;
+            if !self.push(time, vec![0.0; n * self.c.channels].into_iter()) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// How a piece of sound ended.
+#[derive(PartialEq)]
+enum Ended {
+    /// Where it had to.
+    There,
+    EndOfFile,
+    /// Nobody wants it any more.
+    Stopped,
+}
+
+/// Decoding thread: fills the queue from second `from`.
+fn decode(mut track: Track, from: f64, speeds: &Speeds, c: &Shared) -> Result<(), String> {
+    let mut filler = Filler { c, sent: 0 };
+    let mut t = from;
+    loop {
+        if let Some((range, _)) = speeds.change_at(t) {
+            if !filler.silence(t, range.end, speeds) {
+                return Ok(());
+            }
+            t = range.end;
+            track.seek(t)?;
+        } else {
+            let until = speeds.next_start(t).unwrap_or(f64::INFINITY);
+            if sound(&mut track, t, until, speeds, &mut filler)? != Ended::There {
+                return Ok(());
+            }
+            t = until;
+        }
+    }
+}
+
+/// The sound from second `from` to second `until`, to the sample, fading next to the changes of speed.
+fn sound(track: &mut Track, from: f64, until: f64, speeds: &Speeds, filler: &mut Filler) -> Result<Ended, String> {
+    let c = filler.c;
+    let Track { input, decoder, index, time_base, video_start } = track;
+    let (index, time_base, video_start) = (*index, *time_base, *video_start);
     let out_format = Sample::F32(SampleLayout::Packed);
     let out_layout = ChannelLayout::default(c.channels as i32);
     let mut resampler: Option<Resampler> = None;
     let mut raw = ffmpeg::frame::Audio::empty();
-    let buffer = (BUFFER_SECONDS * f64::from(c.sample_rate)) as usize * c.channels;
+    let out_rate = f64::from(c.sample_rate);
 
-    let mut drain = |decoder: &mut ffmpeg::decoder::Audio| -> Result<bool, String> {
+    // `None`: go on
+    let mut drain = |decoder: &mut ffmpeg::decoder::Audio| -> Result<Option<Ended>, String> {
         while decoder.receive_frame(&mut raw).is_ok() {
             if c.stop.load(Ordering::Relaxed) {
-                return Ok(false);
+                return Ok(Some(Ended::Stopped));
             }
             let rs = match &mut resampler {
                 Some(r) => r,
@@ -222,41 +330,29 @@ fn decode(
             // time of the first sample of this block, on the video's time scale
             let time = raw.timestamp().unwrap_or(0) as f64 * time_base - video_start;
             let n = converted.samples();
-            let bytes = &converted.data(0)[..n * c.channels * 4];
-            let mut samples: Vec<f32> =
-                bytes.chunks_exact(4).map(|b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]])).collect();
-
-            // discard what comes before `from` (sample-accurate)
-            let mut first_time = time;
-            if time < from {
-                let skip = (((from - time) * f64::from(c.sample_rate)) as usize).min(n);
-                samples.drain(..skip * c.channels);
-                first_time = time + skip as f64 / f64::from(c.sample_rate);
-            }
-            if samples.is_empty() {
-                continue;
-            }
-
-            // wait for the sound card to consume, if the buffer is already full
-            while c.queue.lock().unwrap().len() > buffer {
-                if c.stop.load(Ordering::Relaxed) {
-                    return Ok(false);
+            // only what is between the two ends
+            let sample_at = |t: f64| ((t - time).max(0.0) * out_rate).round().min(n as f64) as usize;
+            let (first, last) = (sample_at(from), sample_at(until));
+            if first < last {
+                let bytes = &converted.data(0)[first * c.channels * 4..last * c.channels * 4];
+                let mut samples: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]])).collect();
+                let time = time + first as f64 / out_rate;
+                speeds.soften(time, out_rate, c.channels, &mut samples);
+                if !filler.push(time, samples.into_iter()) {
+                    return Ok(Some(Ended::Stopped));
                 }
-                thread::sleep(Duration::from_millis(10));
             }
-            let mut queue = c.queue.lock().unwrap();
-            if c.start.load(Ordering::Relaxed) == u64::MAX {
-                c.start.store(first_time.to_bits(), Ordering::Relaxed);
+            if time + n as f64 / out_rate >= until {
+                return Ok(Some(Ended::There));
             }
-            queue.extend(samples);
         }
-        Ok(true)
+        Ok(None)
     };
 
     loop {
         let mut packet = ffmpeg::Packet::empty();
         // not `packets()`, which ends in the same way at the end of the file and when the disk goes away
-        match packet.read(&mut input) {
+        match packet.read(input) {
             Ok(()) => {}
             Err(ffmpeg::Error::Eof) => break,
             // a damaged packet: the next ones may be good
@@ -271,13 +367,12 @@ fn decode(
             return Err("fault of the test".into());
         }
         decoder.send_packet(&packet).map_err(|e| format!("decoding error: {e}"))?;
-        if !drain(&mut decoder)? {
-            return Ok(());
+        if let Some(ended) = drain(decoder)? {
+            return Ok(ended);
         }
     }
     decoder.send_eof().map_err(|e| format!("decoding error: {e}"))?;
-    drain(&mut decoder)?;
-    Ok(())
+    Ok(drain(decoder)?.unwrap_or(Ended::EndOfFile))
 }
 
 /// In place of the stream, for a fault of the audio in the tests.
@@ -295,7 +390,7 @@ mod test {
     fn audio_clock() {
         ffmpeg::init().unwrap();
         let path = std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO");
-        let audio = Audio::open(Path::new(&path), 60.0, 0.0).unwrap().expect("no audio");
+        let audio = Audio::open(Path::new(&path), 60.0, 0.0, &Speeds::default()).unwrap().expect("no audio");
         audio.set_volume(0.0);
         audio.set_paused(false);
         let mut first = None;
@@ -319,5 +414,60 @@ mod test {
         );
         assert!((t0 - 60.0).abs() < 0.2);
         assert!((t1 - t0 - real).abs() < 0.1);
+    }
+
+    /// Where the speed changes there is silence as long as it must be, and then the very samples of the end,
+    /// but for the fades; sharp and gradual.
+    /// `GYREX_VIDEO=... cargo test --release silence_where_the_speed_changes -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn silence_where_the_speed_changes() {
+        use crate::marks::Change::{MarkEnd, MarkStart};
+        use crate::reframe::speed::{Change, Rate};
+        ffmpeg::init().unwrap();
+        let path = std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO");
+        let heard = |from: f64, speeds: &Speeds| {
+            let track = Track::open(Path::new(&path), 0.0).unwrap().expect("no audio");
+            let c = Shared::new(2, 48000);
+            let mut all = Vec::new();
+            thread::scope(|s| {
+                let decoding = s.spawn(|| decode(track, from, speeds, &c).unwrap());
+                while !decoding.is_finished() || !c.queue.lock().unwrap().is_empty() {
+                    all.extend(c.queue.lock().unwrap().drain(..));
+                    thread::sleep(Duration::from_millis(1));
+                }
+            });
+            all.chunks_exact(2).map(|s| s[0]).collect::<Vec<_>>()
+        };
+        let mut speeds = Speeds::new(9.0);
+        // the last two touch
+        for (i, (start, end, rate)) in [(1.0, 3.013, 8.0), (4.0, 5.0, 0.25), (6.1, 7.0, 16.0), (7.0, 8.0, 2.0)].into_iter().enumerate() {
+            speeds.apply(Change::Place(MarkStart(start)));
+            speeds.apply(Change::Place(MarkEnd(end)));
+            speeds.apply(Change::Rate(i, Rate::try_from(rate).unwrap()));
+        }
+        assert_eq!(speeds.iter().len(), 4);
+        let plain = heard(0.0, &Speeds::default());
+        let fade = (crate::reframe::speed::FADE * 48000.0) as usize + 2;
+        for (from, gradual) in [(0.0, false), (2.0, false), (0.0, true), (2.0, true)] {
+            (0..4).for_each(|i| {
+                speeds.apply(Change::Gradual(i, gradual));
+            });
+            let changed = heard(from, &speeds);
+            for (start, end) in [(0.0, 1.0), (3.013, 4.0), (5.0, 6.1), (8.0, 9.0)] {
+                if start < from {
+                    continue;
+                }
+                let n = ((end - start) * 48000.0) as usize - if end < 9.0 { fade } else { 2 };
+                let (a, b) = ((start * 48000.0).round() as usize, (speeds.lasting(from, start) * 48000.0).round() as usize);
+                // the decoder is not yet settled in the first block after a jump
+                let skip = if start > 0.0 { 1100 } else { 0 };
+                let worst = (skip..n).map(|i| (plain[a + i] - changed[b + i]).abs()).fold(0.0, f32::max);
+                let loudest = plain[a..a + n].iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                println!("from {from}, gradual {gradual}: {start}-{end} s heard at {:.4} s, differs by {worst:.5} of {loudest:.3}", b as f64 / 48000.0);
+                assert!(worst < 0.002 && loudest > 0.005);
+                assert!(b == 0 || changed[b.saturating_sub(2000)..b - 2].iter().all(|s| *s == 0.0));
+            }
+        }
     }
 }

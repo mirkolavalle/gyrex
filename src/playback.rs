@@ -23,6 +23,7 @@ use crate::media::hwdecode::{self, DecodeOn};
 use crate::media::stuck;
 use crate::media::video::{self, Decoding, Hardware, Next, Picture, VideoReader};
 use crate::gpu::view360::{self, Slot};
+use crate::reframe::speed::{self, Speeds};
 use crate::reframe::{self, Keyframes};
 use crate::tr;
 
@@ -34,6 +35,10 @@ const KEYFRAMES_SAVE_DELAY: std::time::Duration = std::time::Duration::from_mill
 /// after this time.
 const PREPARE: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// How long the speeds must stay as they are before the audio follows them (a drag changes them at every
+/// frame); meanwhile the video goes on without.
+const SPEEDS_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
+
 pub struct Playback {
     pub path: PathBuf,
     /// The 360 view this video is shown in.
@@ -41,20 +46,27 @@ pub struct Playback {
     reader: VideoReader<Picture>,
     /// `None` if the file has no audio or the audio output is not available.
     audio: Option<Audio>,
+    /// The speeds have changed since this instant, and with them the audio, which is to be opened again.
+    audio_outdated: Option<Instant>,
     /// Why there is no audio (if it is because of an error).
     pub audio_warning: Option<String>,
     /// Camera orientation from the gyroscope; `None` if the file has no usable IMU data.
     pub stabilizer: Option<Stabilizer>,
     pub duration: Option<f64>,
     pub size: [usize; 2],
+    /// Frames per second, if the file says them.
+    pub fps: Option<f64>,
     /// Who decodes the video.
     pub decoding: Decoding,
     /// Since when it is not as usual, until the user has been told (see `overlays`).
     pub decoding_notice: Option<Instant>,
     /// Time of the frame shown, in seconds.
     pub position: f64,
-    /// Frames dropped because decoding was lagging behind.
+    /// Frames dropped because decoding was lagging behind: not those that the screen has no time to show,
+    /// nor those left out where the video goes faster.
     pub dropped: u64,
+    /// Where the clock was at the last repaint.
+    looked: f64,
     pub paused: bool,
     pub finished: bool,
     /// Just opened, waiting to start by itself (see `PREPARE`), since this instant.
@@ -95,6 +107,9 @@ pub struct Playback {
     /// Start and end of the range to export (I/O keys), if marked, and since when they wait to be written.
     marks: Marks,
     marks_unsaved: Option<Instant>,
+    /// Where it goes faster or slower, and since when it waits to be written.
+    speeds: Speeds,
+    speeds_unsaved: Option<Instant>,
     /// Reframing keyframes of this video (main player only; empty in the preview).
     pub keyframes: Keyframes,
     /// Keyframes changed and not yet written, since this instant.
@@ -126,7 +141,12 @@ impl Playback {
     /// small preview.
     pub fn open(path: &Path, slot: Slot, ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> Result<Self, String> {
         let (reader, first) = start_reader(path, slot, 0.0, false, ctx, rs)?;
-        let (audio, audio_warning) = open_audio(path, 0.0, &reader);
+        let speeds = match reader.duration {
+            Some(duration) if slot == Slot::Main => speed::load(path, duration),
+            duration => Speeds::new(duration.unwrap_or(0.0)),
+        };
+        reader.pace.set_speeds(speeds.clone());
+        let (audio, audio_warning) = open_audio(path, 0.0, &reader, &speeds);
         let trailer = Trailer::read(path).unwrap_or_else(|e| {
             eprintln!("trailer: {e}");
             None
@@ -177,16 +197,19 @@ impl Playback {
             path: path.to_path_buf(),
             slot,
             audio,
+            audio_outdated: None,
             audio_warning,
             stabilizer,
             duration: reader.duration,
             direct: reader.direct,
             size,
+            fps: reader.fps,
             decoding: reader.decoding,
             decoding_notice: Some(Instant::now()),
             reader,
             position,
             dropped: 0,
+            looked: position,
             paused: preparing.is_some(),
             finished: false,
             preparing,
@@ -208,6 +231,8 @@ impl Playback {
             timeline_zoom: Zoom::default(),
             marks,
             marks_unsaved: None,
+            speeds,
+            speeds_unsaved: None,
             keyframes: if slot == Slot::Main { reframe::load(path) } else { Keyframes::new() },
             keyframes_unsaved: None,
             color: if slot == Slot::Main { crate::color::load(path) } else { ColorAdjust::default() },
@@ -232,9 +257,11 @@ impl Playback {
         let _ = self.scrubber.latest();
         // first close the old audio, then open the new one
         self.audio = None;
-        (self.audio, self.audio_warning) = open_audio(&self.path, first.time(), &reader);
+        self.audio_outdated = None;
+        (self.audio, self.audio_warning) = open_audio(&self.path, first.time(), &reader, &self.speeds);
         self.set_reader(reader);
         self.position = first.time();
+        self.looked = self.position;
         self.base = first.time();
         self.start = Instant::now();
         self.next = None;
@@ -256,6 +283,8 @@ impl Playback {
             self.decoding = reader.decoding;
             self.decoding_notice = Some(Instant::now());
         }
+        reader.pace.set_speeds(self.speeds.clone());
+        reader.pace.set_most(self.reader.pace.most());
         self.reader = reader;
     }
 
@@ -336,7 +365,7 @@ impl Playback {
             self.audio_warning = Some(tr!("error-audio-interrupted"));
             return;
         }
-        (self.audio, self.audio_warning) = open_audio(&self.path, self.base, &self.reader);
+        (self.audio, self.audio_warning) = open_audio(&self.path, self.base, &self.reader, &self.speeds);
         if let Some(a) = &self.audio {
             a.set_volume(volume);
             a.set_paused(self.paused);
@@ -444,6 +473,45 @@ impl Playback {
         }
     }
 
+    /// The speed changes.
+    pub fn speeds(&self) -> &Speeds {
+        &self.speeds
+    }
+
+    /// Changes them; they are written soon (`save_speeds_if_due`).
+    pub fn change_speeds(&mut self, change: speed::Change) {
+        // until now it has gone as before
+        let now = self.clock();
+        if !self.speeds.apply(change) {
+            return;
+        }
+        self.speeds_unsaved.get_or_insert_with(Instant::now);
+        (self.base, self.start) = (now, Instant::now());
+        self.reader.pace.set_speeds(self.speeds.clone());
+        if self.audio.take().is_some() || self.audio_outdated.is_some() {
+            self.audio_outdated = Some(Instant::now());
+        }
+    }
+
+    /// Like `save_keyframes_if_due`, for the speed changes.
+    pub fn save_speeds_if_due(&mut self) -> Option<std::time::Duration> {
+        let elapsed = self.speeds_unsaved?.elapsed();
+        if elapsed < KEYFRAMES_SAVE_DELAY {
+            return Some(KEYFRAMES_SAVE_DELAY - elapsed);
+        }
+        self.save_speeds();
+        None
+    }
+
+    /// Writes the speed changes now, if they changed.
+    pub fn save_speeds(&mut self) {
+        if self.speeds_unsaved.take().is_some()
+            && let Err(e) = speed::save(&self.path, &self.speeds)
+        {
+            eprintln!("speed: {e}");
+        }
+    }
+
     /// Stabilization of the frame shown.
     pub fn correction(&self, mode: Mode, rolling_shutter: bool) -> Correction {
         self.stabilizer
@@ -469,7 +537,7 @@ impl Playback {
         match &self.audio {
             // until the audio starts, the video stays on the first frame
             Some(a) => a.time().unwrap_or(self.base),
-            None => self.base + self.start.elapsed().as_secs_f64(),
+            None => self.speeds.after(self.base, self.start.elapsed().as_secs_f64()),
         }
     }
 
@@ -534,6 +602,16 @@ impl Playback {
         if !self.is_playing() {
             return;
         }
+        if self.audio_outdated.is_some_and(|since| since.elapsed() > SPEEDS_SETTLE) {
+            self.audio_outdated = None;
+            self.base = self.clock();
+            (self.audio, self.audio_warning) = open_audio(&self.path, self.base, &self.reader, &self.speeds);
+            self.start = Instant::now();
+            if let Some(a) = &self.audio {
+                a.set_volume(volume);
+                a.set_paused(false);
+            }
+        }
         // audio finished before the video: continue with the system clock
         if self.audio.as_ref().is_some_and(Audio::is_exhausted) {
             self.base = self.clock();
@@ -567,9 +645,11 @@ impl Playback {
             }
             match &self.next {
                 Some(f) if f.time() <= t => {
-                    if to_show.is_some() {
-                        self.dropped += 1;
-                    }
+                    // its moment had already come at the last repaint, but it was not there
+                    let late = |f: &Picture| {
+                        f.time() <= self.looked && self.speeds.change_at(f.time()).is_none_or(|(_, speed)| speed.rate.times() <= 1.0)
+                    };
+                    self.dropped += u64::from(to_show.as_ref().is_some_and(late));
                     to_show = self.next.take();
                 }
                 _ => break,
@@ -587,6 +667,7 @@ impl Playback {
             // if the measurement is still busy with the previous frame, this one is skipped
             let _ = self.seam_jobs.try_send(SeamJob { picture: f, reset: false });
         }
+        self.looked = t;
         self.reader.pace.report(self.position, t);
         if self.finished {
             self.base = self.position;
@@ -603,12 +684,13 @@ impl Drop for Playback {
         self.save_keyframes();
         self.save_color();
         self.save_marks();
+        self.save_speeds();
     }
 }
 
 /// Opens the audio from second `from`; on error the video goes on without audio.
-fn open_audio(path: &Path, from: f64, reader: &VideoReader<Picture>) -> (Option<Audio>, Option<String>) {
-    match Audio::open(path, from, reader.start_seconds) {
+fn open_audio(path: &Path, from: f64, reader: &VideoReader<Picture>, speeds: &Speeds) -> (Option<Audio>, Option<String>) {
+    match Audio::open(path, from, reader.start_seconds, speeds) {
         Ok(a) => (a, None),
         Err(e) => {
             eprintln!("{e}");
@@ -883,6 +965,7 @@ mod test {
             color: Default::default(),
             output,
             light: false,
+            speeds: Default::default(),
         };
         let exporter = Exporter::start(vec![job], rs.device.clone(), rs.queue.clone(), || {}).unwrap();
         let outcome = loop {
@@ -929,5 +1012,63 @@ mod test {
             thread::sleep(std::time::Duration::from_millis(8));
         }
         println!("on the GPU: {}", v.reader.direct);
+    }
+
+    /// A part `GYREX_RATE` times faster (`GYREX_SHARP=1`: not little by little), from second 2: it must last as long as it has to, and then the video
+    /// must be with the audio again. Silent, but with the sound card.
+    /// `GYREX_VIDEO=… GYREX_RATE=8 cargo test --release plays_at_its_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn plays_at_its_speed() {
+        use crate::marks::Change::{MarkEnd, MarkStart};
+        video::init().unwrap();
+        crate::media::hwdecode::prefer(&std::env::var("GYREX_CARD").unwrap_or_default());
+        let path = PathBuf::from(std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO"));
+        let rate: f64 = std::env::var("GYREX_RATE").expect("missing GYREX_RATE").parse().unwrap();
+        let config = egui_wgpu::WgpuConfiguration { wgpu_setup: crate::gpu::direct::setup().into(), ..Default::default() };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let rs = block_on(egui_wgpu::RenderState::create(&config, &instance, None, Default::default())).unwrap();
+        view360::init(&rs);
+        let ctx = egui::Context::default();
+        let mut v = Playback::open(&path, Slot::Preview, &ctx, &rs).unwrap();
+        v.pause();
+        let end = (2.0 + 3.0 * rate).min(v.duration.unwrap() - 3.5);
+        v.change_speeds(speed::Change::Place(MarkStart(2.0)));
+        v.change_speeds(speed::Change::Place(MarkEnd(end)));
+        v.change_speeds(speed::Change::Rate(0, speed::Rate::try_from(rate).unwrap()));
+        v.change_speeds(speed::Change::Gradual(0, std::env::var_os("GYREX_SHARP").is_none()));
+        v.seek(0.5, &ctx, &rs).unwrap();
+        v.resume();
+        let audio = v.audio.is_some();
+        let (mut shown, mut entered, mut left) = ([0; 3], None, None);
+        let (mut behind, mut back) = ([0.0f64; 3], None);
+        let begun = Instant::now();
+        while v.position < end + 2.5 && v.is_playing() && begun.elapsed().as_secs() < 40 {
+            let before = v.position;
+            v.update(&rs, 0.0);
+            let clock = v.clock();
+            let part = usize::from(clock >= 2.0) + usize::from(clock >= end);
+            shown[part] += u32::from(v.position != before);
+            let late = v.speeds.lasting(v.position, clock);
+            behind[part] = behind[part].max(late);
+            if part == 1 {
+                entered.get_or_insert_with(Instant::now);
+            }
+            if part == 2 {
+                let since: &mut Instant = left.get_or_insert_with(Instant::now);
+                if late < 0.06 && v.position >= end {
+                    back.get_or_insert(since.elapsed().as_secs_f64());
+                }
+            }
+            thread::sleep(std::time::Duration::from_millis(15));
+        }
+        let (entered, left) = (entered.expect("never there"), left.expect("never over"));
+        let (lasted, expected) = (left.duration_since(entered).as_secs_f64(), v.speeds.lasting(2.0, end));
+        println!(
+            "{rate}x 2-{end:.1} s: lasted {lasted:.2} of {expected:.2} s, {:.0} images/s; behind {:.2} {:.2} {:.2} s; on time {:.2} s after the end, {:.0} images/s; dropped {}, most {:.1}, audio {audio}, on the GPU {}",
+            f64::from(shown[1]) / lasted, behind[0], behind[1], behind[2], back.unwrap_or(f64::NAN),
+            f64::from(shown[2]) / left.elapsed().as_secs_f64(), v.dropped, v.reader.pace.most(), v.reader.direct
+        );
+        assert!((lasted - expected).abs() < 0.1 && v.is_playing() && back.is_some());
     }
 }

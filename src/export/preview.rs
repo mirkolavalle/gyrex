@@ -40,7 +40,7 @@ impl ExportWindow {
             let (area, _) = ui.allocate_exact_size(box_size, egui::Sense::hover());
             let rect = egui::Rect::from_center_size(area.center(), fitted(size, box_size));
             let response = ui.interact(rect, ui.scope_id().with("export preview"), egui::Sense::click_and_drag());
-            ui.painter().rect_filled(area, 4.0, egui::Color32::from_gray(14));
+            ui.painter().rect_filled(area, 4.0, crate::theme::colors().behind_video(14));
 
             let shown = self.shown_framing(player);
             // tangent per physical pixel of the preview: the output's, scaled to its width

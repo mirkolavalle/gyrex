@@ -64,8 +64,8 @@ pub fn show(ui: &mut egui::Ui, hovering: bool, icon: &egui::TextureHandle) -> Op
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = spacing;
-                    let open = egui::Button::new(egui::RichText::new(format!("{}  {}", egui_phosphor::regular::FILE_VIDEO, tr!("menu-file-open-video"))).strong().size(15.0).color(Color32::WHITE))
-                        .fill(colors.start_accent)
+                    let open = egui::Button::new(egui::RichText::new(format!("{}  {}", egui_phosphor::regular::FILE_VIDEO, tr!("menu-file-open-video"))).strong().size(15.0).color(colors.on_accent))
+                        .fill(colors.main_button)
                         .corner_radius(8.0)
                         .min_size(button_size);
                     if ui.add(open).on_hover_text(tr!("welcome-open-file-shortcut")).clicked() {

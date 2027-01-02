@@ -8,11 +8,11 @@ Gyrex opens the original `.insv` files, stitches and stabilizes them live on the
 either a 360° video or a regular flat one framed the way you want. Your original files are never
 modified.
 
-> **Status:** early (0.6.0), a personal project developed in spare time. It is used mostly with a
+> **Status:** early (0.7.0), a personal project developed in spare time. It is used mostly with a
 > ONE X2; see [Cameras](#cameras) for what has been tried. The interface is in English and
 > Italian.
 
-**[Read the manual](docs/README.md)**: installing, importing, watching, keyframes, exporting, shortcuts and common
+**[Read the manual](docs/README.md)**: installing, importing, watching, keyframes, speed changes, exporting, shortcuts and common
 problems.
 
 <p align="center">
@@ -42,6 +42,8 @@ problems.
     <img src="docs/site/images/follow-box.jpg" width="49%" alt="Drawing the box: the video is darkened except inside a blue box around a motorbike seen from behind, with the instructions below">
     <img src="docs/site/images/follow.jpg" width="49%" alt="Following: a dashed green box around the same motorbike further on, and a green line with diamonds growing under the timeline">
   </p>
+- **Speed changes**: parts of a video from 0.25× to 16×, with a gradual start and end. Slow motion uses only the frames that
+  were recorded, so it needs a video at 50 frames per second or more.
 - **Color adjustments** for each video: saturation, contrast and shadows. The file is never modified.
 - **Export** the whole video or only the ranges you mark, each in its own file or all joined into one:
   - 360° in 4K or as large as the original, with the metadata that players and YouTube need to recognize it;
@@ -97,19 +99,19 @@ Download the file for your system and, from the folder where you saved it, run i
 **Ubuntu 24.04, Linux Mint 22**
 
 ```sh
-sudo apt install ./gyrex_0.6.0-1+ubuntu24.04_amd64.deb
+sudo apt install ./gyrex_0.7.0-1+ubuntu24.04_amd64.deb
 ```
 
 **Ubuntu 26.04**
 
 ```sh
-sudo apt install ./gyrex_0.6.0-1+ubuntu26.04_amd64.deb
+sudo apt install ./gyrex_0.7.0-1+ubuntu26.04_amd64.deb
 ```
 
 **Debian 13**
 
 ```sh
-sudo apt install ./gyrex_0.6.0-1+deb13_amd64.deb
+sudo apt install ./gyrex_0.7.0-1+deb13_amd64.deb
 ```
 
 **Fedora 45**
@@ -129,7 +131,7 @@ sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-releas
 Then install Gyrex:
 
 ```sh
-sudo dnf install ./gyrex-0.6.0-1.fc45.x86_64.rpm
+sudo dnf install ./gyrex-0.7.0-1.fc45.x86_64.rpm
 ```
 
 If `dnf` says `nothing provides libavcodec-freeworld`, RPM Fusion is not enabled yet: run the first command.
@@ -139,8 +141,8 @@ If `dnf` says `nothing provides libavcodec-freeworld`, RPM Fusion is not enabled
 **Other distributions as recent as Ubuntu 24.04** (glibc 2.39 or newer): download the AppImage and run
 
 ```sh
-chmod +x gyrex-0.6.0-x86_64.AppImage
-./gyrex-0.6.0-x86_64.AppImage
+chmod +x gyrex-0.7.0-x86_64.AppImage
+./gyrex-0.7.0-x86_64.AppImage
 ```
 
 FFmpeg is inside. The few libraries it takes from the system are already there on most desktops. If one
@@ -196,7 +198,7 @@ The commands for the other distributions, and how to build a `.deb`, an `.rpm` o
 | <kbd>F</kbd> | Add or update a keyframe |
 | <kbd>,</kbd> <kbd>.</kbd> | Previous / next keyframe |
 | <kbd>T</kbd> | Follow a subject, or stop following it |
-| <kbd>I</kbd> <kbd>O</kbd> | Start / end of a range to export |
+| <kbd>I</kbd> <kbd>O</kbd> | Start / end of a range to export (of a speed change with <kbd>Shift</kbd>) |
 | <kbd>Ctrl</kbd>+<kbd>O</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Open a video / a folder |
 | <kbd>Ctrl</kbd>+<kbd>I</kbd> | Import |
 | <kbd>Ctrl</kbd>+<kbd>E</kbd> | Export the video, or its ranges |

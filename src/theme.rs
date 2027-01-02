@@ -96,25 +96,20 @@ pub struct Colors {
     /// The one that is on: mute, "Follow subject".
     #[serde(deserialize_with = "hex")]
     pub panel_button_chosen: Color32,
-    /// The button that does what a window is for: Export, Import.
+    /// What is filled with a full colour: the button that does what a window is for (Export, Import),
+    /// the one of the start screen, the boxes that are ticked. What is written on it is `on_accent`.
     #[serde(deserialize_with = "hex")]
     pub main_button: Color32,
     #[serde(deserialize_with = "hex")]
     pub main_button_hovered: Color32,
-    #[serde(deserialize_with = "hex")]
-    pub main_button_text: Color32,
     /// The box of the options that are on or off: its side and corners; background and line when it
-    /// is empty; background and tick when it is not.
+    /// is empty. When it is not, it is like the main button.
     pub check_size: f32,
     pub check_rounding: f32,
     #[serde(deserialize_with = "hex")]
     pub check_fill: Color32,
     #[serde(deserialize_with = "hex")]
     pub check_line: Color32,
-    #[serde(deserialize_with = "hex")]
-    pub check_chosen: Color32,
-    #[serde(deserialize_with = "hex")]
-    pub check_tick: Color32,
     /// The bar under the video: its thickness, the size of the knob, and the colours of the whole, of
     /// the part already played and of the knob.
     pub progress_height: f32,
@@ -156,7 +151,7 @@ pub struct Colors {
     /// Chosen options, ticked boxes, bars.
     #[serde(deserialize_with = "hex")]
     pub accent: Color32,
-    /// Text on `accent`.
+    /// Text and ticks on any full colour: `accent`, `main_button`.
     #[serde(deserialize_with = "hex")]
     pub on_accent: Color32,
     /// The name of the selected video, on the same background.
@@ -200,6 +195,11 @@ pub struct Colors {
     /// The range written on the panel.
     #[serde(deserialize_with = "hex")]
     pub range_text: Color32,
+    /// The speed changes on their lane, and what is written on them.
+    #[serde(deserialize_with = "hex")]
+    pub speed: Color32,
+    #[serde(deserialize_with = "hex")]
+    pub speed_text: Color32,
     /// Start screen.
     #[serde(deserialize_with = "hex")]
     pub start: Color32,
@@ -322,6 +322,16 @@ pub fn apply(ctx: &egui::Context, theme: Theme) {
 }
 
 impl Colors {
+    /// Around a video that does not fill its space, or in its place; `dark`: the grey in the dark themes.
+    pub fn behind_video(&self, dark: u8) -> Color32 {
+        if self.dark { Color32::from_gray(dark) } else { self.deep }
+    }
+
+    /// Inside a speed change, between its two ends; `active`: under the mouse.
+    pub fn speed_fill(&self, active: bool) -> Color32 {
+        self.speed.gamma_multiply(if active { 0.55 } else { 0.38 })
+    }
+
     /// On the lane of the keyframes.
     pub fn trust(&self, trust: Trust) -> Color32 {
         of_trust(self.followed, trust)
@@ -419,9 +429,8 @@ mod tests {
                 ("chosen entry of a menu", c.chosen, over(c.menu_chosen, c.window), 4.5),
                 ("option under the mouse", c.strong, over(c.choice_hovered, c.window), 4.5),
                 ("button of a panel under the mouse", c.hovered_text, over(c.panel_button_hovered, c.panel), 4.5),
-                ("main button", c.main_button_text, c.main_button, 4.5),
-                ("main button under the mouse", c.main_button_text, c.main_button_hovered, 4.5),
-                ("tick of a box", c.check_tick, c.check_chosen, 3.0),
+                ("main button", c.on_accent, c.main_button, 4.5),
+                ("main button under the mouse", c.on_accent, c.main_button_hovered, 4.5),
                 ("empty box", c.check_line, c.window, 3.0),
                 ("menu under the mouse", c.hovered_text, over(c.menu_hovered, c.window), 4.5),
                 ("ok", c.ok, c.window, 4.5),
@@ -438,6 +447,8 @@ mod tests {
                 ("followed, unsure", c.trust(Trust::Unsure), c.lane, 3.0),
                 ("followed, poor", c.trust(Trust::Poor), c.lane, 3.0),
                 ("range on the timeline", c.range, c.strip, 4.5),
+                ("speed changes", c.speed, over(c.tools, c.panel), 3.0),
+                ("speed written on them", c.speed_text, over(c.speed_fill(true), over(c.tools, c.panel)), 4.5),
             ] {
                 let r = contrast(text, background);
                 assert!(r >= least, "{theme:?}, {what}: {r:.1}");

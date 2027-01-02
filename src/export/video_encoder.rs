@@ -439,6 +439,7 @@ mod test {
                 color: Default::default(),
                 output: path.clone(),
                 light: false,
+                speeds: Default::default(),
             };
             let rate = ffmpeg::Rational::new(rate.0, rate.1);
             let mut output = ffmpeg::format::output(&path).unwrap();

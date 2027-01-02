@@ -57,14 +57,14 @@ fn check_box(ui: &egui::Ui, rect: egui::Rect, on: bool) {
         painter.rect(square, colors.check_rounding, faded(colors.check_fill), line, egui::StrokeKind::Inside);
         return;
     }
-    painter.rect_filled(square, colors.check_rounding, faded(colors.check_chosen));
+    painter.rect_filled(square, colors.check_rounding, faded(colors.main_button));
     let at = |x: f32, y: f32| square.min + egui::vec2(x, y) * colors.check_size;
     let tick = [at(0.25, 0.52), at(0.43, 0.70), at(0.76, 0.32)];
     let width = colors.check_size / 9.0;
-    painter.line(tick.to_vec(), egui::Stroke::new(width, faded(colors.check_tick)));
+    painter.line(tick.to_vec(), egui::Stroke::new(width, faded(colors.on_accent)));
     // round ends
     for end in [tick[0], tick[2]] {
-        painter.circle_filled(end, width / 2.0, faded(colors.check_tick));
+        painter.circle_filled(end, width / 2.0, faded(colors.on_accent));
     }
 }
 
@@ -110,7 +110,7 @@ pub fn main_button(ui: &mut egui::Ui, enabled: bool, text: String) -> egui::Resp
         let widgets = &mut ui.visuals_mut().widgets;
         for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
             state.weak_bg_fill = colors.main_button;
-            state.fg_stroke.color = colors.main_button_text;
+            state.fg_stroke.color = colors.on_accent;
         }
         widgets.hovered.weak_bg_fill = colors.main_button_hovered;
         ui.add_enabled(enabled, egui::Button::new(text))
@@ -211,6 +211,11 @@ pub fn dropdown(ui: &mut egui::Ui, id: &str, width: Option<f32>, shown: String, 
     .inner
 }
 
+/// Height of a row of the library.
+pub fn library_row_height() -> f32 {
+    row_thumbnail_size().y + 2.0 * ROW_PADDING
+}
+
 /// One row of the library: thumbnail fixed on the left, then three lines of text that
 /// never wrap (cut with "…" when the panel is narrow): file name, date, duration and size.
 /// `note`, if any, is added after the date (e.g. "already imported"); `reserve_right` is
@@ -225,9 +230,8 @@ pub fn library_row(
     rounding: f32,
 ) -> egui::Response {
     const GAP: f32 = 12.0;
-    let thumb = row_thumbnail_size();
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), thumb.y + 2.0 * ROW_PADDING), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), library_row_height()), egui::Sense::click());
     if !ui.is_rect_visible(rect) {
         return response;
     }

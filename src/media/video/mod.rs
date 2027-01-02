@@ -5,6 +5,7 @@
 
 mod check;
 mod convert;
+mod details;
 #[cfg(test)]
 pub mod faults;
 mod fit;
@@ -17,6 +18,7 @@ mod stills;
 
 use ffmpeg_next as ffmpeg;
 
+pub use details::{Details, fps_text};
 pub use fit::LENS_DEGREES;
 pub use frame::{CardPicture, Frame, Picture};
 pub use layout::{proxy, size_and_duration};

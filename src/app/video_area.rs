@@ -100,7 +100,7 @@ impl Gyrex {
 /// Shown instead of the video during an export.
 fn exporting_notice(ui: &egui::Ui) {
     let rect = ui.max_rect();
-    ui.painter().rect_filled(rect, 0.0, egui::Color32::from_gray(14));
+    ui.painter().rect_filled(rect, 0.0, crate::theme::colors().behind_video(14));
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,

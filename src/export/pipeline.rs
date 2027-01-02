@@ -24,16 +24,25 @@ use crate::insta360::trailer::Trailer;
 use crate::media::hwdecode::DecodeOn;
 use crate::media::stuck::Watch;
 use crate::media::video::{Picture, SteadyReader};
+use crate::reframe::speed::Turns;
 use crate::tr;
 
-/// A decoded frame with its number and, if it is on the graphics card, what the seam needs of it.
-type Numbered = (u64, Input, Option<Strips>);
+/// A decoded frame with its place and, if it is on the graphics card, what the seam needs of it.
+type Numbered = (Place, Input, Option<Strips>);
 /// The same with its seam measurement (`None` without the dynamic seam).
-type Measured = (u64, Input, Option<Measurement>);
-/// What the draw stage gets: the frame and how to draw it.
-type ToDraw = (Input, Params);
-/// What comes out of it: frame time (s) and the drawn planes.
-type Drawn = (f64, YuvImage);
+type Measured = (Place, Input, Option<Measurement>);
+/// What the draw stage gets: the frame, how to draw it and how many times it goes in the file.
+type ToDraw = (Input, Params, u64);
+/// What comes out of it: frame time (s), the drawn planes and how many times.
+type Drawn = (f64, YuvImage, u64);
+
+/// A frame among those to draw.
+#[derive(Clone, Copy)]
+struct Place {
+    number: u64,
+    /// How many times in a row it goes in the file: more than one where the video is slowed down.
+    times: u64,
+}
 
 /// Why an export takes longer than this computer's graphics card allows with other videos.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -60,6 +69,14 @@ impl CardWatch {
     }
 }
 
+/// What to read of a video (seconds).
+pub struct Part {
+    pub start: f64,
+    pub end: f64,
+    /// From a frame to the next one.
+    pub period: f64,
+}
+
 /// Everything ready to read and draw a span of a job.
 pub struct Pipeline<'a> {
     reader: SteadyReader<Picture>,
@@ -74,6 +91,8 @@ struct Stages<'a> {
     job: &'a Job,
     /// Where to stop (seconds).
     end: f64,
+    /// Seconds from a frame to the next one.
+    period: f64,
     cancel: &'a AtomicBool,
     watch: &'a CardWatch,
     /// Told how the frames travel, when it changes.
@@ -90,7 +109,7 @@ impl<'a> Pipeline<'a> {
     /// `slower` is called when it becomes known, or changes, why the export is slow (`None` = it is not).
     pub fn open(
         job: &'a Job,
-        (start, end): (f64, f64),
+        Part { start, end, period }: Part,
         device: &'a wgpu::Device,
         queue: &'a wgpu::Queue,
         cancel: &'a AtomicBool,
@@ -100,7 +119,7 @@ impl<'a> Pipeline<'a> {
         let trailer = Trailer::read(&job.video).unwrap_or(None);
         let stabilizer = trailer.as_ref().and_then(Stabilizer::from_trailer);
         let mut reader = SteadyReader::open_for_export(&job.video, start, direct::supported(device))?;
-        let stages = Stages { job, end, cancel, watch, slower, trailer, stabilizer, timings: Timings::default(), failure: Mutex::new(None) };
+        let stages = Stages { job, end, period, cancel, watch, slower, trailer, stabilizer, timings: Timings::default(), failure: Mutex::new(None) };
         // Drawing takes its memory now, because it cannot do without. If later there is too little for the
         // decoder, the CPU takes its place; the same if it has already taken too much.
         let prepare = |size| {
@@ -127,8 +146,9 @@ impl<'a> Pipeline<'a> {
     }
 
     /// Hands every drawn frame of the span to `encode`, in order and in this thread, with its
-    /// time in seconds from the start of the video. `Ok(false)` if cancelled.
-    pub fn run(self, mut encode: impl FnMut(f64, YuvImage) -> Result<(), String>) -> Result<bool, String> {
+    /// time in seconds from the start of the video and how many times it goes in the file.
+    /// `Ok(false)` if cancelled.
+    pub fn run(self, mut encode: impl FnMut(f64, YuvImage, u64) -> Result<(), String>) -> Result<bool, String> {
         let Self { reader, renderer, device, queue, stages } = self;
         let clock = Instant::now();
         let mut frames = 0u64;
@@ -158,12 +178,12 @@ impl<'a> Pipeline<'a> {
             // device and queue can be used from any thread
             scope.spawn(move || stages.draw(device, renderer, draw_rx, image_tx));
 
-            for (time, image) in image_rx {
+            for (time, image, times) in image_rx {
                 if stages.cancel.load(Ordering::Relaxed) {
                     return Ok(false);
                 }
                 let t = Instant::now();
-                encode(time, image)?;
+                encode(time, image, times)?;
                 Timings::add(&stages.timings.encode, t);
                 frames += 1;
             }
@@ -181,11 +201,14 @@ impl<'a> Pipeline<'a> {
 }
 
 impl Stages<'_> {
-    /// Numbers the frames; stops at the end of the span or when cancelled.
+    /// Numbers the frames, without those that a faster part leaves out; stops at the end of the span or when cancelled.
     fn decode(&self, mut reader: SteadyReader<Picture>, mut intake: Intake<'_>, permits: SyncSender<()>, work: SyncSender<Numbered>) {
         let mut probe: Option<SeamProbe> = None;
         let mut said = None;
-        let mut n = 0;
+        let mut turns = Turns::new(self.job.speeds.clone(), self.period);
+        // the last one that had its turn: after a failure it comes again
+        let mut turn = (f64::MIN, 0);
+        let mut number = 0;
         loop {
             let t = Instant::now();
             let next = reader.next_blocking();
@@ -198,6 +221,13 @@ impl Stages<'_> {
             let time = picture.time();
             if time >= self.end || self.cancel.load(Ordering::Relaxed) {
                 return;
+            }
+            if time > turn.0 {
+                turn = (time, turns.next(time));
+            }
+            let times = turn.1;
+            if times == 0 {
+                continue;
             }
             let t = Instant::now();
             let probe = self.job.dynamic_seam.then(|| &*probe.get_or_insert_with(|| self.probe(picture.size())));
@@ -223,10 +253,10 @@ impl Stages<'_> {
                 (self.slower)(slower);
                 said = slower;
             }
-            if permits.send(()).is_err() || work.send((n, input, strips)).is_err() {
+            if permits.send(()).is_err() || work.send((Place { number, times }, input, strips)).is_err() {
                 return;
             }
-            n += 1;
+            number += 1;
         }
     }
 
@@ -234,7 +264,7 @@ impl Stages<'_> {
     fn measure_seam(&self, work: &Mutex<Receiver<Numbered>>, done: SyncSender<Measured>) {
         let mut probe: Option<SeamProbe> = None;
         loop {
-            let Ok((n, input, strips)) = work.lock().unwrap().recv() else { return };
+            let Ok((place, input, strips)) = work.lock().unwrap().recv() else { return };
             let measurement = self.job.dynamic_seam.then(|| {
                 let t = Instant::now();
                 let probe = probe.get_or_insert_with(|| self.probe(input.size()));
@@ -245,7 +275,7 @@ impl Stages<'_> {
                 Timings::add(&self.timings.seam, t);
                 m
             });
-            if done.send((n, input, measurement)).is_err() {
+            if done.send((place, input, measurement)).is_err() {
                 return;
             }
         }
@@ -253,19 +283,19 @@ impl Stages<'_> {
 
     /// Puts the frames back in order and works out how to draw each one.
     fn prepare(&self, done: Receiver<Measured>, permits: Receiver<()>, draw: SyncSender<ToDraw>) {
-        let mut pending: BTreeMap<u64, (Input, Option<Measurement>)> = BTreeMap::new();
+        let mut pending: BTreeMap<u64, (Input, Option<Measurement>, u64)> = BTreeMap::new();
         let mut next = 0u64;
         let mut seam: Option<SeamTracker> = None;
-        for (n, input, measurement) in done {
-            pending.insert(n, (input, measurement));
-            while let Some((input, measurement)) = pending.remove(&next) {
+        for (place, input, measurement) in done {
+            pending.insert(place.number, (input, measurement, place.times));
+            while let Some((input, measurement, times)) = pending.remove(&next) {
                 let t = Instant::now();
                 let params = self.params(&input, measurement, &mut seam);
                 Timings::add(&self.timings.prepare, t);
                 next += 1;
                 // frees the place of this frame for the decoder
                 let _ = permits.recv();
-                if draw.send((input, params)).is_err() {
+                if draw.send((input, params, times)).is_err() {
                     return;
                 }
             }
@@ -303,7 +333,7 @@ impl Stages<'_> {
     /// Draws the frames on the graphics card and reads them back.
     fn draw(&self, device: &wgpu::Device, mut renderer: Renderer, frames: Receiver<ToDraw>, images: SyncSender<Drawn>) {
         let limited = gpu::time_limit(device).is_some();
-        for (input, params) in frames {
+        for (input, params, times) in frames {
             let t = Instant::now();
             let mut render = || {
                 #[cfg(test)]
@@ -315,7 +345,7 @@ impl Stages<'_> {
             Timings::add(&self.timings.draw, t);
             match image {
                 Ok(image) => {
-                    if images.send((input.time(), image)).is_err() {
+                    if images.send((input.time(), image, times)).is_err() {
                         return;
                     }
                 }

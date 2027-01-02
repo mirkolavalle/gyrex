@@ -20,6 +20,9 @@ impl Gyrex {
         if let Some(p) = asked.remove.take() {
             self.remove_from_list(&p);
         }
+        if let Some((p, row)) = asked.info.take() {
+            self.open_video_info(&p, row, ctx);
+        }
         if let Some(p) = asked.find.take() {
             self.find_missing(&p);
         }
@@ -132,6 +135,7 @@ impl Gyrex {
             view: &self.view,
             view_aspect: self.view_aspect,
             keyframes: v.keyframes.clone(),
+            speeds: v.speeds().clone(),
             stabilization: self.stabilize,
             has_gyro: v.stabilizer.is_some(),
             rolling_shutter: self.rolling_shutter,

@@ -10,7 +10,7 @@ use crate::gpu::projection::shown_angle;
 use crate::gpu::view360::View;
 use crate::insta360::stabilization::{Mode, Stabilizer};
 use crate::media::hwdecode::DecodeOn;
-use crate::media::video::Decoding;
+use crate::media::video::{Decoding, fps_text};
 use crate::playback::Playback;
 use crate::tr;
 
@@ -27,6 +27,10 @@ impl Gyrex {
         let Some(v) = &self.video else { return };
         if v.is_preparing() {
             preparing_notice(ui, rect);
+        }
+        if let Some((_, speed)) = v.speeds().change_at(v.position) {
+            let text = format!("{}  {}", icons::GAUGE, speed.rate.label());
+            label_on_video(ui, text, 16.0, |size| egui::pos2(rect.center().x - size.x / 2.0, rect.top() + 18.0));
         }
         let strip = strip_rect(rect);
         ui.painter_at(rect).rect_filled(strip, 0.0, egui::Color32::from_black_alpha(140));
@@ -188,9 +192,13 @@ fn decoding_text(d: Decoding) -> Option<String> {
 
 /// In the middle of a video just opened, which waits for its first images.
 fn preparing_notice(ui: &egui::Ui, rect: egui::Rect) {
-    let font = egui::FontId::proportional(20.0);
-    let galley = ui.painter().layout_no_wrap(tr!("player-preparing"), font, egui::Color32::WHITE);
-    let pos = rect.center() - galley.size() / 2.0;
+    label_on_video(ui, tr!("player-preparing"), 20.0, |size| rect.center() - size / 2.0);
+}
+
+/// White on a dark patch; `place`: where its text starts, from how large it is.
+fn label_on_video(ui: &egui::Ui, text: String, font: f32, place: impl FnOnce(egui::Vec2) -> egui::Pos2) {
+    let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(font), egui::Color32::WHITE);
+    let pos = place(galley.size());
     let background = egui::Rect::from_min_size(pos, galley.size()).expand2(egui::vec2(16.0, 10.0));
     ui.painter().rect_filled(background, 8.0, egui::Color32::from_black_alpha(170));
     ui.painter().galley(pos, galley, egui::Color32::WHITE);
@@ -200,8 +208,9 @@ fn preparing_notice(ui: &egui::Ui, rect: egui::Rect) {
 fn information(v: &Playback, view: &View, aspect: Option<Aspect>) -> egui::text::LayoutJob {
     let name = v.path.file_name().unwrap_or_default().to_string_lossy();
     let [w, h] = v.size;
+    let fps = v.fps.map(|f| format!(", {}", fps_text(f))).unwrap_or_default();
     let mut info = format!(
-        "{name}  ({w}×{h})    yaw {:.0}°   pitch {:.0}°   roll {:.1}°   fov {:.0}°",
+        "{name}  ({w}×{h}{fps})    yaw {:.0}°   pitch {:.0}°   roll {:.1}°   fov {:.0}°",
         view.yaw, view.pitch, view.roll, shown_angle(view.fov)
     );
     if let Some(a) = aspect {

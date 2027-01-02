@@ -182,7 +182,7 @@ impl BatchWindow {
                 }
                 if let Some(folder) = &c.folder {
                     let path = folder.display().to_string();
-                    ui.add(egui::Label::new(egui::RichText::new(&path).monospace()).truncate()).on_hover_text(&path);
+                    ui.add(egui::Label::new(egui::RichText::new(&path).monospace()).truncate().show_tooltip_when_elided(false)).on_hover_text(&path);
                 }
             });
             ui.end_row();
@@ -329,7 +329,7 @@ fn results(ui: &mut egui::Ui, s: &State) {
                 ui.weak(tr!("batch-already-there"));
             }
             Status::Failed(e) => {
-                ui.add(egui::Label::new(egui::RichText::new(e).color(c.error)).truncate()).on_hover_text(e);
+                ui.add(egui::Label::new(egui::RichText::new(e).color(c.error)).truncate().show_tooltip_when_elided(false)).on_hover_text(e);
             }
         }
     });

@@ -7,6 +7,7 @@ use ffmpeg_next as ffmpeg;
 
 use super::check::FirstImage;
 use super::convert::{ColorHint, Converter};
+use super::details::declared_fps;
 use super::frame::Frame;
 use super::layout::SourceSpec;
 use crate::media::hwdecode::{self, DecodeOn, Images};
@@ -39,6 +40,8 @@ pub(super) struct Source {
     pub(super) start: Option<i64>,
     /// Duration in seconds (if known).
     pub(super) duration: Option<f64>,
+    /// Frames per second, if the file says them.
+    pub(super) fps: Option<f64>,
     /// Seconds per frame.
     pub(super) frame_period: f64,
     /// Colour flags of the stream (used when a decoded frame does not carry them).
@@ -50,6 +53,21 @@ pub(super) struct Source {
     pub(super) images: Images,
     /// Height of the frames, if smaller than the images (see `fit`).
     pub(super) height: Option<u32>,
+}
+
+/// Second `t` of the video as the place where to jump to in the file.
+fn place_of(input: &ffmpeg::format::context::Input, t: f64) -> i64 {
+    // start of the file in microseconds (ffmpeg-next does not expose it)
+    // SAFETY: `input` is an open, valid context; only one field is read.
+    let file_start = unsafe { (*input.as_ptr()).start_time };
+    let base = if file_start != ffmpeg::ffi::AV_NOPTS_VALUE { file_start } else { 0 };
+    base + (t.max(0.0) * f64::from(ffmpeg::ffi::AV_TIME_BASE)) as i64
+}
+
+/// Jumps to the first keyframe from second `t` on; `false` if there is none.
+pub(super) fn seek_forward(input: &mut ffmpeg::format::context::Input, t: f64) -> bool {
+    let ts = place_of(input, t);
+    input.seek(ts, ts..).is_ok()
 }
 
 impl Source {
@@ -164,11 +182,8 @@ impl Source {
         let time_base = f64::from(stream.time_base());
         let start = (stream.start_time() != ffmpeg::ffi::AV_NOPTS_VALUE).then(|| stream.start_time());
         let rate = stream.avg_frame_rate();
-        let frame_period = if rate.numerator() > 0 && rate.denominator() > 0 {
-            f64::from(rate.denominator()) / f64::from(rate.numerator())
-        } else {
-            1.0 / 30.0
-        };
+        let fps = declared_fps(&stream);
+        let frame_period = if fps.is_some() { f64::from(rate.denominator()) / f64::from(rate.numerator()) } else { 1.0 / 30.0 };
         let mut context = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
             .map_err(|e| tr!("error-codec-parameters", error = e.to_string()))?;
         // SAFETY: the parameters are valid for the lifetime of `stream`; plain field reads.
@@ -205,16 +220,12 @@ impl Source {
             context.set_threading(config);
         }
         let decoder = context.decoder().video().map_err(|e| tr!("error-video-decoder", error = e.to_string()))?;
-        Ok(Self { input, decoder, index, time_base, start, duration, frame_period, hint, card, short_of_memory: false, images, height: None })
+        Ok(Self { input, decoder, index, time_base, start, duration, fps, frame_period, hint, card, short_of_memory: false, images, height: None })
     }
 
     /// Jumps to the keyframe at or before second `t` (the frames up to `t` still have to be skipped).
     pub(super) fn seek(&mut self, t: f64) -> Result<(), String> {
-        // start of the file in microseconds (ffmpeg-next does not expose it)
-        // SAFETY: `input` is an open, valid context; only one field is read.
-        let file_start = unsafe { (*self.input.as_ptr()).start_time };
-        let base = if file_start != ffmpeg::ffi::AV_NOPTS_VALUE { file_start } else { 0 };
-        let ts = base + (t.max(0.0) * f64::from(ffmpeg::ffi::AV_TIME_BASE)) as i64;
+        let ts = place_of(&self.input, t);
         self.input.seek(ts, ..ts).map_err(|e| tr!("error-video-seek", error = e.to_string()))
     }
 

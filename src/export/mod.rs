@@ -1,6 +1,6 @@
 //! Export: the choices (`Format`, `Aspect`, `Codec`, `Quality`, `Engine`, `Framing`, `Job`),
 //! the Export window (`window`, `settings`, `footer`, `preview`), the export itself (`job`, `pipeline`,
-//! `video_encoder`, `audio`), that of all the videos (`batch`, `batch_window`) and the spherical metadata.
+//! `video_encoder`, `audio`, `audio_encoder`), that of all the videos (`batch`, `batch_window`) and the spherical metadata.
 
 use std::path::{Path, PathBuf};
 
@@ -8,9 +8,11 @@ use crate::gpu::view360::View;
 use crate::insta360::stabilization::Mode;
 use crate::marks::Range;
 use crate::reframe::Keyframes;
+use crate::reframe::speed::Speeds;
 use crate::tr;
 
 mod audio;
+mod audio_encoder;
 mod batch;
 mod batch_window;
 mod footer;
@@ -224,6 +226,8 @@ pub struct Source<'a> {
     pub has_readout: bool,
     /// The video's keyframes (a copy: the window decides whether the export follows them).
     pub keyframes: Keyframes,
+    /// Its speed changes.
+    pub speeds: Speeds,
 }
 
 /// What the window is opened to export; it can be changed there.
@@ -241,6 +245,8 @@ pub struct Job {
     pub video: PathBuf,
     /// Seconds from and to; if there are several, one after the other in the same file.
     pub spans: Vec<(f64, f64)>,
+    /// The speed changes to apply; none if they do not touch the spans, so that the sound stays the original.
+    pub speeds: Speeds,
     pub format: Format,
     /// Output size in pixels.
     pub size: [u32; 2],
@@ -518,6 +524,7 @@ mod tests {
                 color,
                 output: out.join(format!("{stem}_{name}.mp4")),
                 light: false,
+                speeds: Default::default(),
             };
             let start = std::time::Instant::now();
             let saved = save_test_frames(&job, &device, &queue).unwrap();
@@ -545,6 +552,7 @@ mod tests {
             color: Default::default(),
             output: PathBuf::new(),
             light: false,
+            speeds: Default::default(),
         };
         assert_eq!(job.framing_at(1.0).yaw, 10.0);
         job.keyframes = Some(Keyframes::from_vec(vec![kf(0.0, 0.0), kf(2.0, 90.0)]));

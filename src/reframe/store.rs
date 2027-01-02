@@ -88,11 +88,11 @@ pub fn file_in(folder: &Path, video: &Path) -> Result<PathBuf, String> {
     Ok(folder.join(format!("{name}-{size}.json")))
 }
 
-/// The file `old` is now `new`, perhaps with another name: its keyframes, color adjustments
-/// and marked range follow it. What `new` already has is not touched.
+/// The file `old` is now `new`, perhaps with another name: its keyframes, color adjustments,
+/// marked ranges and speed changes follow it. What `new` already has is not touched.
 pub fn follow_rename(old: &Path, new: &Path) {
     let Some(root) = data_root() else { return };
-    for folder in ["reframe", "color", "range"] {
+    for folder in ["reframe", "color", "range", "speed"] {
         if let Err(e) = follow_rename_in(&root.join(folder), old, new) {
             eprintln!("edits of {}: {e}", new.display());
         }

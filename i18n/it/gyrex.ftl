@@ -272,6 +272,34 @@ app-move-question =
        *[other] Durante il movimento ci sono già { $count } punti chiave. Sostituirli?
     }
 
+## Information on a video of the list
+
+video-info = Informazioni sul video
+video-info-recorded = Registrato il
+video-info-duration = Durata
+# After the duration, in brackets
+video-info-frames = { $count } fotogrammi
+# Size in pixels and frames per second
+video-info-image = Immagine
+video-info-encoding = Codifica
+video-info-bits = { $bits } bit
+video-info-audio = Audio
+video-info-channels =
+    { $count ->
+        [one] { $count } canale
+       *[other] { $count } canali
+    }
+# No audio, no small copy
+video-info-none = no
+video-info-size = Dimensione
+video-info-two-files = { $size }, in due file
+# The small copy that the camera records beside the video
+video-info-small = File ridotto (LRV)
+video-info-camera = Camera
+video-info-stabilization = Stabilizzazione
+video-info-gyroscope = dati del giroscopio presenti
+video-info-no-gyroscope = nessun dato del giroscopio
+
 ## Camera
 
 camera-credit-image = Immagine: { $credit }
@@ -342,6 +370,9 @@ export-what-all = Video intero
 export-span = { $start } { $arrow } { $end }  (durata { $length })
 export-join = Unisci in un file solo
 export-join-hint = i tratti uno dopo l'altro, in ordine di tempo; altrimenti un file per ognuno
+export-speeds = Applica i cambi di velocità
+export-speeds-hint = come nel lettore: dove il video va più veloce o più lento l'audio è muto. Altrimenti si esporta tutto alla velocità della ripresa
+export-speeds-length = { $recorded } diventano { $shown }
 export-format = Formato:
 export-format-flat = Piatto
 export-note-spherical = Video 360 navigabile: si guarda girando la vista su YouTube, con un visore o in VLC (metadati sferici inclusi). Contiene tutto quello che c'è intorno; non è adatto al montaggio.
@@ -406,6 +437,12 @@ export-slower-memory = Potrebbe richiedere più tempo: la scheda video non tiene
 export-slower-other = Potrebbe richiedere più tempo. La scheda video non riesce a decodificare: decodifica { $other }.
 export-slower-cpu = Potrebbe richiedere molto più tempo. La scheda video non riesce a decodificare: decodifica il processore.
 export-stop-question = Interrompere l'esportazione?
+export-overwrite-question =
+    { $count ->
+        [one] Il file esiste già: sovrascriverlo?
+       *[other] { $count } file esistono già: sovrascriverli?
+    }
+export-overwrite = Sì, sovrascrivi
 export-done = Esportato: { $name } · { $size } · in { $time }
 export-done-files = Esportati: { $count } file · { $size } · in { $time }
 export-open = Apri nel lettore di sistema
@@ -429,7 +466,7 @@ export-preview-frame = mostra il fotogramma del lettore
 
 # Title of the window
 batch-title = Esporta tutti i video in 360
-batch-note = Esporta per intero i video spuntati qui sotto, uno dopo l'altro, come video 360 stabilizzati. I tratti e i punti chiave non contano; le regolazioni colore di ogni video sì.
+batch-note = Esporta per intero i video spuntati qui sotto, uno dopo l'altro, come video 360 stabilizzati. I tratti, i punti chiave e i cambi di velocità non contano; le regolazioni colore di ogni video sì.
 # Choice of the folder: each file in the folder of its video
 batch-beside = Accanto a ogni video
 batch-original = Originale (quella di ogni video)
@@ -637,6 +674,7 @@ error-gpu-drawing-stuck = la scheda video non risponde più, quindi l'esportazio
 error-gpu-read = lettura dalla GPU: { $error }
 error-export-audio-read = lettura dell'audio: { $error }
 error-export-audio-write = scrittura dell'audio: { $error }
+error-export-audio-encode = codifica dell'audio: { $error }
 error-export-audio-seek = impossibile spostarsi nell'audio: { $error }
 error-export-encoder-missing = codificatore { $name } non disponibile
 error-export-encoder = codificatore: { $error }
@@ -671,3 +709,19 @@ color-compare = Originale
 color-compare-hint = tieni premuto per vedere i colori del file
 color-reset = Azzera
 color-note = Vale per questo video, anche in esportazione.
+
+## Speed changes
+
+speed-lane-hint = cambi di velocità: Maiusc+I = inizio, Maiusc+O = fine, oppure tasto destro
+speed-hint = { $speed } da { $start } a { $end }: { $recorded } s diventano { $shown } s
+speed-menu = velocità da { $start } a { $end }
+speed-start = Inizio cambio di velocità
+speed-end = Fine cambio di velocità
+speed-start-here = Inizio cambio di velocità qui
+speed-end-here = Fine cambio di velocità qui
+speed-gradual = Passaggi graduali
+speed-gradual-hint = la velocità cambia poco a poco, in mezzo secondo all'inizio e mezzo alla fine
+speed-remove = Togli il cambio di velocità
+speed-remove-all = Togli tutti i cambi di velocità
+speed-few-frames = il video è a { $fps }: rallentato così andrebbe a scatti
+speed-unknown-frames = il file non dice quanti fotogrammi al secondo ha

@@ -18,6 +18,7 @@ mod progress;
 mod settings_window;
 pub(crate) mod timeline;
 mod video_area;
+mod video_info;
 mod welcome;
 pub(crate) mod widgets;
 
@@ -29,6 +30,7 @@ use crate::export;
 use crate::gpu::view360;
 use crate::import;
 use crate::marks::Change;
+use crate::reframe::speed;
 use crate::media::hwdecode::Card;
 use crate::media::library::{Library, Order, listed_file};
 use crate::media::list_order::Sorting;
@@ -46,12 +48,16 @@ struct Asked {
     command: Option<Command>,
     /// Change to the export ranges (keys, menus, timeline handles).
     marks: Option<Change>,
+    /// The same for the speed changes.
+    speeds: Option<speed::Change>,
     /// Video chosen in the library.
     open: Option<PathBuf>,
     /// Video to take off the library.
     remove: Option<PathBuf>,
     /// Video to archive (`true`) or to bring back.
     archive: Option<(PathBuf, bool)>,
+    /// Video to show the information of, and its row.
+    info: Option<(PathBuf, egui::Rect)>,
     /// Missing video to look for.
     find: Option<PathBuf>,
     empty_list: bool,
@@ -129,6 +135,8 @@ pub struct Gyrex {
     quit: bool,
     /// Photos of the camera models and the Camera information window.
     camera_photos: camera_info::CameraPhotos,
+    /// Information on a video of the list, while it is shown.
+    video_info: Option<video_info::VideoInfo>,
     /// Help → About Gyrex… window.
     about: about_window::About,
     /// Follow subject: choosing it, or following it.
@@ -176,6 +184,7 @@ impl Gyrex {
             confirm_quit: false,
             quit: false,
             camera_photos: Default::default(),
+            video_info: None,
             about: Default::default(),
             follow: None,
             color_open: false,
@@ -547,6 +556,9 @@ impl Gyrex {
             if let Some(wait) = v.save_marks_if_due() {
                 ctx.request_repaint_after(wait);
             }
+            if let Some(wait) = v.save_speeds_if_due() {
+                ctx.request_repaint_after(wait);
+            }
             self.export.color = v.color;
         }
     }
@@ -592,6 +604,7 @@ impl Gyrex {
         self.settings_window(ctx);
         self.color_window(ctx);
         self.camera_window(ctx);
+        self.video_info_panel(ctx);
         self.about_window(ctx);
         self.import_window(ctx, frame);
         // the Export window belongs to the video it was opened for
@@ -672,6 +685,7 @@ impl eframe::App for Gyrex {
             v.save_keyframes();
             v.save_color();
             v.save_marks();
+            v.save_speeds();
         }
         self.settings = self.current_settings();
         self.save_settings();

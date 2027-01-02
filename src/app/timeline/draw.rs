@@ -11,7 +11,8 @@ use crate::theme;
 /// Strip and lane without a video: a line along the strip, where the images will be.
 pub(super) fn empty(ui: &egui::Ui, strip: egui::Rect, lane: egui::Rect) {
     let colors = theme::colors();
-    ui.painter().rect_filled(strip, 4.0, colors.strip);
+    // not `strip`: that is for what is around the thumbnails, dark in the light theme too
+    ui.painter().rect_filled(strip, 4.0, colors.deep);
     ui.painter().rect_filled(lane, 3.0, colors.lane);
     let line = egui::Stroke::new(2.0, colors.placeholder);
     ui.painter().hline(strip.shrink(12.0).x_range(), strip.center().y, line);

@@ -10,7 +10,7 @@ use crate::app::widgets::{checkbox, menu_bar_style, menu_entries, menu_inset};
 use crate::gpu::view360;
 use crate::insta360::stabilization::{Mode, Stabilizer};
 use crate::marks::Change;
-use crate::reframe::Move;
+use crate::reframe::{Move, speed};
 use crate::tr;
 
 /// Commands of the File menu (also from shortcuts and the start screen).
@@ -220,7 +220,7 @@ impl Gyrex {
         }
     }
 
-    /// Framing menu: the keyframes.
+    /// Framing menu: the keyframes and the speed changes.
     fn framing_menu(&self, ui: &mut egui::Ui, asked: &mut Asked) {
         let has_video = self.video.is_some();
         let is_move = self.video.as_ref().is_some_and(|v| v.keyframes.is_move_at(v.position));
@@ -267,10 +267,38 @@ impl Gyrex {
                 asked.command = followed.map(Command::RemoveFollowed);
             }
             ui.separator();
+            self.speed_entries(ui, asked);
+            ui.separator();
             if ui.add_enabled(count > 0, item(icons::TRASH, tr!("menu-framing-clear"))).clicked() {
                 asked.command = Some(Command::ClearKeyframes);
             }
+            let has_ranges = self.video.as_ref().is_some_and(|v| !v.marks().ranges().is_empty());
+            if ui.add_enabled(has_ranges, item(icons::TRASH, tr!("range-remove-all"))).clicked() {
+                asked.marks = Some(Change::Clear);
+            }
+            let has_speeds = self.video.as_ref().is_some_and(|v| !v.speeds().is_empty());
+            if ui.add_enabled(has_speeds, item(icons::TRASH, tr!("speed-remove-all"))).clicked() {
+                asked.speeds = Some(speed::Change::Place(Change::Clear));
+            }
         });
+    }
+
+    /// Start and end of a speed change at the frame shown, and removing the one there (or the only one).
+    fn speed_entries(&self, ui: &mut egui::Ui, asked: &mut Asked) {
+        let position = self.video.as_ref().map(|v| v.position);
+        let here = self.video.as_ref().and_then(|v| v.speeds().meant_at(v.position));
+        for (text, key, mark) in [
+            (tr!("speed-start"), egui::Key::I, position.map(Change::MarkStart)),
+            (tr!("speed-end"), egui::Key::O, position.map(Change::MarkEnd)),
+        ] {
+            let keys = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, key));
+            if ui.add(item(icons::GAUGE, text).shortcut_text(keys)).clicked() {
+                asked.speeds = mark.map(speed::Change::Place);
+            }
+        }
+        if ui.add_enabled(here.is_some(), item(icons::X, tr!("speed-remove"))).clicked() {
+            asked.speeds = here.map(|i| speed::Change::Place(Change::Remove(i)));
+        }
     }
 
     /// Help menu: the pages on the web and the About window.

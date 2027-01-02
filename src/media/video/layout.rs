@@ -51,7 +51,12 @@ pub(super) fn find_sources(path: &Path) -> Result<Vec<SourceSpec>, String> {
 /// Index, width and height of the video streams of a file, and its duration in seconds.
 #[allow(clippy::type_complexity)]
 fn video_streams(path: &Path) -> Result<(Vec<(usize, u32, u32)>, Option<f64>), String> {
-    let input = ffmpeg::format::input(path).map_err(|e| tr!("error-open-file", error = e.to_string()))?;
+    ffmpeg::format::input(path).map(|input| streams_of(&input)).map_err(|e| tr!("error-open-file", error = e.to_string()))
+}
+
+/// Like `video_streams`, of a file already open.
+#[allow(clippy::type_complexity)]
+pub(super) fn streams_of(input: &ffmpeg::format::context::Input) -> (Vec<(usize, u32, u32)>, Option<f64>) {
     let duration = (input.duration() > 0).then(|| input.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE));
     let videos = input
         .streams()
@@ -63,11 +68,11 @@ fn video_streams(path: &Path) -> Result<(Vec<(usize, u32, u32)>, Option<f64>), S
             (s.index(), p.width as u32, p.height as u32)
         })
         .collect();
-    Ok((videos, duration))
+    (videos, duration)
 }
 
 /// Size in pixels of the two lenses side by side, whatever way the video keeps them.
-fn composed_size(path: &Path, videos: &[(usize, u32, u32)]) -> Option<[u32; 2]> {
+pub(super) fn composed_size(path: &Path, videos: &[(usize, u32, u32)]) -> Option<[u32; 2]> {
     match *videos {
         [(_, w, h)] if library::partner(path).is_some() => Some([2 * w, h]),
         [(_, w, h)] => Some([w, h]),

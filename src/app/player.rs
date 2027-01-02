@@ -10,7 +10,7 @@ use super::{Asked, Gyrex, timeline};
 use crate::gpu::view360::View;
 use crate::marks::{Change, Range};
 use crate::playback::{Playback, format_time};
-use crate::reframe::Framing;
+use crate::reframe::{Framing, speed};
 use crate::tr;
 
 /// Jump of the arrow keys and of the buttons next to Play, seconds.
@@ -44,17 +44,19 @@ impl Gyrex {
             return;
         };
         let shown = self.dragging.unwrap_or(v.position);
-        let (ranges, follow) = (v.marks().ranges().to_vec(), v.is_playing() && self.dragging.is_none());
+        let (ranges, speeds) = (v.marks().ranges().to_vec(), v.speeds().clone());
+        let follow = v.is_playing() && self.dragging.is_none();
         let timeline::Interaction {
             response: r,
             pointer_time: at,
             dragged_end,
+            speed,
             on_handles,
             seek_to,
             keyframes_changed,
             copy,
             remove_followed,
-        } = timeline::show(ui, v.filmstrip.as_ref(), &mut v.timeline_zoom, duration, shown, &ranges, follow, &mut v.keyframes, following);
+        } = timeline::show(ui, v.filmstrip.as_ref(), &mut v.timeline_zoom, duration, shown, &ranges, follow, &mut v.keyframes, following, &speeds, v.fps);
         if keyframes_changed {
             v.keyframes_changed();
         }
@@ -70,6 +72,9 @@ impl Gyrex {
         // only when a handle is dragged (not to undo a request from the menu)
         if dragged_end.is_some() {
             asked.marks = dragged_end;
+        }
+        if speed.is_some() {
+            asked.speeds = speed;
         }
         // right click: range commands at the clicked point
         for (r, at) in std::iter::once((r.clone(), at)).chain(on_handles) {
@@ -102,7 +107,8 @@ impl Gyrex {
         });
     }
 
-    /// Playback keys: space, G, M, arrows, I/O (and changing the marked ranges), N/P.
+    /// Playback keys: space, G, M, arrows, I/O (and changing the marked ranges; with Shift, the speed
+    /// changes), N/P.
     pub(super) fn playback_keys(&mut self, ctx: &egui::Context, frame: &eframe::Frame, asked: &mut Asked) {
         // space bar: play/pause (if no button has the focus)
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) && ctx.memory(|m| m.focused().is_none()) {
@@ -135,19 +141,26 @@ impl Gyrex {
             }
         }
 
-        // I / O: start and end of a range to export
+        // I / O: start and end of a range to export; with Shift, of a speed change
         if let Some(v) = &self.video
             && ctx.memory(|m| m.focused().is_none())
         {
-            if ctx.input(|i| i.key_pressed(egui::Key::I)) {
-                asked.marks = Some(Change::MarkStart(v.position));
-            }
-            if ctx.input(|i| i.key_pressed(egui::Key::O)) {
-                asked.marks = Some(Change::MarkEnd(v.position));
+            for (key, mark) in [(egui::Key::I, Change::MarkStart(v.position)), (egui::Key::O, Change::MarkEnd(v.position))] {
+                // Shift as it was when the key was pressed: it may already be up
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, key)) {
+                    asked.speeds = Some(speed::Change::Place(mark));
+                } else if ctx.input(|i| i.key_pressed(key)) {
+                    asked.marks = Some(mark);
+                }
             }
         }
-        if let (Some(v), Some(change)) = (&mut self.video, asked.marks.take()) {
-            v.change_marks(change);
+        if let Some(v) = &mut self.video {
+            if let Some(change) = asked.marks.take() {
+                v.change_marks(change);
+            }
+            if let Some(change) = asked.speeds.take() {
+                v.change_speeds(change);
+            }
         }
 
         // N / P: next / previous video
@@ -189,6 +202,23 @@ fn timeline_menu(ui: &mut egui::Ui, v: &mut Playback, here: Option<f64>, view: &
     }
     if ui.add_enabled(range.is_some(), egui::Button::new(format!("{}  {}", icons::X, tr!("range-remove")))).clicked() {
         asked.marks = range.map(Change::Remove);
+        ui.close();
+    }
+    ui.separator();
+    let with_shift = |key| ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, key));
+    let (start, end) = (with_shift(egui::Key::I), with_shift(egui::Key::O));
+    if ui.add(item(icons::GAUGE, tr!("speed-start-here")).shortcut_text(start)).clicked() {
+        asked.speeds = here.map(|t| speed::Change::Place(Change::MarkStart(t)));
+        ui.close();
+    }
+    if ui.add(item(icons::GAUGE, tr!("speed-end-here")).shortcut_text(end)).clicked() {
+        asked.speeds = here.map(|t| speed::Change::Place(Change::MarkEnd(t)));
+        ui.close();
+    }
+    if let Some(i) = here.and_then(|t| v.speeds().at(t))
+        && ui.add(item(icons::X, tr!("speed-remove"))).clicked()
+    {
+        asked.speeds = Some(speed::Change::Place(Change::Remove(i)));
         ui.close();
     }
     ui.separator();

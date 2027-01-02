@@ -16,6 +16,7 @@ use crate::gpu::view360::{self, View};
 use crate::insta360::stabilization::Mode;
 use crate::marks::Range;
 use crate::reframe::Keyframes;
+use crate::reframe::speed::Speeds;
 use crate::tr;
 
 /// How often the window is redrawn during an export. Not at every frame: the window shares the
@@ -41,6 +42,9 @@ pub struct ExportWindow {
     pub(super) only_ranges: bool,
     /// All of them in one file, one after the other (otherwise a file for each).
     pub(super) join: bool,
+    /// The speed changes of the video, as in the player, and whether to apply them.
+    pub(super) speeds: Speeds,
+    pub(super) apply_speeds: bool,
     pub(super) format: Format,
     pub(super) aspect: Aspect,
     /// Flat video in 4K instead of Full HD, if the video is large enough.
@@ -77,6 +81,10 @@ pub struct ExportWindow {
     pub(super) last_jobs: Vec<Job>,
     /// Closing was asked during the export: "Stop the export?".
     pub(super) confirm_close: bool,
+    /// Export was pressed with files to overwrite, and these choices: "Overwrite it?".
+    pub(super) confirm_overwrite: Option<Vec<Job>>,
+    /// The file that the system's dialog has just asked about: not to be asked twice.
+    pub(super) agreed: Option<PathBuf>,
     /// The last export failed to start.
     pub(super) start_error: Option<String>,
     /// Snapshot of the export in progress shown in the preview, with its serial.
@@ -93,6 +101,8 @@ impl Default for ExportWindow {
             ranges: Vec::new(),
             only_ranges: false,
             join: false,
+            speeds: Speeds::default(),
+            apply_speeds: true,
             format: Format::Spherical,
             aspect: Aspect::Landscape,
             uhd: false,
@@ -116,6 +126,8 @@ impl Default for ExportWindow {
             last_jobs: Vec::new(),
             last_done: (Vec::new(), 0),
             confirm_close: false,
+            confirm_overwrite: None,
+            agreed: None,
             start_error: None,
             snapshot: None,
         }
@@ -163,7 +175,9 @@ impl ExportWindow {
         self.has_readout = source.has_readout;
         self.dynamic_seam = source.view.dynamic_seam;
         self.join = false;
+        (self.speeds, self.apply_speeds) = (source.speeds, true);
         (self.folder, self.file) = (None, None);
+        (self.confirm_overwrite, self.agreed) = (None, None);
         self.last_outcome = None;
         self.last_jobs.clear();
         self.start_error = None;
@@ -200,6 +214,20 @@ impl ExportWindow {
         files
     }
 
+    /// The speed changes for a file made of `spans`: none if they do not touch it.
+    fn speeds_for(&self, spans: &[(f64, f64)]) -> Speeds {
+        if self.apply_speeds && spans.iter().any(|(a, b)| self.speeds.any_between(*a, *b)) { self.speeds.clone() } else { Speeds::default() }
+    }
+
+    /// Seconds of the recording in all the files and how long they last with the speed changes; `None` if
+    /// there is no change in them.
+    pub(super) fn changed_length(&self) -> Option<(f64, f64)> {
+        let spans: Vec<_> = self.files().into_iter().flat_map(|(spans, _)| spans).collect();
+        let sum = |length: &dyn Fn(f64, f64) -> f64| spans.iter().map(|(a, b)| length(*a, *b)).sum();
+        let changed = spans.iter().any(|(a, b)| self.speeds.any_between(*a, *b));
+        changed.then(|| (sum(&|a, b| b - a), sum(&|a, b| self.speeds.lasting(a, b))))
+    }
+
     /// Size in pixels of what comes out.
     pub(super) fn size(&self) -> [u32; 2] {
         match self.format {
@@ -225,8 +253,9 @@ impl ExportWindow {
 
     /// The export as chosen in the window, a job for each file.
     fn jobs(&self) -> Vec<Job> {
-        let job = |(spans, output)| Job {
+        let job = |(spans, output): (Vec<_>, _)| Job {
             video: self.video.clone(),
+            speeds: self.speeds_for(&spans),
             spans,
             format: self.format,
             size: self.size(),
@@ -245,11 +274,41 @@ impl ExportWindow {
         self.files().into_iter().map(job).collect()
     }
 
-    /// How many files the export would overwrite. Not those that it has just made with these very
+    /// The files that the export would overwrite. Not those that it has just made with these very
     /// choices: right after an export the warning would look like a problem.
-    pub(super) fn overwritten(&self) -> usize {
+    pub(super) fn overwritten(&self) -> Vec<PathBuf> {
         let just_made = |j: &Job| self.last_done.0.contains(&j.output) && self.last_jobs.contains(j);
-        self.jobs().iter().filter(|j| j.output.exists() && !just_made(j)).count()
+        self.jobs().into_iter().filter(|j| j.output.exists() && !just_made(j)).map(|j| j.output).collect()
+    }
+
+    /// How many of them are still to be asked about.
+    pub(super) fn to_ask(&self) -> usize {
+        self.overwritten().iter().filter(|f| self.agreed.as_ref() != Some(f)).count()
+    }
+
+    /// The file chosen in the system's dialog. With the suggested name only the folder counts, so that
+    /// the name still follows the choices.
+    pub(super) fn take_file(&mut self, file: PathBuf) {
+        self.last_outcome = None;
+        (self.folder, self.file) = (file.parent().map(PathBuf::from), None);
+        if self.files().first().is_none_or(|(_, suggested)| *suggested != file) {
+            self.file = Some(file);
+        }
+    }
+
+    /// How the last export ended, and the question about the files, are of the choices of that moment:
+    /// gone as soon as one changes.
+    fn forget_if_changed(&mut self) {
+        if self.last_outcome.is_none() && self.start_error.is_none() && self.confirm_overwrite.is_none() {
+            return;
+        }
+        let jobs = self.jobs();
+        if jobs != self.last_jobs {
+            (self.last_outcome, self.start_error) = (None, None);
+        }
+        if self.confirm_overwrite.as_ref().is_some_and(|asked| *asked != jobs) {
+            self.confirm_overwrite = None;
+        }
     }
 
     /// The flat video follows the keyframes (flat format, and the video has some).
@@ -311,6 +370,12 @@ impl ExportWindow {
             && player.path == self.video
         {
             self.follow_ranges(player.marks().ranges());
+            if self.speeds != *player.speeds() {
+                self.speeds = player.speeds().clone();
+            }
+        }
+        if !running {
+            self.forget_if_changed();
         }
         let mut open = true;
         let mut pressed = None;
@@ -329,14 +394,20 @@ impl ExportWindow {
                         ui.set_width(SETTINGS_WIDTH);
                         ui.add_enabled_ui(!running, |ui| self.settings(ui, player_view));
                         ui.add_space(2.0);
-                        self.footer(ui);
-                        pressed = self.buttons(ui, rs.is_some());
+                        let agreed = self.footer(ui);
+                        pressed = self.buttons(ui, rs.is_some()).or(agreed);
                     });
-                    ui.separator();
-                    self.preview(ui, player.as_deref(), column.response.rect.height());
+                    // as tall as the settings: by itself it takes the whole window, which then never gets shorter
+                    let height = column.response.rect.height();
+                    ui.allocate_ui(egui::vec2(0.0, height), |ui| ui.separator());
+                    self.preview(ui, player.as_deref(), height);
                 });
             });
-        if pressed == Some(Pressed::Export) && let Some(rs) = rs {
+        if pressed == Some(Pressed::Export) && self.to_ask() > 0 {
+            self.confirm_overwrite = Some(self.jobs());
+        } else if let Some(Pressed::Export | Pressed::Overwrite) = pressed
+            && let Some(rs) = rs
+        {
             // the graphics card is all for the export
             if let Some(player) = &mut player {
                 player.rest();
@@ -368,13 +439,14 @@ impl ExportWindow {
         let wake = move || ctx.request_repaint_after(REPAINT_EVERY);
         let jobs = self.jobs();
         let (device, queue) = crate::gpu::direct::for_export(rs);
-        match Exporter::start(jobs.clone(), device, queue, wake) {
+        (self.confirm_overwrite, self.agreed) = (None, None);
+        (self.last_outcome, self.start_error) = (None, None);
+        self.last_done = (Vec::new(), 0);
+        self.last_jobs.clone_from(&jobs);
+        match Exporter::start(jobs, device, queue, wake) {
             Ok(e) => {
                 self.exporter = Some(e);
-                self.last_jobs = jobs;
                 self.snapshot = None;
-                self.last_outcome = None;
-                self.start_error = None;
             }
             Err(e) => self.start_error = Some(e),
         }
@@ -417,6 +489,7 @@ mod tests {
             rolling_shutter: true,
             has_readout: true,
             keyframes: Keyframes::new(),
+            speeds: Speeds::default(),
         }
     }
 
@@ -427,26 +500,83 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let mut w = window(&[(1.0, 5.0), (10.0, 20.0)], What::Video);
         w.folder = Some(folder.clone());
-        assert_eq!(w.overwritten(), 0);
+        assert_eq!(w.overwritten().len(), 0);
         let jobs = w.jobs();
         for j in &jobs {
             std::fs::write(&j.output, "").unwrap();
         }
-        assert_eq!(w.overwritten(), 2, "files of before");
+        assert_eq!(w.overwritten().len(), 2, "files of before");
 
         w.last_done = (jobs.iter().map(|j| j.output.clone()).collect(), 2);
         w.last_jobs = jobs;
-        assert_eq!(w.overwritten(), 0, "just made");
+        assert_eq!(w.overwritten().len(), 0, "just made");
         w.quality = if w.quality == Quality::High { Quality::Medium } else { Quality::High };
-        assert_eq!(w.overwritten(), 2, "another quality, same names");
+        assert_eq!(w.overwritten().len(), 2, "another quality, same names");
         w.quality = if w.quality == Quality::High { Quality::Medium } else { Quality::High };
         w.last_done.0.pop();
-        assert_eq!(w.overwritten(), 1, "stopped before the second");
+        assert_eq!(w.overwritten().len(), 1, "stopped before the second");
 
         w.open_for(source(&View::default(), &[(1.0, 5.0), (10.0, 20.0)]), What::Video);
         w.folder = Some(folder.clone());
-        assert_eq!(w.overwritten(), 2, "opened again");
+        assert_eq!(w.overwritten().len(), 2, "opened again");
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Asked before overwriting, once, and the last export is forgotten when a choice changes.
+    #[test]
+    fn asks_and_forgets() {
+        let folder = std::env::temp_dir().join(format!("gyrex-asked-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut w = window(&[], What::Video);
+        w.take_file(folder.join("mine.mp4"));
+        assert_eq!(w.to_ask(), 0, "not there yet");
+        std::fs::write(folder.join("mine.mp4"), "").unwrap();
+        assert_eq!(w.to_ask(), 1);
+        w.agreed = Some(folder.join("mine.mp4"));
+        assert_eq!((w.to_ask(), w.overwritten().len()), (0, 1), "the dialog has asked");
+
+        // exported: nothing to ask with the same choices
+        let ended = |w: &mut ExportWindow| {
+            (w.agreed, w.last_jobs, w.last_done) = (None, w.jobs(), (vec![w.jobs()[0].output.clone()], 1));
+            w.last_outcome = Some(Outcome::Completed { bytes: 1, elapsed: Duration::ZERO });
+            w.forget_if_changed();
+            assert!(w.last_outcome.is_some() && w.to_ask() == 0);
+        };
+        ended(&mut w);
+        w.format = Format::Flat;
+        w.forget_if_changed();
+        assert_eq!((w.last_outcome.is_none(), w.to_ask()), (true, 1), "another format in the same file");
+
+        // the question is about the choices of when it was asked
+        w.confirm_overwrite = Some(w.jobs());
+        w.forget_if_changed();
+        assert!(w.confirm_overwrite.is_some());
+        w.quality = if w.quality == Quality::High { Quality::Medium } else { Quality::High };
+        w.forget_if_changed();
+        assert!(w.confirm_overwrite.is_none());
+
+        // the same file chosen again
+        ended(&mut w);
+        w.take_file(folder.join("mine.mp4"));
+        assert!(w.last_outcome.is_none());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// The suggested name, accepted in another folder, still follows the choices; one's own does not.
+    #[test]
+    fn name_chosen_by_hand() {
+        let mut w = window(&[], What::Video);
+        w.format = Format::Flat;
+        w.take_file("/out/VID_20250304_160737_00_013_flat.mp4".into());
+        w.format = Format::Spherical;
+        assert_eq!(w.files()[0].1, PathBuf::from("/out/VID_20250304_160737_00_013_360.mp4"));
+        w.take_file("/out/mine.mp4".into());
+        w.format = Format::Flat;
+        assert_eq!(w.files()[0].1, PathBuf::from("/out/mine.mp4"));
+        // and back to the suggested one
+        w.take_file("/other/VID_20250304_160737_00_013_flat.mp4".into());
+        w.aspect = Aspect::Square;
+        assert_eq!(w.files()[0].1, PathBuf::from("/other/VID_20250304_160737_00_013_flat_1x1.mp4"));
     }
 
     fn list(ranges: &[(f64, f64)]) -> Vec<Range> {
@@ -554,6 +684,29 @@ mod tests {
         assert_eq!(names(&w), ["_360_1m00s-1m30s.mp4"]);
         w.only_ranges = false;
         assert_eq!(names(&w), ["_360.mp4"]);
+    }
+
+    /// Applied unless asked not to, and only to the files that they touch.
+    #[test]
+    fn speed_changes() {
+        use crate::marks::Change::{MarkEnd, MarkStart};
+        use crate::reframe::speed::Change;
+        let mut speeds = Speeds::new(343.0);
+        speeds.apply(Change::Place(MarkStart(10.0)));
+        speeds.apply(Change::Place(MarkEnd(20.0)));
+        speeds.apply(Change::Gradual(0, false));
+        let mut w = ExportWindow::default();
+        w.open_for(Source { speeds: speeds.clone(), ..source(&View::default(), &[(5.0, 14.0), (60.0, 90.0)]) }, What::Video);
+        let applied = |w: &ExportWindow| w.jobs().iter().map(|j| !j.speeds.is_empty()).collect::<Vec<_>>();
+        assert_eq!((applied(&w), w.changed_length()), (vec![true, false], Some((39.0, 37.0))));
+        w.ranges[0].export = false;
+        assert_eq!((applied(&w), w.changed_length()), (vec![false], None));
+        w.only_ranges = false;
+        assert_eq!((applied(&w), w.changed_length()), (vec![true], Some((343.0, 338.0))));
+        w.apply_speeds = false;
+        assert_eq!(applied(&w), [false]);
+        w.open_for(Source { speeds, ..source(&View::default(), &[]) }, What::Video);
+        assert!(w.apply_speeds, "opened again");
     }
 
     /// The ranges changed in the player while the window is open.

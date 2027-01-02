@@ -6,7 +6,7 @@ use eframe::egui;
 use egui_phosphor::regular as icons;
 
 use super::list_order::{drag_row, dragged, sort_button};
-use super::widgets::{library_row, menu_entries, menu_inset, panel_buttons};
+use super::widgets::{library_row, library_row_height, menu_entries, menu_inset, panel_buttons};
 use super::{Asked, Gyrex};
 use crate::media::library::Entry;
 use crate::reframe;
@@ -14,6 +14,8 @@ use crate::{theme, tr};
 
 /// Around the titles of the two lists.
 const TITLE_MARGIN: egui::Margin = egui::Margin::symmetric(8, 5);
+/// Side of the icon for the information on a video, in the corner of its row.
+const INFO_SIDE: f32 = 24.0;
 
 impl Gyrex {
     /// Beside the video only: added after the bottom panels, so the timeline takes the whole width.
@@ -123,17 +125,33 @@ fn archive_label(archived: bool) -> (&'static str, String, String) {
     }
 }
 
-/// A video of the list: a click opens it, dragging moves it, the right button has the menu to archive it or take it off.
+/// A video of the list: a click opens it, or shows its information if it is on the icon that appears
+/// under the mouse; dragging moves it, the right button has the menu to archive it or take it off.
 fn row(ui: &mut egui::Ui, entry: &Entry, selected: bool, removable: bool, asked: &mut Asked) -> egui::Response {
-    let r = library_row(ui, entry, selected, None, 0.0, 0.0).interact(egui::Sense::drag()).on_hover_text(entry.path.display().to_string());
+    // the texts leave room for the icon only when it is there
+    let place = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), library_row_height()));
+    let with_icon = ui.rect_contains_pointer(place);
+    let r = library_row(ui, entry, selected, None, if with_icon { INFO_SIDE } else { 0.0 }, 0.0).interact(egui::Sense::drag());
+    // part of the row, not a button over it: the row stays lit, and can be dragged from there too
+    let icon = egui::Rect::from_min_size(r.rect.right_top() + egui::vec2(-INFO_SIDE - 2.0, 2.0), egui::Vec2::splat(INFO_SIDE));
+    let on_icon = with_icon && ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| icon.contains(p));
+    if with_icon && r.hovered() {
+        info_icon(ui, icon, selected, on_icon);
+    }
+    let r = r.on_hover_text(if on_icon { tr!("video-info") } else { entry.path.display().to_string() });
     r.dnd_set_drag_payload(entry.path.clone());
-    if r.clicked() && !selected {
+    if r.clicked() && on_icon {
+        asked.info = Some((entry.path.clone(), r.rect));
+    } else if r.clicked() && !selected {
         asked.open = Some(entry.path.clone());
     }
     r.context_menu(|ui| {
         menu_entries(ui);
         if entry.missing && ui.button(format!("{}  {}", icons::MAGNIFYING_GLASS, tr!("library-find"))).clicked() {
             asked.find = Some(entry.path.clone());
+        }
+        if ui.button(format!("{}  {}", icons::INFO, tr!("video-info"))).clicked() {
+            asked.info = Some((entry.path.clone(), r.rect));
         }
         let (icon, name, _) = archive_label(entry.archived);
         if ui.button(format!("{icon}  {name}")).clicked() {
@@ -145,6 +163,18 @@ fn row(ui: &mut egui::Ui, entry: &Entry, selected: bool, removable: bool, asked:
         }
     });
     r
+}
+
+/// `lit`: the mouse is on it.
+fn info_icon(ui: &egui::Ui, rect: egui::Rect, selected: bool, lit: bool) {
+    let colors = theme::colors();
+    let color = match (selected, lit) {
+        (true, _) => colors.on_accent_strong,
+        (false, true) => colors.strong,
+        (false, false) => ui.visuals().weak_text_color(),
+    };
+    let size = if lit { 19.0 } else { 17.0 };
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icons::INFO, egui::FontId::proportional(size), color);
 }
 
 /// Empties the list; it asks for confirmation in a small menu.

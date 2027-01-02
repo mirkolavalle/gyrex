@@ -26,6 +26,7 @@ chapters:
   - watching.md
   - keyframes.md
   - following.md
+  - speed.md
   - exporting.md
   - shortcuts.md
   - settings.md
@@ -59,6 +60,10 @@ defaults:
     values:
       description: >-
         How to make the view follow a subject in a 360° video on Linux: draw a box around it and Gyrex keeps it in the middle.
+  - scope: { path: speed.md }
+    values:
+      description: >-
+        How to speed up or slow down parts of an Insta360 video on Linux: from 0.25× to 16×, with a gradual start and end.
   - scope: { path: exporting.md }
     values:
       description: >-

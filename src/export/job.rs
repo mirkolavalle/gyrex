@@ -1,8 +1,9 @@
 //! An export from start to end: it runs in a thread `export` with progress and cancel, like the
 //! copier. It makes one file after another, one for each `Job`; what is finished stays, however it ends.
-//! The frames come drawn from `pipeline`, `video_encoder` compresses them and `audio` copies the sound.
+//! The frames come drawn from `pipeline`, `video_encoder` compresses them and `audio` writes the sound.
 //! The file is written as `NAME.part` and renamed only when complete; so is its light copy, made with it.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -13,8 +14,8 @@ use std::time::{Duration, Instant};
 use eframe::egui_wgpu::wgpu;
 use ffmpeg_next as ffmpeg;
 
-use super::audio::AudioCopy;
-use super::pipeline::{CardWatch, Pipeline, Slower};
+use super::audio::{Beginning, Sound};
+use super::pipeline::{CardWatch, Part, Pipeline, Slower};
 use super::video_encoder::VideoEncoder;
 use super::{light, spherical};
 use crate::export::{Format, Job};
@@ -349,13 +350,13 @@ struct Shared<'a> {
     wake: &'a dyn Fn(),
 }
 
-/// A file being written: the video, and the audio copied beside it.
+/// A file being written: the video, and the audio beside it.
 struct Track {
     part: PathBuf,
     // closed before the encoder, for that can take the card
     output: ffmpeg::format::context::Output,
     video: VideoEncoder,
-    audio: Option<AudioCopy>,
+    audio: Option<Sound>,
 }
 
 impl Track {
@@ -364,7 +365,7 @@ impl Track {
         let mut output =
             ffmpeg::format::output_as(&part, "mp4").map_err(|e| tr!("error-create-path", path = part.display().to_string(), error = e.to_string()))?;
         let video = VideoEncoder::open(job, rate, &mut output, watch)?;
-        let audio = AudioCopy::open(&job.video, from, &mut output)?;
+        let audio = Sound::open(&job.video, from, &job.speeds, &mut output)?;
         if job.format == Format::Spherical {
             output.set_metadata(ffmpeg::Dictionary::from_iter([("comment", spherical::comment(job.stabilization))]));
         }
@@ -375,19 +376,20 @@ impl Track {
     /// Goes on with the span that begins at `from`; the one before ends at `at` in the file.
     fn next_span(&mut self, from: f64, at: f64) -> Result<(), String> {
         if let Some(audio) = &mut self.audio {
-            audio.finish_span(&mut self.output, at)?;
-            audio.seek(from)?;
+            audio.next_span(&mut self.output, at, from)?;
         }
         Ok(())
     }
 
-    /// Writes frame number `n`, of the moment `time`. `begins`: the first of a span, with the end of the
-    /// span and where it starts in the file.
-    fn send(&mut self, image: &YuvImage, n: u64, time: f64, begins: Option<(f64, f64)>) -> Result<(), String> {
-        self.video.send(image, n as i64, &mut self.output)?;
+    /// Writes `image`, of the moment `time`, as the frames with these numbers. `begins`: it is the first of
+    /// a span.
+    fn send(&mut self, image: &YuvImage, numbers: Range<u64>, time: f64, begins: Option<Beginning>) -> Result<(), String> {
+        for n in numbers {
+            self.video.send(image, n as i64, &mut self.output)?;
+        }
         if let Some(audio) = &mut self.audio {
-            if let Some((end, at)) = begins {
-                audio.set_span(time, end, at);
+            if let Some(begins) = begins {
+                audio.set_span(time, begins);
             }
             audio.write_until(&mut self.output, time + 1.0)?;
         }
@@ -398,7 +400,7 @@ impl Track {
     fn finish(mut self) -> Result<PathBuf, String> {
         self.video.finish(&mut self.output)?;
         if let Some(audio) = &mut self.audio {
-            audio.write_until(&mut self.output, f64::MAX)?;
+            audio.finish(&mut self.output)?;
         }
         self.output.write_trailer().map_err(|e| tr!("error-export-close", error = e.to_string()))?;
         Ok(self.part)
@@ -437,11 +439,12 @@ fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, shared: &Shared
             let mut p = progress.lock().unwrap();
             (p.span, p.slower) = (p.span + 1, None);
         }
-        let pipeline = Pipeline::open(job, (a, b), device, queue, cancel, drawing, &slower)?;
+        let part = Part { start: a, end: b, period: 1.0 / f64::from(rate) };
+        let pipeline = Pipeline::open(job, part, device, queue, cancel, drawing, &slower)?;
         let start_seconds = pipeline.start_seconds();
         progress.lock().unwrap().state = State::Encoding;
         let mut started = false;
-        let whole = pipeline.run(|time, image| {
+        let whole = pipeline.run(|time, image, times| {
             // a span can begin with the frame just before it: if it touches the one before, already there
             if time <= last {
                 return Ok(());
@@ -452,13 +455,14 @@ fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, shared: &Shared
             if crate::media::video::faults::hit(super::video_encoder::FAULTY_ENCODER, time) {
                 return Err(super::video_encoder::encoding_error(job.engine == super::Engine::Gpu, ffmpeg::Error::Unknown));
             }
-            let begins = (!started).then_some((b + start_seconds, at));
-            full.send(&image, frames, absolute, begins)?;
+            let begins = (!started).then_some(Beginning { end: b + start_seconds, at, video_start: start_seconds });
+            let numbers = frames..frames + times;
+            full.send(&image, numbers.clone(), absolute, begins)?;
             if let Some((shrinker, light)) = &mut light {
-                light.send(&shrinker.shrink(&image)?, frames, absolute, begins)?;
+                light.send(&shrinker.shrink(&image)?, numbers, absolute, begins)?;
             }
             started = true;
-            frames += 1;
+            frames += times;
             // a small copy for the window, the first frame and then every few seconds
             let snapshot = snapshot_at.is_none_or(|s| s.elapsed() >= SNAPSHOT_EVERY).then(|| {
                 snapshot_at = Some(Instant::now());
@@ -498,7 +502,7 @@ fn encode(job: &Job, device: &wgpu::Device, queue: &wgpu::Queue, shared: &Shared
 /// About how many frames the file will have.
 fn expected_frames(job: &Job) -> u64 {
     let rate = frame_rate(&job.video).unwrap_or(ffmpeg::Rational::new(DEFAULT_RATE.0, DEFAULT_RATE.1));
-    job.spans.iter().map(|(a, b)| ((b - a) * f64::from(rate)).ceil().max(1.0) as u64).sum()
+    job.spans.iter().map(|(a, b)| (job.speeds.lasting(*a, *b) * f64::from(rate)).ceil().max(1.0) as u64).sum()
 }
 
 /// Frame rate of the video.
@@ -546,6 +550,199 @@ mod tests {
         assert!((frames as i32 - expected).abs() <= 3, "{frames} frames instead of {expected}");
     }
 
+    /// Every frame of a file (if `with_frames`), small and gray, and the samples of its first channel,
+    /// each at its time.
+    fn contents(path: &Path, with_frames: bool) -> (Vec<Vec<u8>>, Vec<f32>) {
+        use ffmpeg::software::{resampling, scaling};
+        let mut input = ffmpeg::format::input(path).unwrap();
+        let of = |kind| {
+            let stream = input.streams().best(kind).unwrap();
+            let context = ffmpeg::codec::context::Context::from_parameters(stream.parameters()).unwrap();
+            (stream.index(), f64::from(stream.time_base()), context.decoder())
+        };
+        let (vi, _, video) = of(ffmpeg::media::Type::Video);
+        let (ai, audio_base, audio) = of(ffmpeg::media::Type::Audio);
+        let (mut video, mut audio) = (video.video().unwrap(), audio.audio().unwrap());
+        let (mut frames, mut samples) = (Vec::new(), Vec::new());
+        let (mut scaler, mut resampler) = (None, None);
+        let mut take_frames = |video: &mut ffmpeg::decoder::Video| {
+            let mut frame = ffmpeg::frame::Video::empty();
+            while video.receive_frame(&mut frame).is_ok() {
+                let scaler = scaler.get_or_insert_with(|| {
+                    let gray = ffmpeg::format::Pixel::GRAY8;
+                    scaling::Context::get(frame.format(), frame.width(), frame.height(), gray, 160, 90, scaling::Flags::AREA).unwrap()
+                });
+                let mut small = ffmpeg::frame::Video::empty();
+                scaler.run(&frame, &mut small).unwrap();
+                frames.push(small.data(0).chunks(small.stride(0)).flat_map(|row| &row[..160]).copied().collect());
+            }
+        };
+        let mut take_samples = |audio: &mut ffmpeg::decoder::Audio| {
+            let mut sound = ffmpeg::frame::Audio::empty();
+            while audio.receive_frame(&mut sound).is_ok() {
+                let planar = ffmpeg::format::Sample::F32(ffmpeg::format::sample::Type::Planar);
+                let (layout, rate) = (sound.channel_layout(), sound.rate());
+                let resampler = resampler
+                    .get_or_insert_with(|| resampling::Context::get(sound.format(), layout, rate, planar, layout, rate).unwrap());
+                let mut converted = ffmpeg::frame::Audio::empty();
+                resampler.run(&sound, &mut converted).unwrap();
+                let at = (sound.timestamp().unwrap() as f64 * audio_base * f64::from(rate)).round() as i64;
+                for (i, s) in (at..).zip(converted.plane::<f32>(0)) {
+                    if i >= 0 {
+                        samples.resize(samples.len().max(i as usize + 1), 0.0);
+                        samples[i as usize] = *s;
+                    }
+                }
+            }
+        };
+        for (stream, packet) in input.packets() {
+            if stream.index() == vi && with_frames {
+                video.send_packet(&packet).unwrap();
+                take_frames(&mut video);
+            } else if stream.index() == ai {
+                audio.send_packet(&packet).unwrap();
+                take_samples(&mut audio);
+            }
+        }
+        video.send_eof().unwrap();
+        take_frames(&mut video);
+        audio.send_eof().unwrap();
+        take_samples(&mut audio);
+        (frames, samples)
+    }
+
+    /// With speed changes every frame is the one that the player would show then, and the sound that of the
+    /// recording, in its place, with silence where the speed changes. It is compared with the export without
+    /// them. Spans and changes: `GYREX_SPANS` = "1-4,5-9" and `GYREX_SPEEDS` = "2-3x0.25,6-8x4"; `GYREX_SHARP=1`: not gradual.
+    /// `GYREX_VIDEO=… GYREX_OUT=/dir cargo test --release export_with_speeds -- --ignored --nocapture`
+    /// (`GYREX_360=1`: 360 instead of flat; `GYREX_CPU=1`: on the processor).
+    #[test]
+    #[ignore]
+    fn export_with_speeds() {
+        use crate::marks::Change::{MarkEnd, MarkStart};
+        use crate::reframe::speed::{Change, Rate, Speeds};
+        let variable = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("missing {name}"));
+        let video = PathBuf::from(variable("GYREX_VIDEO"));
+        let out = PathBuf::from(variable("GYREX_OUT"));
+        std::fs::create_dir_all(&out).unwrap();
+        crate::media::video::init().unwrap();
+        let (a_file, set) = (crate::media::video::size_and_duration(&video).unwrap(), |name| std::env::var_os(name).is_some());
+        let pair = |s: &str| s.split_once('-').map(|(a, b)| (a.parse::<f64>().unwrap(), b.parse::<f64>().unwrap())).unwrap();
+        let spans: Vec<_> = variable("GYREX_SPANS").split(',').map(pair).collect();
+        let mut speeds = Speeds::new(a_file.1);
+        for (i, change) in variable("GYREX_SPEEDS").split(',').enumerate() {
+            let (place, rate) = change.split_once('x').unwrap();
+            let (start, end) = pair(place);
+            speeds.apply(Change::Place(MarkStart(start)));
+            speeds.apply(Change::Place(MarkEnd(end)));
+            speeds.apply(Change::Rate(i, Rate::try_from(rate.parse::<f64>().unwrap()).unwrap()));
+            speeds.apply(Change::Gradual(i, !set("GYREX_SHARP")));
+        }
+        let (device, queue) = crate::gpu::direct::without_window();
+        let gpu = gpu_encoding().is_some() && !set("GYREX_CPU");
+        let export = |name: &str, speeds: Speeds| {
+            let job = Job {
+                video: video.clone(),
+                spans: spans.clone(),
+                speeds,
+                format: if set("GYREX_360") { Format::Spherical } else { Format::Flat },
+                size: if set("GYREX_360") { SPHERICAL_SIZE } else { [1920, 1080] },
+                framing: Framing { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 100.0 },
+                keyframes: None,
+                codec: Codec::H264,
+                quality: Quality::High,
+                engine: if gpu { Engine::Gpu } else { Engine::Cpu },
+                stabilization: Mode::Horizon,
+                rolling_shutter: true,
+                dynamic_seam: false,
+                color: Default::default(),
+                output: out.join(name),
+                light: false,
+            };
+            let (output, expected) = (job.output.clone(), expected_frames(&job));
+            let exporter = Exporter::start(vec![job], device.clone(), queue.clone(), || {}).unwrap();
+            let progress = loop {
+                let p = exporter.progress();
+                if p.outcome.is_some() {
+                    break p;
+                }
+                thread::sleep(Duration::from_millis(50));
+            };
+            println!("{name}: {} frames of {expected}, {:.1} fps, {:?}", progress.frames_done, progress.fps(), progress.outcome);
+            assert!(matches!(progress.outcome, Some(Outcome::Completed { .. })));
+            assert!(progress.frames_done.abs_diff(expected) <= spans.len() as u64);
+            output
+        };
+        let (plain, changed) = (export("plain.mp4", Speeds::default()), export("speeds.mp4", speeds.clone()));
+        let fps = f64::from(frame_rate(&video).unwrap());
+        let ((plain, _), (frames, sound), (_, recorded)) = (contents(&plain, true), contents(&changed, true), contents(&video, false));
+
+        // the frames, each against those around the one that it should be
+        let difference = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / a.len() as f64;
+        let (mut first, mut n, mut wrong, mut worst) = (0usize, 0usize, 0, 0.0f64);
+        for (a, b) in &spans {
+            // where the first frame is: at 16× what is missing from there to `a` is several frames
+            let start = (a * fps).round() / fps;
+            let length = (speeds.lasting(start, *b) * fps).round() as usize;
+            for k in 0..length.min(frames.len() - n) {
+                let due = first + ((speeds.after(start, k as f64 / fps) - start) * fps + 1e-3).floor() as usize;
+                let near = due.saturating_sub(4)..(due + 5).min(plain.len());
+                let best = near.map(|i| (difference(&frames[n + k], &plain[i]), i)).min_by(|x, y| x.0.total_cmp(&y.0)).unwrap();
+                let here = difference(&frames[n + k], &plain[due.min(plain.len() - 1)]);
+                worst = worst.max(here);
+                // one before or after: the span may start with the frame just before it
+                if best.1.abs_diff(due) > 1 && here > best.0 + 0.3 {
+                    wrong += 1;
+                }
+            }
+            n += length;
+            first += ((b - a) * fps).round() as usize;
+        }
+        println!("frames: {} instead of {n}, {wrong} out of place, the worst differs by {worst:.2} of 255", frames.len());
+        assert!(frames.len().abs_diff(n) <= 2 * spans.len() && wrong <= frames.len() / 100);
+
+        // the sound
+        let rate = 48000.0;
+        let mut at = 0.0;
+        for (a, b) in &spans {
+            let mut t = *a;
+            while t < *b {
+                let change = speeds.change_at(t);
+                let to = change.map_or_else(|| speeds.next_start(t).unwrap_or(*b), |(r, _)| r.end).min(*b);
+                let (from, until) = (at + speeds.lasting(*a, t), at + speeds.lasting(*a, to));
+                // not the edges, which the compression blurs
+                let (i, end) = ((from * rate) as usize + 2400, ((until * rate) as usize).saturating_sub(2400).min(sound.len()));
+                if i >= end {
+                    t = to;
+                    continue;
+                }
+                if change.is_some() {
+                    let loudest = sound[i..end].iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                    println!("sound {from:.2}-{until:.2} s: silence, at most {loudest:.5}");
+                    assert!(loudest < 1e-3);
+                } else {
+                    // where it fits best: the first frame is at most one away from the start of the span
+                    let original = (t * rate) as i64 + 2400;
+                    let error = |shift: i64| {
+                        let pairs = (i..end).map(|k| (sound[k], recorded.get((original + shift) as usize + k - i).copied().unwrap_or(0.0)));
+                        let (e, s) = pairs.fold((0.0, 0.0), |(e, s), (x, y)| (e + f64::from(x - y).powi(2), s + f64::from(y).powi(2)));
+                        10.0 * (s / e.max(1e-12)).log10()
+                    };
+                    let frame = (rate / fps) as i64 + 2;
+                    let (db, shift) = (-frame..=frame).map(|shift| (error(shift), shift)).max_by(|x, y| x.0.total_cmp(&y.0)).unwrap();
+                    println!("sound {from:.2}-{until:.2} s: {:.2}-{:.2} s of the recording, {:.2} ms away, noise {db:.1} dB below", t, to, shift as f64 / 48.0);
+                    // a recording almost silent is not kept wave by wave
+                    let loudness = (sound[i..end].iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / (end - i) as f64).sqrt();
+                    assert!(db > 10.0 || loudness < 1e-3, "loudness {loudness:.5}");
+                }
+                t = to;
+            }
+            at += (speeds.lasting(*a, *b) * fps).round() / fps;
+        }
+        println!("lengths: video {:.3} s, sound {:.3} s", frames.len() as f64 / fps, sound.len() as f64 / rate);
+        assert!((frames.len() as f64 / fps - sound.len() as f64 / rate).abs() < 0.1);
+    }
+
     /// The light copy made with a file does not change it, and has the same frames. In two spans, for the sound.
     /// `GYREX_VIDEO=… cargo test --release light_copy_in_one_go -- --ignored --nocapture`
     #[test]
@@ -573,6 +770,7 @@ mod tests {
                 color: Default::default(),
                 output: out.join(name),
                 light,
+                speeds: Default::default(),
             };
             let output = job.output.clone();
             let exporter = Exporter::start(vec![job], device.clone(), queue.clone(), || {}).unwrap();
@@ -626,6 +824,7 @@ mod tests {
             color: Default::default(),
             output: out.join("speed_360.mp4"),
             light: false,
+            speeds: Default::default(),
         };
         let exporter = Exporter::start(vec![job], device, queue, || {}).unwrap();
         let mut last = Instant::now();
@@ -676,6 +875,7 @@ mod tests {
             color: Default::default(),
             output: out.join(name),
             light: false,
+            speeds: Default::default(),
         };
         // `cancel_in`: while that span is in progress
         let run = |jobs: Vec<Job>, cancel_in: usize| {
@@ -772,6 +972,7 @@ mod tests {
             color: Default::default(),
             output: out.join("one_file.mp4"),
             light: false,
+            speeds: Default::default(),
         };
         let run = |cancel_in: usize| {
             let _ = std::fs::remove_file(&job.output);
@@ -840,12 +1041,14 @@ mod tests {
     #[test]
     #[ignore]
     fn export_with_faults() {
+        use crate::marks::Change::{MarkEnd, MarkStart};
         use crate::media::video::faults;
+        use crate::reframe::speed::{Change, Rate, Speeds};
         let video = PathBuf::from(std::env::var("GYREX_VIDEO").expect("GYREX_VIDEO"));
         let out = PathBuf::from(std::env::var("GYREX_OUT").expect("GYREX_OUT"));
         crate::media::video::init().unwrap();
         let (device, queue) = crate::gpu::direct::without_window();
-        let run = |name: &str, engine: Engine, broken: &[(usize, f64, u32)]| {
+        let run_with = |speeds: Speeds, name: &str, engine: Engine, broken: &[(usize, f64, u32)]| {
             faults::set(broken);
             let job = Job {
                 video: video.clone(),
@@ -863,6 +1066,7 @@ mod tests {
                 color: Default::default(),
                 output: out.join(name),
                 light: false,
+                speeds,
             };
             let exporter = Exporter::start(vec![job.clone()], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {
@@ -875,6 +1079,7 @@ mod tests {
             eprintln!("{name}: {outcome:?}, {} frames", exporter.progress().frames_done);
             (outcome, job.output)
         };
+        let run = |name: &str, engine: Engine, broken: &[(usize, f64, u32)]| run_with(Speeds::default(), name, engine, broken);
         let (_, whole) = run("whole.mp4", Engine::Cpu, &[]);
         check(&whole, Aspect::Landscape.pixels(false));
         let (_, resumed) = run("resumed.mp4", Engine::Cpu, &[(0, 3.8, 1), (0, 5.0, 2)]);
@@ -884,6 +1089,18 @@ mod tests {
         assert!(std::fs::read(&whole).unwrap() == std::fs::read(&elsewhere).unwrap(), "different files");
         let (_, elsewhere) = run("elsewhere.mp4", Engine::Cpu, &[(FAULTY_INTAKE, 4.5, 1), (0, 5.0, 1)]);
         assert!(std::fs::read(&whole).unwrap() == std::fs::read(&elsewhere).unwrap(), "different files");
+        // with speed changes too no frame is missing or there twice: faster from 3.5 to 4.7, slower from 5 to 5.5
+        let mut speeds = Speeds::new(10.0);
+        for (i, (start, end, rate)) in [(3.5, 4.7, 4.0), (5.0, 5.5, 0.5)].into_iter().enumerate() {
+            speeds.apply(Change::Place(MarkStart(start)));
+            speeds.apply(Change::Place(MarkEnd(end)));
+            speeds.apply(Change::Rate(i, Rate::try_from(rate).unwrap()));
+        }
+        let (_, changed) = run_with(speeds.clone(), "changed.mp4", Engine::Cpu, &[]);
+        for broken in [[(FAULTY_INTAKE, 4.0, 1), (0, 5.2, 1)], [(0, 4.1, 2), (FAULTY_INTAKE, 5.2, 1)]] {
+            let (_, resumed) = run_with(speeds.clone(), "changed again.mp4", Engine::Cpu, &broken);
+            assert!(std::fs::read(&changed).unwrap() == std::fs::read(&resumed).unwrap(), "different files");
+        }
         let (outcome, broken) = run("broken.mp4", Engine::Cpu, &[(0, 4.5, 100)]);
         assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
         assert!(!broken.exists() && !broken.with_file_name("broken.mp4.part").exists());
@@ -953,6 +1170,7 @@ mod tests {
             color: Default::default(),
             output: output.clone(),
             light: false,
+            speeds: Default::default(),
         };
         let exporter = Exporter::start(vec![job], device, queue, || {}).unwrap();
         let (mut last, mut still) = (0, Instant::now());
@@ -1014,6 +1232,7 @@ mod tests {
                 color: Default::default(),
                 output: out.join(format!("{stem}_{name}.mp4")),
                 light: false,
+                speeds: Default::default(),
             };
             let exporter = Exporter::start(vec![job], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {
@@ -1065,6 +1284,7 @@ mod tests {
                     color: Default::default(),
                     output: out.join(format!("{stem}_{name}.mp4")),
                     light: false,
+                    speeds: Default::default(),
                 };
                 let exporter = Exporter::start(vec![job.clone()], device.clone(), queue.clone(), || {}).unwrap();
                 let outcome = loop {
@@ -1105,6 +1325,7 @@ mod tests {
                 color: Default::default(),
                 output: out.join(format!("{stem}_reframe.mp4")),
                 light: false,
+                speeds: Default::default(),
             };
             let exporter = Exporter::start(vec![job.clone()], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {
@@ -1163,6 +1384,7 @@ mod tests {
                 color: Default::default(),
                 output: PathBuf::from(format!("{}-{name}.mp4", variable("GYREX_OUT"))),
                 light: false,
+                speeds: Default::default(),
             };
             let exporter = Exporter::start(vec![job], device.clone(), queue.clone(), || {}).unwrap();
             let outcome = loop {

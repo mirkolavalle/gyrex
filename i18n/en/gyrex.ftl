@@ -300,6 +300,34 @@ app-move-question =
        *[other] There are already { $count } keyframes during the move. Replace them?
     }
 
+## Information on a video of the list
+
+video-info = Video info
+video-info-recorded = Recorded
+video-info-duration = Duration
+# After the duration, in brackets
+video-info-frames = { $count } frames
+# Size in pixels and frames per second
+video-info-image = Picture
+video-info-encoding = Encoding
+video-info-bits = { $bits } bit
+video-info-audio = Audio
+video-info-channels =
+    { $count ->
+        [one] { $count } channel
+       *[other] { $count } channels
+    }
+# No audio, no small copy
+video-info-none = no
+video-info-size = Size
+video-info-two-files = { $size }, in two files
+# The small copy that the camera records beside the video
+video-info-small = Small copy (LRV)
+video-info-camera = Camera
+video-info-stabilization = Stabilization
+video-info-gyroscope = gyroscope data present
+video-info-no-gyroscope = no gyroscope data
+
 ## Camera
 
 # Credit of the photo: author, licence, source
@@ -379,6 +407,11 @@ export-span = { $start } { $arrow } { $end }  (length { $length })
 # Only with at least two ranges ticked
 export-join = Join into one file
 export-join-hint = the ranges one after the other, in order of time; otherwise a file for each
+# Only if there are speed changes in what is exported
+export-speeds = Apply the speed changes
+export-speeds-hint = as in the player: parts that go faster or slower have no sound. Otherwise everything is exported at the speed of the recording
+# Lengths, before and after
+export-speeds-length = { $recorded } become { $shown }
 export-format = Format:
 export-format-flat = Flat
 export-note-spherical = Navigable 360 video: watch it by turning the view on YouTube, with a headset or in VLC (spherical metadata included). It contains everything around you; it is not suited to editing.
@@ -447,6 +480,12 @@ export-slower-memory = It may take longer: the graphics card cannot keep the fra
 export-slower-other = It may take longer. The graphics card cannot decode: { $other } does it.
 export-slower-cpu = It may take much longer. The graphics card cannot decode: the processor does it.
 export-stop-question = Stop the export?
+export-overwrite-question =
+    { $count ->
+        [one] The file already exists: overwrite it?
+       *[other] { $count } files already exist: overwrite them?
+    }
+export-overwrite = Yes, overwrite
 export-done = Exported: { $name } · { $size } · in { $time }
 # Always more than one
 export-done-files = Exported: { $count } files · { $size } · in { $time }
@@ -472,7 +511,7 @@ export-preview-frame = shows the frame of the player
 
 # Title of the window
 batch-title = Export all the videos in 360
-batch-note = Exports the videos ticked below, whole, as stabilized 360 videos, one after the other. Ranges and keyframes are ignored; the colors of each video are applied.
+batch-note = Exports the videos ticked below, whole, as stabilized 360 videos, one after the other. Ranges, keyframes and speed changes are ignored; the colors of each video are applied.
 # Choice of the folder: each file in the folder of its video
 batch-beside = Next to each video
 batch-original = Original (that of each video)
@@ -691,6 +730,7 @@ error-gpu-drawing-stuck = the graphics card no longer answers, so the export was
 error-gpu-read = reading from the GPU: { $error }
 error-export-audio-read = reading the audio: { $error }
 error-export-audio-write = writing the audio: { $error }
+error-export-audio-encode = encoding the audio: { $error }
 error-export-audio-seek = could not seek in the audio: { $error }
 error-export-encoder-missing = encoder { $name } not available
 error-export-encoder = encoder: { $error }
@@ -725,3 +765,19 @@ color-compare = Original
 color-compare-hint = hold down to see the colors of the file
 color-reset = Reset
 color-note = For this video only, exports included.
+
+## Speed changes
+
+speed-lane-hint = speed changes: Shift+I = start, Shift+O = end, or right-click
+speed-hint = { $speed } from { $start } to { $end }: { $recorded } s become { $shown } s
+speed-menu = speed from { $start } to { $end }
+speed-start = Start speed change
+speed-end = End speed change
+speed-start-here = Start speed change here
+speed-end-here = End speed change here
+speed-gradual = Gradual start and end
+speed-gradual-hint = the speed changes little by little, over half a second at the start and half at the end
+speed-remove = Remove speed change
+speed-remove-all = Remove all speed changes
+speed-few-frames = the video is at { $fps }: slowed down this much it would be jerky
+speed-unknown-frames = the file does not say how many frames per second it has

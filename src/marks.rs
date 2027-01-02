@@ -38,6 +38,8 @@ pub enum Change {
     /// The start or the end of the range with this number is dragged to this second.
     DragStart(usize, f64),
     DragEnd(usize, f64),
+    /// The whole of it is dragged, to start at this second: it stays as long as it is.
+    Move(usize, f64),
     Remove(usize),
     Clear,
 }
@@ -71,15 +73,22 @@ impl Marks {
         if saved.start.is_some() || saved.end.is_some() {
             found.push(Range { start: saved.start.unwrap_or(0.0), end: saved.end.unwrap_or(duration) });
         }
-        found.retain(|r| r.start.is_finite() && r.end.is_finite());
         found.sort_by(|a, b| a.start.total_cmp(&b.start));
         // whatever the file says, within the video and not over one another
         let mut marks = Self::new(duration);
         for r in found {
-            let start = r.start.max(marks.ranges.last().map_or(0.0, |last| last.end));
-            marks.insert(marks.ranges.len(), start, r.end.min(duration));
+            marks.push(r);
         }
         marks
+    }
+
+    /// Adds a range that does not start before the others, as much of it as is free; `false` if nothing is.
+    pub fn push(&mut self, r: Range) -> bool {
+        let count = self.ranges.len();
+        if r.start.is_finite() && r.end.is_finite() {
+            self.insert(count, r.start.max(self.end_before(count)), r.end.min(self.duration));
+        }
+        self.ranges.len() > count
     }
 
     pub fn ranges(&self) -> &[Range] {
@@ -113,6 +122,14 @@ impl Marks {
                 let limit = self.start_from(i + 1);
                 if let Some(r) = self.ranges.get_mut(i) {
                     r.end = t.max(r.start + SHORTEST).min(limit);
+                }
+            }
+            Change::Move(i, t) => {
+                let (from, to) = (self.end_before(i), self.start_from(i + 1));
+                if let Some(r) = self.ranges.get_mut(i) {
+                    let length = r.length();
+                    r.start = t.min(to - length).max(from);
+                    r.end = (r.start + length).min(to);
                 }
             }
             Change::Remove(i) => {
@@ -260,6 +277,19 @@ mod test {
         assert_eq!(then(DragEnd(7, 80.0)), [(20.0, 30.0), (60.0, 70.0)]);
     }
 
+    /// As long as before, it stops at the ranges next to it and at the ends of the video.
+    #[test]
+    fn moved() {
+        let three = [MarkStart(20.0), MarkEnd(30.0), MarkStart(40.0), MarkEnd(45.0), MarkStart(60.0), MarkEnd(70.0)];
+        let then = |change| after(&[&three[..], &[change]].concat());
+        assert_eq!(then(Move(1, 50.0)), [(20.0, 30.0), (50.0, 55.0), (60.0, 70.0)]);
+        assert_eq!(then(Move(1, 58.0)), [(20.0, 30.0), (55.0, 60.0), (60.0, 70.0)]);
+        assert_eq!(then(Move(1, 5.0)), [(20.0, 30.0), (30.0, 35.0), (60.0, 70.0)]);
+        assert_eq!(then(Move(0, -5.0)), [(0.0, 10.0), (40.0, 45.0), (60.0, 70.0)]);
+        assert_eq!(then(Move(2, 99.0)), [(20.0, 30.0), (40.0, 45.0), (90.0, 100.0)]);
+        assert_eq!(then(Move(7, 50.0)), [(20.0, 30.0), (40.0, 45.0), (60.0, 70.0)]);
+    }
+
     #[test]
     fn removed() {
         let two = [MarkStart(20.0), MarkEnd(30.0), MarkStart(60.0), MarkEnd(70.0)];
@@ -298,7 +328,8 @@ mod test {
             let t = random(1100) as f64 * 0.1 - 5.0 + [0.0, 0.004, -0.004][random(3) as usize];
             let i = random(6) as usize;
             let (before, inside) = (marks.clone(), marks.ranges.iter().any(|r| r.start <= t && t <= r.end));
-            let change = match random(20) {
+            let change = match random(22) {
+                20.. => Move(i, t),
                 0..=6 => MarkStart(t),
                 7..=13 => MarkEnd(t),
                 14..=15 => DragStart(i, t),

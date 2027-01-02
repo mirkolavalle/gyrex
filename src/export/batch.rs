@@ -347,6 +347,8 @@ impl<W: Fn() + Clone + Send + Sync + 'static> Worker<W> {
             color: crate::color::load(&item.video),
             output: item.output.clone(),
             light: self.choices.light,
+            // as with the ranges and the keyframes: each video whole, as it was recorded
+            speeds: Default::default(),
         };
         if item.light_only { light::alone(job) } else { job }
     }

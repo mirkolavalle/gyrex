@@ -517,7 +517,7 @@ pub fn show(
     let seam_shifts = if view.dynamic_seam { seam_shifts } else { [Shift::default(); SECTORS] };
     let draw = Draw { slot, source: slot, uniforms, correction, seam, seam_shifts };
     if aspect.is_some() {
-        ui.painter().rect_filled(rect, 0.0, egui::Color32::from_gray(8));
+        ui.painter().rect_filled(rect, 0.0, crate::theme::colors().behind_video(8));
     }
     ui.painter().add(egui_wgpu::Callback::new_paint_callback(shape, draw));
     if let Some(s) = &zoom_slider {

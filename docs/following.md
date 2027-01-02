@@ -1,6 +1,6 @@
 # Following a subject
 
-[Manual](README.md) · previous: [Keyframes](keyframes.md) · next: [Exporting](exporting.md)
+[Manual](README.md) · previous: [Keyframes](keyframes.md) · next: [Speed changes](speed.md)
 
 - [What it does](#what-it-does)
 - [Choosing the subject](#choosing-the-subject)

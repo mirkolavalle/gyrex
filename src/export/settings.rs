@@ -81,6 +81,28 @@ impl ExportWindow {
                 }
             });
             ui.end_row();
+
+            if !self.speeds.is_empty() {
+                ui.label("");
+                self.speeds_choice(ui);
+                ui.end_row();
+            }
+        });
+    }
+
+    /// Whether to apply the speed changes, and how long the video becomes. If there is none in what is
+    /// exported the row stays empty, so that nothing moves when ticking the ranges.
+    fn speeds_choice(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let Some((recorded, shown)) = self.changed_length() else {
+                ui.label(" ");
+                return;
+            };
+            checkbox(ui, &mut self.apply_speeds, tr!("export-speeds")).on_hover_text(tr!("export-speeds-hint"));
+            if self.apply_speeds {
+                ui.add_space(12.0);
+                ui.weak(tr!("export-speeds-length", recorded = format_time(recorded), shown = format_time(shown)));
+            }
         });
     }
 
@@ -279,8 +301,9 @@ impl ExportWindow {
             if ui.add_enabled(!files.is_empty(), egui::Button::new(format!("{}  {}", icons::FOLDER_OPEN, tr!("common-choose")))).clicked() {
                 if several { self.choose_folder(&files[0]) } else { self.choose_file(&files[0]) }
             }
-            // on this row, so that the window keeps its height; during an export they are its own
-            let there = if self.is_running() { 0 } else { self.overwritten() };
+            // on this row, so that the window keeps its height; during an export they are its own, and
+            // the question already says it
+            let there = if self.is_running() || self.confirm_overwrite.is_some() { 0 } else { self.overwritten().len() };
             if there > 0 {
                 let text = if several { tr!("export-files-exist", count = there) } else { tr!("export-file-exists") };
                 let text = egui::RichText::new(format!("{}  {text}", icons::WARNING)).color(crate::theme::colors().warning);
@@ -298,7 +321,7 @@ impl ExportWindow {
         } else {
             (first.display().to_string(), first.display().to_string())
         };
-        ui.add(egui::Label::new(egui::RichText::new(shown).monospace()).truncate()).on_hover_text(all);
+        ui.add(egui::Label::new(egui::RichText::new(shown).monospace()).truncate().show_tooltip_when_elided(false)).on_hover_text(all);
     }
 
     /// Asks for the folder of the files, `first` and others, with the system's dialog.
@@ -309,6 +332,7 @@ impl ExportWindow {
         }
         if let Some(folder) = dialog.pick_folder() {
             (self.folder, self.file) = (Some(folder), None);
+            self.last_outcome = None;
         }
     }
 
@@ -322,11 +346,12 @@ impl ExportWindow {
             dialog = dialog.set_file_name(name.to_string_lossy());
         }
         if let Some(mut path) = dialog.save_file() {
+            // the dialog asks before replacing a file, but only the one with the name as written
+            self.agreed = path.exists().then(|| path.clone());
             if path.extension().is_none() {
                 path.set_extension("mp4");
             }
-            self.folder = path.parent().map(Path::to_path_buf);
-            self.file = Some(path);
+            self.take_file(path);
         }
     }
 }

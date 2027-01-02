@@ -1,5 +1,6 @@
 //! Continuous reading: all the frames of a video in order, decoded in separate threads.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,8 +17,8 @@ use super::faults;
 use super::fit;
 use super::frame::{CardPicture, Frame, Picture, compose};
 use super::layout::{SourceSpec, find_sources};
-use super::pace::Pace;
-use super::source::{Hardware, Source};
+use super::pace::{Group, Pace};
+use super::source::{Hardware, Source, seek_forward};
 use crate::media::hwdecode::{self, CardImage, DecodeOn};
 use crate::media::stuck::{self, Watch};
 use crate::tr;
@@ -122,7 +123,7 @@ pub struct VideoReader<T = Frame> {
     threads: Vec<thread::JoinHandle<()>>,
     /// For each thread that uses a graphics card: which one, and since when it has been waiting.
     watches: Vec<(DecodeOn, Arc<Watch>)>,
-    /// For the player: the frames that it has no time to show are not copied from the GPU.
+    /// For the player: the frames that it has no time to show are skipped.
     pub pace: Arc<Pace>,
     /// The frames stay on the GPU.
     pub direct: bool,
@@ -131,6 +132,8 @@ pub struct VideoReader<T = Frame> {
     pub decoding: Decoding,
     /// Duration in seconds (if known).
     pub duration: Option<f64>,
+    /// Frames per second, if the file says them.
+    pub fps: Option<f64>,
     /// Absolute time (s) of the video stream that corresponds to `time` 0 of the frames.
     pub start_seconds: f64,
 }
@@ -230,7 +233,7 @@ impl<T: Deliver> VideoReader<T> {
         // the primary source (the last one) gives duration, start and the reference clock
         let primary = sources.last().expect("at least one source");
         let size = [sources.iter().map(|s| s.decoder.width() as usize).sum(), primary.decoder.height() as usize];
-        let duration = primary.duration;
+        let (duration, fps) = (primary.duration, primary.fps);
         let start_seconds = primary.start.map_or(0.0, |i| i as f64 * primary.time_base);
         let primary_period = primary.frame_period;
         let tolerance = primary_period * 0.5;
@@ -244,14 +247,14 @@ impl<T: Deliver> VideoReader<T> {
         };
         let failed = Arc::new(AtomicBool::new(false));
         let error = Arc::clone(&failed);
-        let pace = Pace::default();
+        // where the CPU decodes, it is decoding that takes long: skipping would show nothing
+        let pace = Pace::new(beside || (!direct && sources.iter().all(|s| s.card.is_some())));
         if beside {
             pace.thirty_a_second(primary_period, from);
         }
         let pace = Arc::new(pace);
         let shared = Arc::clone(&pace);
-        // where the CPU decodes, it is decoding that takes long: skipping would show nothing
-        let skipping = beside || (!direct && sources.iter().all(|s| s.card.is_some()));
+        let skipping = purpose != Purpose::Export;
         // two threads for each source
         let mut watches = Vec::new();
         let mut watched = |s: &Source| {
@@ -284,7 +287,7 @@ impl<T: Deliver> VideoReader<T> {
             let left = channels.pop().unwrap();
             spawn("compose", Box::new(move || compose_loop(left, right, tolerance, sender, wake)))?;
         }
-        Ok(Self { receiver, failed, threads, watches, pace, direct, size, decoding, duration, start_seconds })
+        Ok(Self { receiver, failed, threads, watches, pace, direct, size, decoding, duration, fps, start_seconds })
     }
 
     /// After `Next::End`: whether decoding stopped because of an error, or of a graphics card that
@@ -332,7 +335,8 @@ fn decode<T: Deliver>(
 ) -> Result<(), String> {
     #[cfg(test)]
     let on_card = source.card.is_some();
-    let Source { mut input, mut decoder, index, time_base, mut start, hint, frame_period, height, .. } = source;
+    let Source { mut input, mut decoder, index, time_base, start, hint, frame_period, height, .. } = source;
+    let start = Cell::new(start);
     let mut raw = ffmpeg::frame::Video::empty();
     let threshold = from - FROM_TOLERANCE;
     #[cfg(test)]
@@ -362,7 +366,8 @@ fn decode<T: Deliver>(
         let mut drain = |decoder: &mut ffmpeg::decoder::Video| -> bool {
             while reading.during(|| decoder.receive_frame(&mut raw)).is_ok() {
                 let pts = raw.timestamp().unwrap_or(0);
-                let t0 = *start.get_or_insert(pts);
+                let t0 = start.get().unwrap_or(pts);
+                start.set(Some(t0));
                 let time = (pts - t0) as f64 * time_base;
                 if time < threshold || pace.is_some_and(|p| p.skips(time, frame_period)) {
                     continue;
@@ -380,7 +385,11 @@ fn decode<T: Deliver>(
             true
         };
         let mut read_all = || -> Result<(), String> {
+            let (mut group, mut at) = (Group::default(), from);
             loop {
+                if let Some(to) = pace.and_then(|p| p.jump(at, &mut group)) {
+                    seek_forward(&mut input, to);
+                }
                 // a new one each time: reading into the one before would leave its bytes in memory
                 let mut packet = ffmpeg::Packet::empty();
                 // not `packets()`, which ends in the same way at the end of the file and when the
@@ -394,6 +403,12 @@ fn decode<T: Deliver>(
                 }
                 if packet.stream() != index {
                     continue;
+                }
+                if let (Some(pace), Some(pts), Some(t0)) = (pace, packet.pts(), start.get()) {
+                    at = (pts - t0) as f64 * time_base;
+                    if !pace.decodes(at, packet.is_key(), &mut group) {
+                        continue;
+                    }
                 }
                 reading.during(|| decoder.send_packet(&packet)).map_err(|e| format!("decoding error: {e}"))?;
                 if !drain(&mut decoder) {
@@ -620,12 +635,13 @@ mod test {
         faults::set(&[]);
     }
 
-    /// Measures decoding speed on a real file (given by GYREX_VIDEO).
+    /// Measures decoding speed on a real file (given by GYREX_VIDEO), on the card given by GYREX_CARD.
     /// `GYREX_VIDEO=/path/file.insv cargo test --release decoding_speed -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn decoding_speed() {
         init().unwrap();
+        crate::media::hwdecode::prefer(&std::env::var("GYREX_CARD").unwrap_or_default());
         let path = std::env::var("GYREX_VIDEO").expect("missing GYREX_VIDEO");
         let reader = VideoReader::open(Path::new(&path), 0.0, || {}).unwrap();
         let start = std::time::Instant::now();

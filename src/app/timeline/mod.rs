@@ -3,10 +3,10 @@
 //! Click to jump, drag to scroll (with the keyframe preview); Ctrl+wheel zooms around the
 //! pointer, the wheel moves along; the overview shows (and moves) the visible part, a double
 //! click on it shows the whole video again. It carries the export ranges (I/O) and, in a thin
-//! lane under the thumbnails, the reframing keyframes (diamonds).
+//! lane under the thumbnails, the reframing keyframes (diamonds); in another one, the speed changes.
 //!
 //! `show` first reads the mouse, then draws. The parts: `zoom` (what is visible), `range`,
-//! `keyframes`, `ruler`, `filmstrip` (the thumbnails) and `draw` (what only needs drawing).
+//! `keyframes`, `speed`, `ruler`, `filmstrip` (the thumbnails) and `draw` (what only needs drawing).
 
 mod curves;
 mod draw;
@@ -14,12 +14,14 @@ mod filmstrip;
 mod keyframes;
 mod range;
 mod ruler;
+mod speed;
 mod zoom;
 
 use eframe::egui;
 
 use crate::marks::{Change, Range};
 use crate::reframe::Keyframes;
+use crate::reframe::speed::{self as speeds, Speeds};
 
 pub use filmstrip::Filmstrip;
 pub use keyframes::HERE;
@@ -37,8 +39,11 @@ const OVERVIEW_REACH: f32 = 4.0;
 /// Lane of the reframing keyframes under the strip (fixed height).
 const LANE_GAP: f32 = 2.0;
 const LANE_HEIGHT: f32 = 14.0;
+/// That of the speed changes, under it.
+const SPEED_GAP: f32 = 5.0;
+const SPEED_HEIGHT: f32 = 16.0;
 /// Height of the whole timeline on screen.
-const HEIGHT: f32 = RULER_HEIGHT + RULER_GAP + STRIP_HEIGHT + LANE_GAP + LANE_HEIGHT;
+const HEIGHT: f32 = RULER_HEIGHT + RULER_GAP + STRIP_HEIGHT + LANE_GAP + LANE_HEIGHT + SPEED_GAP + SPEED_HEIGHT;
 
 /// What happened on the timeline.
 pub struct Interaction {
@@ -48,7 +53,10 @@ pub struct Interaction {
     pub pointer_time: Option<f64>,
     /// New position of the start or end of a range, while its handle is dragged.
     pub dragged_end: Option<Change>,
-    /// The handles of the ranges, each with the second of its range where the pointer is pressed.
+    /// What was asked about the speed changes.
+    pub speed: Option<speeds::Change>,
+    /// The handles of the ranges, each with the second of its range where the pointer is pressed, and the
+    /// lane of the speed changes: there too the menu of the timeline opens.
     pub on_handles: Vec<(egui::Response, Option<f64>)>,
     /// A keyframe or the end of a range was clicked, or "Go to keyframe" chosen: jump to this second.
     pub seek_to: Option<f64>,
@@ -84,7 +92,8 @@ impl Scale {
 /// `ranges` with draggable ends. While `follow` (playing), the visible part
 /// keeps the position in view. The keyframes are drawn in the lane under the strip, and edited
 /// there (drag = move in time, click = jump, right click = menu). `followed`: the last
-/// part of a subject being followed, not written yet as keyframes (from, to, score).
+/// part of a subject being followed, not written yet as keyframes (from, to, score). `speeds` are in
+/// their own lane, with what can be chosen for a video with these `fps`.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
@@ -96,14 +105,16 @@ pub fn show(
     follow: bool,
     keyframes: &mut Keyframes,
     followed: Option<(f64, f64, f32)>,
+    speeds: &Speeds,
+    fps: Option<f64>,
 ) -> Interaction {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEIGHT), egui::Sense::hover());
-    let [overview_rect, ruler_rect, strip_rect, lane_rect] = areas(rect);
+    let [overview_rect, ruler_rect, strip_rect, lane_rect, speed_rect] = areas(rect);
     let response = ui.interact(ruler_rect.union(strip_rect), ui.scope_id().with("strip"), egui::Sense::click_and_drag());
     // of no use when the whole video is there already; after the ruler, to win over it
     let overview = zoom.is_zoomed().then(|| ui.interact(overview_rect.expand2(egui::vec2(0.0, OVERVIEW_REACH)), ui.scope_id().with("overview"), egui::Sense::click_and_drag()));
     let mut result =
-        Interaction { response, pointer_time: None, dragged_end: None, on_handles: Vec::new(), seek_to: None, keyframes_changed: false, copy: None, remove_followed: None };
+        Interaction { response, pointer_time: None, dragged_end: None, speed: None, on_handles: Vec::new(), seek_to: None, keyframes_changed: false, copy: None, remove_followed: None };
     if duration <= 0.0 {
         return result;
     }
@@ -123,6 +134,7 @@ pub fn show(
     // registered after the strip, so they win where they overlap
     let handles = range::handles(ui, &scale, ranges, &mut result);
     let lane = keyframes::edit(ui, lane_rect, &scale, keyframes, &mut result);
+    let blocks = speed::edit(ui, speed_rect, &scale, speeds, fps, &mut result);
 
     // the drawing, from back to front
     if ui.is_rect_visible(rect) {
@@ -138,6 +150,7 @@ pub fn show(
         // after the position marker, to stay visible when they are at the same place
         range::draw_handles(ui, &scale, &handles);
         lane.draw(ui, lane_rect, &scale, keyframes, shown, followed);
+        speed::draw(ui, speed_rect, &blocks, speeds.is_empty());
         zoom.draw_hint(ui, strip_rect);
     }
     result
@@ -147,19 +160,24 @@ pub fn show(
 pub fn show_empty(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), HEIGHT), egui::Sense::hover());
     if ui.is_rect_visible(rect) {
-        let [_, _, strip, lane] = areas(rect);
+        let [_, _, strip, lane, speed_lane] = areas(rect);
         draw::empty(ui, strip, lane);
+        speed::draw(ui, speed_lane, &[], false);
     }
 }
 
-/// Overview bar, ruler, strip of thumbnails and keyframe lane inside `rect`.
-fn areas(rect: egui::Rect) -> [egui::Rect; 4] {
+/// Overview bar, ruler, strip of thumbnails, lanes of the keyframes and of the speed changes, from the top
+/// of `rect`.
+fn areas(rect: egui::Rect) -> [egui::Rect; 5] {
     let (top, strip_top) = (rect.top(), rect.top() + RULER_HEIGHT + RULER_GAP);
+    let lane_top = strip_top + STRIP_HEIGHT + LANE_GAP;
+    let speed_top = lane_top + LANE_HEIGHT + SPEED_GAP;
     [
         top + OVERVIEW_TOP..=top + OVERVIEW_TOP + OVERVIEW_HEIGHT,
         top..=top + RULER_HEIGHT,
         strip_top..=strip_top + STRIP_HEIGHT,
-        rect.bottom() - LANE_HEIGHT..=rect.bottom(),
+        lane_top..=lane_top + LANE_HEIGHT,
+        speed_top..=speed_top + SPEED_HEIGHT,
     ]
     .map(|y| egui::Rect::from_x_y_ranges(rect.x_range(), y))
 }

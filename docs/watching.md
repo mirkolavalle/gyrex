@@ -13,6 +13,7 @@
 - [Rolling shutter correction](#rolling-shutter-correction)
 - [The seam](#the-seam)
 - [Colors](#colors)
+- [Video info](#video-info)
 - [Camera info](#camera-info)
 
 Everything on this page changes only how the video is shown. The original file is never modified.
@@ -222,6 +223,12 @@ lens instead of on the side, between the two.
 
 The values belong to that video only. Gyrex remembers them and uses them in its exports too. The thumbnails
 of the list and of the timeline keep the original colors.
+
+## Video info
+
+Rest the pointer on a video of the list and click the **ⓘ**, or right-click it and choose **Video info**. It
+shows when the video was recorded, its length, frames per second, encoding, audio, size and camera, without
+opening it.
 
 ## Camera info
 

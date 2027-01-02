@@ -69,7 +69,7 @@ If the chosen card is no longer there, or does not work, Gyrex goes back to the 
 ## Restore defaults
 
 Puts back the viewing preferences, the export speed and the startup options, after asking for confirmation. Language, theme, graphics
-card and destination folder are kept, and so are your keyframes, color adjustments and ranges.
+card and destination folder are kept, and so are your keyframes, color adjustments, ranges and speed changes.
 
 ## Where Gyrex keeps its files
 
@@ -79,6 +79,7 @@ card and destination folder are kept, and so are your keyframes, color adjustmen
 | `~/.local/share/gyrex/reframe/` | the keyframes, one small file per video |
 | `~/.local/share/gyrex/color/` | the color adjustments, one small file per video |
 | `~/.local/share/gyrex/range/` | the ranges to export, one small file per video |
+| `~/.local/share/gyrex/speed/` | the speed changes, one small file per video |
 
 These folders are in your home, and `.config` and `.local` are hidden: in most file managers
 <kbd>Ctrl</kbd>+<kbd>H</kbd> shows them.
@@ -88,5 +89,5 @@ These folders are in your home, and `.config` and `.local` are hidden: in most f
 - **To start from scratch**, close Gyrex and delete `~/.config/gyrex/`. Your keyframes are not touched.
 - **Removing Gyrex** leaves both folders in place. Delete them too if you want no trace of it.
 
-Gyrex recognizes a video by its name and size: keyframes, color adjustments and ranges follow it to another folder. If you
-rename it, they follow it only if you point to it with [Find the file…](watching.md#the-video-list).
+Gyrex recognizes a video by its name and size: keyframes, color adjustments, ranges and speed changes follow it to another
+folder. If you rename it, they follow it only if you point to it with [Find the file…](watching.md#the-video-list).
